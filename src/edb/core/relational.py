@@ -215,6 +215,8 @@ class RelationalStore:
         return QueryResult(rows=result_rows, affected_rows=len(result_rows), columns=cols_out)
 
     def update(self, table: str, data: dict[str, Any], where: dict[str, Any]) -> QueryResult:
+        if not where:
+            raise ValueError("where must not be empty; pass explicit conditions")
         table = _ident(table)
         set_clause = ", ".join([f"{_ident(k)} = ?" for k in data])
         where_clause, where_params = _where(where)
@@ -224,6 +226,8 @@ class RelationalStore:
         return QueryResult(rows=[], affected_rows=cur.rowcount)
 
     def delete(self, table: str, where: dict[str, Any]) -> QueryResult:
+        if not where:
+            raise ValueError("where must not be empty; pass explicit conditions")
         table = _ident(table)
         where_clause, where_params = _where(where)
         cur = self._e.execute(f"DELETE FROM {table} WHERE {where_clause}", tuple(where_params))
