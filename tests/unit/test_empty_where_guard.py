@@ -8,8 +8,6 @@ The fix guards against empty where dicts with a clear ValueError, matching
 select()'s existing guard.
 """
 
-import sqlite3
-
 import pytest
 
 from edb.core.engine import StorageEngine
