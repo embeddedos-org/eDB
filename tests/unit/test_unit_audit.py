@@ -195,6 +195,56 @@ class TestVerifyChain:
         assert audit.verify_chain() == (True, "Audit chain verified: 4 entries intact")
 
 
+class TestCheckpoint:
+    def test_empty_log_has_no_checkpoint(self, audit):
+        assert audit.checkpoint() is None
+
+    def test_checkpoint_is_the_newest_entry(self, audit, engine):
+        _log_three(audit)
+        row = engine.fetchone(f'SELECT id, entry_hash FROM "{AUDIT_TABLE}" ORDER BY id DESC LIMIT 1')
+        assert audit.checkpoint() == {"last_id": row["id"], "head": row["entry_hash"]}
+        assert audit.verify_checkpoint(**audit.checkpoint()) == (
+            True,
+            f"Checkpoint entry {row['id']} is present and unchanged",
+        )
+
+    def test_deleted_newest_entries_detected(self, audit, engine):
+        # #236: deleting the newest entries leaves a valid, shorter chain.
+        _log_three(audit)
+        saved = audit.checkpoint()
+        engine.execute(f'DELETE FROM "{AUDIT_TABLE}" WHERE id >= 2')
+        engine.commit()
+        assert audit.verify_chain() == (True, "Audit chain verified: 1 entries intact")
+        assert audit.verify_checkpoint(**saved) == (
+            False,
+            f"Checkpoint entry {saved['last_id']} is missing: entries were deleted",
+        )
+
+    def test_replaced_checkpoint_entry_detected(self, audit, engine):
+        # The newest entry rewritten with a recomputed hash keeps the chain valid.
+        _log_three(audit)
+        saved = audit.checkpoint()
+        row = engine.fetchone(f'SELECT * FROM "{AUDIT_TABLE}" WHERE id = ?', (saved["last_id"],))
+        forged = {**dict(row), "action": "nothing_happened"}
+        engine.execute(
+            f'UPDATE "{AUDIT_TABLE}" SET action = ?, entry_hash = ? WHERE id = ?',
+            ("nothing_happened", audit._hash(forged, row["prev_hash"], row["hash_version"]),
+             saved["last_id"]),
+        )
+        engine.commit()
+        assert audit.verify_chain()[0] is True
+        assert audit.verify_checkpoint(**saved) == (
+            False,
+            f"Checkpoint entry {saved['last_id']} has a different hash: it was replaced",
+        )
+
+    def test_entries_after_the_checkpoint_keep_it_valid(self, audit):
+        _log_three(audit)
+        saved = audit.checkpoint()
+        audit.log("auth", "logout", user_id="u1")
+        assert audit.verify_checkpoint(**saved)[0] is True
+
+
 def _version_1_hash(row, prev_hash: str) -> str:
     data = (
         f"{row['timestamp']}|{row['event_type']}|{row['user_id']}|"

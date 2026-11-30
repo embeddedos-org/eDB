@@ -369,6 +369,29 @@ class TestAdminAudit:
         assert resp.status_code == 200
         assert resp.json()["valid"] is True
 
+    def test_verify_returns_a_checkpoint_that_verifies(self, app_client, h):
+        checkpoint = app_client.get("/admin/audit/verify", headers=h).json()["checkpoint"]
+        assert set(checkpoint) == {"last_id", "head"}
+        body = app_client.get("/admin/audit/verify", params=checkpoint, headers=h).json()
+        assert body["valid"] is True
+        assert body["message"].endswith(
+            f"Checkpoint entry {checkpoint['last_id']} is present and unchanged"
+        )
+
+    def test_verify_detects_entries_deleted_since_a_checkpoint(self, app_client, h):
+        checkpoint = app_client.get("/admin/audit/verify", headers=h).json()["checkpoint"]
+        engine = app_client.app.state.edb.database.engine
+        engine.execute("DELETE FROM _edb_audit_log WHERE id >= ?", (checkpoint["last_id"],))
+        engine.commit()
+        body = app_client.get("/admin/audit/verify", params=checkpoint, headers=h).json()
+        assert body["valid"] is False
+        assert "is missing: entries were deleted" in body["message"]
+
+    @pytest.mark.parametrize("params", [{"last_id": 1}, {"head": "abc"}])
+    def test_verify_needs_both_checkpoint_parts(self, app_client, h, params):
+        resp = app_client.get("/admin/audit/verify", params=params, headers=h)
+        assert resp.status_code == 422
+
     def test_audit_forbidden_for_read_only(self, app_client, reader):
         _, token = reader
         assert app_client.get("/admin/audit", headers=_auth(token)).status_code == 403

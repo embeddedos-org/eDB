@@ -168,6 +168,33 @@ class AuditLogger:
         rows = self._engine.fetchall(sql, tuple(params))
         return [self._row_to_dict(row) for row in rows]
 
+    def checkpoint(self) -> dict[str, Any] | None:
+        """Return the newest entry's id and hash, or None for an empty log.
+
+        verify_chain() checks the chain only as far as it goes, so deleting the
+        newest entries leaves a valid, shorter chain (#236). Recorded outside the
+        database, a checkpoint lets verify_checkpoint() detect that later.
+        """
+        row = self._engine.fetchone(
+            f'SELECT id, entry_hash FROM "{AUDIT_TABLE}" ORDER BY id DESC LIMIT 1'
+        )
+        return {"last_id": row["id"], "head": row["entry_hash"]} if row else None
+
+    def verify_checkpoint(self, last_id: int, head: str) -> tuple[bool, str]:
+        """Check that the entry a checkpoint recorded is still in the log, unchanged.
+
+        With verify_chain() passing, this shows no entry up to the checkpoint was
+        deleted. Entries written after it are covered only by a newer checkpoint.
+        """
+        row = self._engine.fetchone(
+            f'SELECT entry_hash FROM "{AUDIT_TABLE}" WHERE id = ?', (last_id,)
+        )
+        if row is None:
+            return False, f"Checkpoint entry {last_id} is missing: entries were deleted"
+        if row["entry_hash"] != head:
+            return False, f"Checkpoint entry {last_id} has a different hash: it was replaced"
+        return True, f"Checkpoint entry {last_id} is present and unchanged"
+
     def verify_chain(self) -> tuple[bool, str]:
         """Verify the integrity of the audit log hash chain.
 

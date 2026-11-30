@@ -104,10 +104,21 @@ def get_audit_logs(
 def verify_audit_chain(
     state: Annotated[AppState, Depends(get_app_state)],
     user: Annotated[dict[str, Any], Depends(require_permission(Permission.ADMIN_AUDIT))],
+    last_id: int | None = None,
+    head: str | None = None,
 ) -> dict[str, Any]:
-    """Verify audit log hash chain integrity (admin only)."""
+    """Verify audit log hash chain integrity (admin only).
+
+    The response includes the current checkpoint; passing a previously recorded
+    one as last_id and head also checks that no entry up to it was deleted.
+    """
+    if (last_id is None) != (head is None):
+        raise HTTPException(status_code=422, detail="last_id and head must be given together")
     is_valid, message = state.audit.verify_chain()
-    return {"valid": is_valid, "message": message}
+    if is_valid and last_id is not None and head is not None:
+        is_valid, checkpoint_message = state.audit.verify_checkpoint(last_id, head)
+        message = f"{message}; {checkpoint_message}"
+    return {"valid": is_valid, "message": message, "checkpoint": state.audit.checkpoint()}
 
 
 @router.get("/stats")
