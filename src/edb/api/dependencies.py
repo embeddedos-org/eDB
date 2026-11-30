@@ -64,7 +64,7 @@ class AppState:
         self.user_manager = UserManager(self.database.engine)
         self.token_blacklist = TokenBlacklist(self.database.engine)
         self.rbac = RBACManager()
-        self.audit = AuditLogger(self.database.engine)
+        self.audit = AuditLogger(self.database.engine, key=self.config.audit_key or None)
         self.encryption = EncryptionManager(self.config.encryption_key)
         self.validator = InputValidator()
 

@@ -49,6 +49,14 @@ class EDBConfig(BaseSettings):
         description="Encryption key for data at rest (REQUIRED for production)",
     )
 
+    audit_key: str = Field(
+        default="",
+        description=(
+            "Secret key for the audit log's keyed hash. Without it, entries are hashed "
+            "without a secret and a writer with database access can recompute them"
+        ),
+    )
+
     log_level: str = Field(default="INFO", description="Logging level")
     audit_enabled: bool = Field(default=True, description="Enable audit logging")
     create_admin: bool = Field(default=False, description="Auto-create admin user on first run")

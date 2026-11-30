@@ -168,9 +168,9 @@ class TestVerifyChain:
 
     def test_unknown_hash_version_detected(self, audit, engine):
         _log_three(audit)
-        engine.execute(f'UPDATE "{AUDIT_TABLE}" SET hash_version = 3 WHERE id = 2')
+        engine.execute(f'UPDATE "{AUDIT_TABLE}" SET hash_version = 4 WHERE id = 2')
         engine.commit()
-        assert audit.verify_chain() == (False, "Tampered entry detected at ID 2: hash_version 3")
+        assert audit.verify_chain() == (False, "Tampered entry detected at ID 2: hash_version 4")
 
     def test_blob_in_hashed_column_reported_as_tampered(self, audit, engine):
         _log_three(audit)
@@ -307,3 +307,103 @@ class TestConcurrentLogging:
 
         assert audit.count() == 400
         assert audit.verify_chain() == (True, "Audit chain verified: 400 entries intact")
+
+
+KEY = "test-audit-key"
+
+
+def _versions(engine):
+    rows = engine.fetchall(f'SELECT hash_version FROM "{AUDIT_TABLE}" ORDER BY id')
+    return [row["hash_version"] for row in rows]
+
+
+def _rewrite_without_the_key(engine):
+    """Rewrite every entry as version 2 with valid SHA-256 hashes: what anyone who
+    can write the database but does not have the key is able to do."""
+    unkeyed = AuditLogger(engine)
+    prev_hash = "genesis"
+    for row in engine.fetchall(f'SELECT * FROM "{AUDIT_TABLE}" ORDER BY id'):
+        entry_hash = unkeyed._hash(row, prev_hash, 2)
+        engine.execute(
+            f'UPDATE "{AUDIT_TABLE}" SET hash_version = 2, prev_hash = ?, entry_hash = ? '
+            "WHERE id = ?",
+            (prev_hash, entry_hash, row["id"]),
+        )
+        prev_hash = entry_hash
+    engine.commit()
+
+
+class TestKeyedHash:
+    def test_keyed_logger_writes_version_3_entries_that_verify(self, engine):
+        audit = AuditLogger(engine, key=KEY)
+        _log_three(audit)
+        assert _versions(engine) == [3, 3, 3, 3]  # the audit_key_enabled entry, then three
+        assert audit.get_logs()[-1]["action"] == "audit_key_enabled"
+        assert audit.verify_chain() == (True, "Audit chain verified: 4 entries intact")
+
+    def test_edited_keyed_entry_detected(self, engine):
+        audit = AuditLogger(engine, key=KEY)
+        _log_three(audit)
+        engine.execute(f'UPDATE "{AUDIT_TABLE}" SET username = ? WHERE id = 2', ("admin",))
+        engine.commit()
+        assert audit.verify_chain() == (False, "Tampered entry detected at ID 2")
+
+    def test_log_rewritten_without_the_key_detected(self, engine):
+        # The attack from #236: change an entry and recompute every hash after it.
+        audit = AuditLogger(engine, key=KEY)
+        _log_three(audit)
+        engine.execute(f'UPDATE "{AUDIT_TABLE}" SET action = ? WHERE id = 2', ("nothing_happened",))
+        _rewrite_without_the_key(engine)
+        assert AuditLogger(engine).verify_chain()[0] is True  # passes without the key
+        ok, message = audit.verify_chain()
+        assert ok is False
+        assert "No keyed entry" in message
+
+    def test_unkeyed_entry_after_a_keyed_one_detected(self, engine):
+        audit = AuditLogger(engine, key=KEY)
+        AuditLogger(engine).log("auth", "login", user_id="u1")  # an eDB without the key
+        assert _versions(engine) == [3, 2]
+        assert audit.verify_chain() == (False, "Tampered entry detected at ID 2: hash_version 2")
+
+    def test_wrong_key_does_not_verify(self, engine):
+        AuditLogger(engine, key=KEY).log("auth", "login", user_id="u1")
+        assert AuditLogger(engine, key="another-key").verify_chain() == (
+            False,
+            "Tampered entry detected at ID 1",
+        )
+
+    def test_keyed_log_without_a_key_reports_it_cannot_verify(self, engine):
+        AuditLogger(engine, key=KEY).log("auth", "login", user_id="u1")
+        ok, message = AuditLogger(engine).verify_chain()
+        assert ok is False
+        assert message == (
+            "Cannot verify entry 1: it is keyed (hash_version 3) and no audit key is configured"
+        )
+
+    def test_enabling_a_key_on_an_existing_log(self, engine):
+        before = AuditLogger(engine)
+        _log_three(before)
+        after = AuditLogger(engine, key=KEY)
+        after.log("auth", "logout", user_id="u1")
+        assert _versions(engine) == [2, 2, 2, 3, 3]
+        assert after.verify_chain() == (True, "Audit chain verified: 5 entries intact")
+
+    def test_marker_written_once(self, engine):
+        AuditLogger(engine, key=KEY)
+        AuditLogger(engine, key=KEY)
+        assert _versions(engine) == [3]
+
+
+def test_app_state_passes_the_configured_key(tmp_path):
+    from edb.api.dependencies import AppState
+    from edb.config import EDBConfig
+
+    config = EDBConfig(
+        db_path=str(tmp_path / "edb.db"),
+        jwt_secret="j" * 40,
+        encryption_key="e" * 40,
+        audit_key=KEY,
+    )
+    state = AppState(config)
+    assert _versions(state.database.engine) == [3]
+    assert state.audit.verify_chain() == (True, "Audit chain verified: 1 entries intact")
