@@ -55,7 +55,8 @@
   connection's reported limit.
 - `KeyValueStore.get_many()` logs a warning, with the error, when its expired-key cleanup fails and
   is rolled back. The error was swallowed silently, so a failing cleanup looked like a working one
-  while the expired rows stayed stored. The call still returns the values it read.
+  while the expired rows stayed stored. The call still returns the values it read, even when the rollback fails as well;
+  the warning is logged before the rollback.
 - `DocumentStore` now stores each document's `created_at`. It was never saved, so `find()`,
   `find_by_id()`, `update()`, `GET /docs/{collection}/{doc_id}` and the document queries reported the
   time of the read as `created_at`, a different value on every call. `update()` keeps the original

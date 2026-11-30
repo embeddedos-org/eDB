@@ -1,3 +1,4 @@
+import logging
 import sqlite3
 from typing import cast
 
@@ -121,9 +122,26 @@ def test_get_many_logs_a_failed_cleanup(kv_store, caplog):
     )
     with caplog.at_level("WARNING", logger="edb.core.keyvalue"):
         assert kv_store.get_many(["dead"]) == {}
-    [record] = caplog.records
-    assert record.getMessage() == "get_many() could not delete 1 expired keys; rolled back"
+    [record] = [r for r in caplog.records if r.name == "edb.core.keyvalue"]
+    assert record.levelno == logging.WARNING
+    assert record.getMessage() == "get_many() could not delete 1 expired key(s); rolling back"
     assert "injected failure" in caplog.text
+
+
+def test_get_many_returns_its_values_when_the_rollback_fails_too(kv_store, caplog):
+    # A broken connection can fail the cleanup and then the ROLLBACK as well.
+    kv_store.set("alive", "yes", ttl=10)
+    kv_store.set("dead", "no", ttl=-1)
+    kv_store._e = _FailingEngine(
+        kv_store._e, lambda sql: sql.startswith(("DELETE FROM _kv WHERE key IN", "ROLLBACK"))
+    )
+    with caplog.at_level("WARNING", logger="edb.core.keyvalue"):
+        assert kv_store.get_many(["alive", "dead"]) == {"alive": "yes"}
+    messages = [r.getMessage() for r in caplog.records if r.name == "edb.core.keyvalue"]
+    assert messages == [
+        "get_many() could not delete 1 expired key(s); rolling back",
+        "get_many() could not roll back its cleanup",
+    ]
 
 
 def test_set_many_insert_failure_rolls_back_and_raises(kv_store):
