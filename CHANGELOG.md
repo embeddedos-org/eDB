@@ -124,6 +124,10 @@
 - `StorageEngine.close()` (and `Database.close()`) closes the connections of every thread, not only
   the calling thread's. A thread that uses the engine afterwards opens a new connection; for
   `:memory:` that is a new, empty database.
+- The API rate limiter: a 429 now carries the CORS headers, so a browser app on an allowed origin can
+  read it instead of seeing a CORS error; browser preflight (`OPTIONS`) requests no longer count
+  against the limit; and setting the system clock back no longer keeps clients locked out, since the
+  window is measured on a monotonic clock. `CORSMiddleware` now runs outside `RateLimitMiddleware`.
 
 ### Changed
 

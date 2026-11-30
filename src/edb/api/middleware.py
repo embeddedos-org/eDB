@@ -41,7 +41,9 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
 
     async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
         client_ip = request.client.host if request.client else "unknown"
-        now = time.time()
+        # A monotonic clock: if the system clock is set back, wall-clock
+        # timestamps would stay "inside the window" and keep the client locked out.
+        now = time.monotonic()
         if now - self._last_sweep >= self._window:
             self._sweep(now)
 
