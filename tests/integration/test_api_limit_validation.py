@@ -52,3 +52,28 @@ def test_audit_log_can_still_be_paged(app_client, h, numbers):
     ]
     assert len(first_two) == 2
     assert [log["id"] for log in second] == [first_two[1]["id"]]
+
+
+# The request bodies of POST .../select and POST .../find take the same range as
+# the GET routes (eDB#216): SelectRequest had no bounds at all, so {"limit": -1}
+# returned every row, and DocumentFilterRequest accepted limit 0.
+BODY_PATHS = ["/sql/tables/numbers/select", "/docs/numbers/find"]
+
+
+@pytest.mark.parametrize("path", BODY_PATHS)
+@pytest.mark.parametrize("body", OUT_OF_RANGE)
+def test_out_of_range_limit_or_offset_in_a_body_returns_422(app_client, h, numbers, path, body):
+    assert app_client.post(path, json=body, headers=h).status_code == 422
+
+
+@pytest.mark.parametrize("path", BODY_PATHS)
+@pytest.mark.parametrize("body", [{}, {"limit": 1000, "offset": 0}, {"limit": 1}])
+def test_in_range_or_absent_limit_in_a_body_is_accepted(app_client, h, numbers, path, body):
+    assert app_client.post(path, json=body, headers=h).status_code == 200
+
+
+def test_select_body_can_still_be_paged(app_client, h, numbers):
+    body = {"limit": 2, "offset": 1, "order_by": "id"}
+    resp = app_client.post("/sql/tables/numbers/select", json=body, headers=h)
+    assert resp.status_code == 200
+    assert [row["id"] for row in resp.json()["rows"]] == [2, 3]

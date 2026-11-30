@@ -128,6 +128,11 @@
   `GET /kv/keys?prefix=` and the `kv list` query, like `get()` and `delete()`. `prefix=user` no longer returns
   `User_2`, and `_` and `%` match only themselves. Callers that relied on ASCII case folding must
   pass the exact case.
+- **Behavior change: one paging range on every route.** `limit` must be 1 to 1000 and `offset` 0 or
+  more (at most 2^63 - 1) in the bodies of `POST /sql/tables/{table_name}/select` and
+  `POST /docs/{collection}/find` too, as on `GET /sql/tables/{table_name}`, `GET /admin/audit` and
+  `GET /graph/nodes`; anything else returns 422. The select body had no bounds, so `"limit": -1`
+  returned every row, and the find body accepted `"limit": 0`. Leaving `limit` out still works as before.
 
 ## [3.0.1] - 2026-05-16
 
