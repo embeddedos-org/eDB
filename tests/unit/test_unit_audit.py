@@ -244,6 +244,20 @@ class TestCheckpoint:
         audit.log("auth", "logout", user_id="u1")
         assert audit.verify_checkpoint(**saved)[0] is True
 
+    @pytest.mark.parametrize("last_id", [0, -1, 2**63])
+    def test_out_of_range_checkpoint_id_is_reported_not_raised(self, audit, last_id):
+        # 2**63 does not fit SQLite's INTEGER and would raise OverflowError.
+        assert audit.verify_checkpoint(last_id, "x") == (
+            False,
+            f"Checkpoint entry {last_id} is not a valid entry id",
+        )
+
+    def test_binary_entry_hash_checkpoint_is_returned_as_hex(self, audit, engine):
+        _log_three(audit)
+        engine.execute(f"UPDATE \"{AUDIT_TABLE}\" SET entry_hash = X'FF' WHERE id = 3")
+        engine.commit()
+        assert audit.checkpoint() == {"last_id": 3, "head": "ff"}
+
 
 def _version_1_hash(row, prev_hash: str) -> str:
     data = (

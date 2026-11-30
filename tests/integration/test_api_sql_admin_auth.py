@@ -392,6 +392,39 @@ class TestAdminAudit:
         resp = app_client.get("/admin/audit/verify", params=params, headers=h)
         assert resp.status_code == 422
 
+    @pytest.mark.parametrize("last_id", [0, 2**63])
+    def test_verify_rejects_an_out_of_range_last_id(self, app_client, h, last_id):
+        params = {"last_id": last_id, "head": "abc"}
+        assert app_client.get("/admin/audit/verify", params=params, headers=h).status_code == 422
+
+    def test_verify_reports_a_binary_entry_hash_instead_of_failing(self, app_client, h):
+        engine = app_client.app.state.edb.database.engine
+        engine.execute(
+            "UPDATE _edb_audit_log SET entry_hash = X'FF' "
+            "WHERE id = (SELECT MAX(id) FROM _edb_audit_log)"
+        )
+        engine.commit()
+        resp = app_client.get("/admin/audit/verify", headers=h)
+        assert resp.status_code == 200
+        assert resp.json()["valid"] is False
+
+    def test_verify_reports_an_entry_deleted_during_the_call(self, app_client, h, monkeypatch):
+        audit = app_client.app.state.edb.audit
+        verify_chain = audit.verify_chain
+
+        def delete_newest_then_verify():
+            # Another writer removes the newest entry while the call is running.
+            audit._engine.execute(
+                "DELETE FROM _edb_audit_log WHERE id = (SELECT MAX(id) FROM _edb_audit_log)"
+            )
+            audit._engine.commit()
+            return verify_chain()
+
+        monkeypatch.setattr(audit, "verify_chain", delete_newest_then_verify)
+        body = app_client.get("/admin/audit/verify", headers=h).json()
+        assert body["valid"] is False
+        assert "the log changed during verification" in body["message"]
+
     def test_audit_forbidden_for_read_only(self, app_client, reader):
         _, token = reader
         assert app_client.get("/admin/audit", headers=_auth(token)).status_code == 403

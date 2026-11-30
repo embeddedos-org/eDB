@@ -17,6 +17,8 @@ from typing import Any
 from edb.core.engine import StorageEngine
 
 AUDIT_TABLE = "_edb_audit_log"
+# The largest id SQLite can store; a larger last_id would make it raise OverflowError.
+MAX_ENTRY_ID = 2**63 - 1
 
 # How entry_hash is computed; stored per entry so older logs still verify.
 # 1: "|"-joined text without username and ip_address (logs written before 2).
@@ -178,7 +180,14 @@ class AuditLogger:
         row = self._engine.fetchone(
             f'SELECT id, entry_hash FROM "{AUDIT_TABLE}" ORDER BY id DESC LIMIT 1'
         )
-        return {"last_id": row["id"], "head": row["entry_hash"]} if row else None
+        if row is None:
+            return None
+        head = row["entry_hash"]
+        if isinstance(head, bytes):
+            # log() always stores text; a BLOB here was written by someone else.
+            # verify_chain() reports it, and as hex it can still be returned.
+            head = head.hex()
+        return {"last_id": row["id"], "head": head}
 
     def verify_checkpoint(self, last_id: int, head: str) -> tuple[bool, str]:
         """Check that the entry a checkpoint recorded is still in the log, unchanged.
@@ -186,6 +195,8 @@ class AuditLogger:
         With verify_chain() passing, this shows no entry up to the checkpoint was
         deleted. Entries written after it are covered only by a newer checkpoint.
         """
+        if not 1 <= last_id <= MAX_ENTRY_ID:
+            return False, f"Checkpoint entry {last_id} is not a valid entry id"
         row = self._engine.fetchone(
             f'SELECT entry_hash FROM "{AUDIT_TABLE}" WHERE id = ?', (last_id,)
         )
