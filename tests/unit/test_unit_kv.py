@@ -128,20 +128,37 @@ def test_get_many_logs_a_failed_cleanup(kv_store, caplog):
     assert "injected failure" in caplog.text
 
 
-def test_get_many_returns_its_values_when_the_rollback_fails_too(kv_store, caplog):
-    # A broken connection can fail the cleanup and then the ROLLBACK as well.
-    kv_store.set("alive", "yes", ttl=10)
+def test_get_many_raises_when_the_rollback_fails_too(kv_store, caplog):
+    # A failed ROLLBACK can leave the connection inside the transaction, where
+    # later writes would never be committed, so get_many() must not carry on.
     kv_store.set("dead", "no", ttl=-1)
     kv_store._e = _FailingEngine(
         kv_store._e, lambda sql: sql.startswith(("DELETE FROM _kv WHERE key IN", "ROLLBACK"))
     )
-    with caplog.at_level("WARNING", logger="edb.core.keyvalue"):
-        assert kv_store.get_many(["alive", "dead"]) == {"alive": "yes"}
-    messages = [r.getMessage() for r in caplog.records if r.name == "edb.core.keyvalue"]
-    assert messages == [
-        "get_many() could not delete 1 expired key(s); rolling back",
-        "get_many() could not roll back its cleanup",
-    ]
+    with (
+        caplog.at_level("WARNING", logger="edb.core.keyvalue"),
+        pytest.raises(RuntimeError, match="injected failure"),
+    ):
+        kv_store.get_many(["dead"])
+    [record] = [r for r in caplog.records if r.name == "edb.core.keyvalue"]
+    assert record.levelno == logging.WARNING
+    assert record.getMessage() == "get_many() could not delete 1 expired key(s); rolling back"
+
+
+def test_writes_after_a_failed_cleanup_are_committed(tmp_path):
+    path = str(tmp_path / "kv.db")
+    engine = StorageEngine(path)
+    failing = _FailingEngine(engine, lambda sql: sql.startswith("DELETE FROM _kv WHERE key IN"))
+    kv = KeyValueStore(cast(StorageEngine, failing))
+    kv.set("dead", "no", ttl=-1)
+    assert kv.get_many(["dead"]) == {}
+    assert engine.conn.in_transaction is False
+    kv.set("after", "kept")
+    check = sqlite3.connect(path)
+    try:
+        assert check.execute("SELECT value FROM _kv WHERE key = 'after'").fetchone() == ('"kept"',)
+    finally:
+        check.close()
 
 
 def test_set_many_insert_failure_rolls_back_and_raises(kv_store):
