@@ -393,6 +393,31 @@ class TestKeyedHash:
         AuditLogger(engine, key=KEY)
         assert _versions(engine) == [3]
 
+    def test_emptied_keyed_log_detected(self, engine):
+        audit = AuditLogger(engine, key=KEY)
+        audit.log("auth", "login", user_id="u1")
+        engine.execute(f'DELETE FROM "{AUDIT_TABLE}"')
+        engine.commit()
+        assert audit.verify_chain() == (
+            False,
+            "No keyed entry (hash_version 3) although an audit key is configured: "
+            "the audit log was emptied",
+        )
+
+    @pytest.mark.parametrize("stored", ["\u00e9" * 64, "short", b"\xff"])
+    def test_any_stored_hash_is_compared_without_raising(self, audit, engine, stored):
+        # hmac.compare_digest() raises TypeError on a non-ASCII str or a str and bytes.
+        _log_three(audit)
+        engine.execute(f'UPDATE "{AUDIT_TABLE}" SET entry_hash = ? WHERE id = 1', (stored,))
+        engine.commit()
+        assert audit.verify_chain() == (False, "Tampered entry detected at ID 1")
+
+    def test_keyed_hash_without_a_key_raises(self, engine):
+        row = {"timestamp": "t", "event_type": "e", "user_id": None, "username": None,
+               "action": "a", "details": None, "ip_address": None}
+        with pytest.raises(RuntimeError, match="without an audit key"):
+            AuditLogger(engine)._hash(row, "genesis", 3)
+
 
 def test_app_state_passes_the_configured_key(tmp_path):
     from edb.api.dependencies import AppState

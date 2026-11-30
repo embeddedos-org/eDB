@@ -175,6 +175,13 @@ class AuditLogger:
         """
         rows = self._engine.fetchall(f'SELECT * FROM "{AUDIT_TABLE}" ORDER BY id ASC')
         if not rows:
+            if self._key is not None:
+                # A logger given a key always writes a keyed entry, so with a key
+                # configured an empty log means its entries were deleted.
+                return False, (
+                    "No keyed entry (hash_version 3) although an audit key is configured: "
+                    "the audit log was emptied"
+                )
             return True, "Audit log is empty"
 
         prev_hash = "genesis"
@@ -194,7 +201,7 @@ class AuditLogger:
                 keyed_seen = True
             if row["prev_hash"] != prev_hash:
                 return False, f"Chain broken at entry {row['id']}: prev_hash mismatch"
-            if row["entry_hash"] != self._hash(row, prev_hash, version):
+            if not self._hash_matches(row["entry_hash"], self._hash(row, prev_hash, version)):
                 return False, f"Tampered entry detected at ID {row['id']}"
 
             prev_hash = row["entry_hash"]
@@ -227,9 +234,19 @@ class AuditLogger:
                 default=lambda value: {"bytes": value.hex()},
             )
             if version == KEYED_HASH_VERSION:
-                assert self._key is not None  # verify_chain() checks this first
+                if self._key is None:
+                    raise RuntimeError("a keyed hash was requested without an audit key")
                 return hmac.new(self._key, data.encode("utf-8"), hashlib.sha256).hexdigest()
         return hashlib.sha256(data.encode("utf-8")).hexdigest()
+
+    @staticmethod
+    def _hash_matches(stored: Any, expected: str) -> bool:
+        # Constant time, so how long a comparison takes says nothing about how
+        # much of a keyed hash matched. Compared as bytes: compare_digest() raises
+        # on a non-ASCII str, and a stored value can be anything someone wrote.
+        if not isinstance(stored, str):
+            return False
+        return hmac.compare_digest(stored.encode("utf-8"), expected.encode("utf-8"))
 
     def _newest_entry_is_keyed(self) -> bool:
         # The newest entry is enough: after a keyed entry every valid entry is keyed.

@@ -14,7 +14,8 @@
   keyed entries. Unset, nothing changes. Changing or losing the key makes existing keyed entries fail.
   The key must be at least 32 characters. It protects the entries that are kept: removing all keyed
   entries, like deleting the newest ones, is detected only against a checkpoint recorded outside the
-  database.
+  database. eDB versions before this one report a keyed log as tampered, so enable the key only once
+  rolling back to them is ruled out.
 
 ### Fixed
 
