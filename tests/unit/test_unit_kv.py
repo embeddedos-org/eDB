@@ -114,6 +114,18 @@ def test_get_many_delete_failure_rolls_back(kv_store):
     assert "ROLLBACK" in failing.seen
 
 
+def test_get_many_logs_a_failed_cleanup(kv_store, caplog):
+    kv_store.set("dead", "no", ttl=-1)
+    kv_store._e = _FailingEngine(
+        kv_store._e, lambda sql: sql.startswith("DELETE FROM _kv WHERE key IN")
+    )
+    with caplog.at_level("WARNING", logger="edb.core.keyvalue"):
+        assert kv_store.get_many(["dead"]) == {}
+    [record] = caplog.records
+    assert record.getMessage() == "get_many() could not delete 1 expired keys; rolled back"
+    assert "injected failure" in caplog.text
+
+
 def test_set_many_insert_failure_rolls_back_and_raises(kv_store):
     failing = _FailingEngine(
         kv_store._e, lambda sql: sql.startswith("INSERT OR REPLACE")

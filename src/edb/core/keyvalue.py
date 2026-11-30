@@ -2,12 +2,15 @@
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
 import time
 from dataclasses import dataclass
 from typing import Any
 
 from .engine import StorageEngine
+
+logger = logging.getLogger("edb.core.keyvalue")
 
 _CREATE = """
 CREATE TABLE IF NOT EXISTS _kv (
@@ -210,6 +213,14 @@ class KeyValueStore:
                 self._e.execute("COMMIT")
             except Exception:
                 self._e.execute("ROLLBACK")
+                # The values are already read, so the caller still gets them; the
+                # expired rows stay stored until a later get or prune_expired().
+                # Log it so a failing cleanup is not mistaken for a working one.
+                logger.warning(
+                    "get_many() could not delete %d expired keys; rolled back",
+                    len(keys_to_delete),
+                    exc_info=True,
+                )
 
         return result
 
