@@ -26,9 +26,12 @@ AUDIT_TABLE = "_edb_audit_log"
 #    changed entry cannot be given a valid hash without the key (#236).
 # Version 1 and 2 entries carry no secret, so after a version 3 entry they are
 # rejected: otherwise relabelling a keyed entry as unkeyed would skip the key.
-# And with a key configured, a log with no version 3 entry at all is rejected:
-# otherwise rewriting every entry as version 2 would skip it. A logger given a
-# key therefore writes one keyed "audit_key_enabled" entry if the log has none.
+# With a key configured, a log whose entries are all unkeyed is rejected, and a
+# logger given a key writes one keyed "audit_key_enabled" entry when the newest
+# entry is unkeyed. The key protects the entries that are kept: removing every
+# keyed entry and rewriting the rest as version 2 looks, after the next start, like
+# a key enabled on an older log. Like deleting the newest entries, that is only
+# detected against a checkpoint recorded outside the database (#236).
 HASH_VERSION = 2
 KEYED_HASH_VERSION = 3
 _HASHED_FIELDS = (
@@ -57,7 +60,7 @@ class AuditLogger:
         # verify_chain() reports the log as tampered.
         self._lock = threading.Lock()
         self._ensure_table()
-        if self._key is not None and not self._has_keyed_entry():
+        if self._key is not None and not self._newest_entry_is_keyed():
             self.log(event_type="audit", action="audit_key_enabled")
 
     def _ensure_table(self) -> None:
@@ -228,11 +231,13 @@ class AuditLogger:
                 return hmac.new(self._key, data.encode("utf-8"), hashlib.sha256).hexdigest()
         return hashlib.sha256(data.encode("utf-8")).hexdigest()
 
-    def _has_keyed_entry(self) -> bool:
+    def _newest_entry_is_keyed(self) -> bool:
+        # The newest entry is enough: after a keyed entry every valid entry is keyed.
+        # It is found by primary key, so this does not scan the log on every start.
         row = self._engine.fetchone(
-            f'SELECT 1 FROM "{AUDIT_TABLE}" WHERE hash_version = ? LIMIT 1', (KEYED_HASH_VERSION,)
+            f'SELECT hash_version FROM "{AUDIT_TABLE}" ORDER BY id DESC LIMIT 1'
         )
-        return row is not None
+        return row is not None and row["hash_version"] == KEYED_HASH_VERSION
 
     def _get_last_hash(self) -> str:
         row = self._engine.fetchone(

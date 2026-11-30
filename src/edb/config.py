@@ -8,7 +8,7 @@ from __future__ import annotations
 import logging
 import secrets
 
-from pydantic import Field, model_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings
 
 logger = logging.getLogger("edb.config")
@@ -76,6 +76,14 @@ class EDBConfig(BaseSettings):
     )
     ebot_openai_api_key: str = Field(default="", description="OpenAI API key for ebot LLM mode")
     ebot_openai_model: str = Field(default="gpt-3.5-turbo", description="OpenAI model for ebot")
+
+    @field_validator("audit_key")
+    @classmethod
+    def _audit_key_long_enough(cls, value: str) -> str:
+        # A short key can be guessed by trying keys against a stored entry's hash.
+        if value and len(value) < 32:
+            raise ValueError("audit_key (EDB_AUDIT_KEY) must be at least 32 characters")
+        return value
 
     @model_validator(mode="after")
     def _ensure_secrets(self) -> EDBConfig:

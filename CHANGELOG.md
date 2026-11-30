@@ -12,6 +12,9 @@
   `audit_key_enabled` entry. With a key, `verify_chain()` (and `GET /admin/audit/verify`) rejects an
   unkeyed entry after a keyed one and a log with no keyed entry; without the key it cannot verify
   keyed entries. Unset, nothing changes. Changing or losing the key makes existing keyed entries fail.
+  The key must be at least 32 characters. It protects the entries that are kept: removing all keyed
+  entries, like deleting the newest ones, is detected only against a checkpoint recorded outside the
+  database.
 
 ### Fixed
 

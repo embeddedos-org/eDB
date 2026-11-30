@@ -309,7 +309,7 @@ class TestConcurrentLogging:
         assert audit.verify_chain() == (True, "Audit chain verified: 400 entries intact")
 
 
-KEY = "test-audit-key"
+KEY = "test-audit-key-at-least-32-characters"
 
 
 def _versions(engine):
@@ -407,3 +407,12 @@ def test_app_state_passes_the_configured_key(tmp_path):
     state = AppState(config)
     assert _versions(state.database.engine) == [3]
     assert state.audit.verify_chain() == (True, "Audit chain verified: 1 entries intact")
+
+
+def test_config_rejects_a_short_audit_key():
+    from pydantic import ValidationError
+
+    from edb.config import EDBConfig
+
+    with pytest.raises(ValidationError, match="at least 32 characters"):
+        EDBConfig(jwt_secret="j" * 40, encryption_key="e" * 40, audit_key="short")
