@@ -25,12 +25,14 @@ def h(admin_token):
 
 @pytest.fixture
 def numbers(app_client, h):
-    """A table ``numbers`` holding ids 1 to 5."""
+    """A table ``numbers`` holding ids 1 to 5, and a document collection ``numbers``
+    holding documents d1 to d5, so the select and find routes page over real data."""
     columns = [{"name": "id", "col_type": "INTEGER", "primary_key": True}]
     resp = app_client.post("/sql/tables", json={"name": "numbers", "columns": columns}, headers=h)
     assert resp.status_code == 200
     for i in range(1, 6):
         app_client.post("/sql/tables/numbers/insert", json={"data": {"id": i}}, headers=h)
+        app_client.post("/docs/numbers", json={"data": {"n": i}, "doc_id": f"d{i}"}, headers=h)
 
 
 @pytest.mark.parametrize("path", PATHS)
@@ -77,3 +79,21 @@ def test_select_body_can_still_be_paged(app_client, h, numbers):
     resp = app_client.post("/sql/tables/numbers/select", json=body, headers=h)
     assert resp.status_code == 200
     assert [row["id"] for row in resp.json()["rows"]] == [2, 3]
+
+
+def test_find_body_can_still_be_paged(app_client, h, numbers):
+    resp = app_client.post("/docs/numbers/find", json={"limit": 2, "offset": 1}, headers=h)
+    assert resp.status_code == 200
+    assert [doc["id"] for doc in resp.json()["documents"]] == ["d2", "d3"]
+
+
+# The GET routes take the range as query parameters; the published schema must
+# still advertise it, not only enforce it.
+@pytest.mark.parametrize("path", ["/sql/tables/{table_name}", "/admin/audit", "/graph/nodes"])
+def test_get_routes_publish_the_paging_range(app_client, path):
+    parameters = app_client.get("/openapi.json").json()["paths"][path]["get"]["parameters"]
+    schema = {p["name"]: p["schema"] for p in parameters}
+    assert (schema["limit"]["minimum"], schema["limit"]["maximum"]) == (1, 1000)
+    assert schema["limit"]["default"] == 100
+    assert (schema["offset"]["minimum"], schema["offset"]["maximum"]) == (0, 2**63 - 1)
+    assert schema["offset"]["default"] == 0

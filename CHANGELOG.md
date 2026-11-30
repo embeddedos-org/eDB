@@ -133,6 +133,8 @@
   `POST /docs/{collection}/find` too, as on `GET /sql/tables/{table_name}`, `GET /admin/audit` and
   `GET /graph/nodes`; anything else returns 422. The select body had no bounds, so `"limit": -1`
   returned every row, and the find body accepted `"limit": 0`. Leaving `limit` out still works as before.
+  A caller that sent `"limit": -1` or a value above 1000 to get a whole table can leave `limit` out,
+  which still returns every row, or page with `limit` at most 1000 and an increasing `offset`.
 
 ## [3.0.1] - 2026-05-16
 
