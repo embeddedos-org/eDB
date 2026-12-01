@@ -87,6 +87,31 @@ def deactivate_user(
     return {"message": "User deactivated"}
 
 
+@router.put("/users/{user_id}/activate")
+def reactivate_user(
+    user_id: str,
+    state: Annotated[AppState, Depends(get_app_state)],
+    user: Annotated[dict[str, Any], Depends(require_permission(Permission.ADMIN_USERS))],
+) -> dict[str, str]:
+    """Reactivate a deactivated user account (admin only)."""
+    if state.user_manager.get_by_id(user_id) is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    if not state.user_manager.reactivate_user(user_id):
+        return {"message": "User is already active"}
+    # Deactivation does not revoke tokens; they stop working only because every
+    # request re-reads is_active. Reactivating would bring back every unexpired
+    # token issued before the deactivation, so they are revoked now and the user
+    # logs in again.
+    state.token_blacklist.revoke_all_for_user(user_id)
+    state.audit.log(
+        event_type="admin",
+        action="user_reactivated",
+        user_id=user.get("sub"),
+        details={"target_user": user_id},
+    )
+    return {"message": "User reactivated; they must log in again"}
+
+
 @router.get("/audit")
 def get_audit_logs(
     state: Annotated[AppState, Depends(get_app_state)],

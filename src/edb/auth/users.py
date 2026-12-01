@@ -200,6 +200,21 @@ class UserManager:
         self._engine.commit()
         return self._updated_or_refused(cursor.rowcount, user_id)
 
+    def reactivate_user(self, user_id: str) -> bool:
+        """Reactivate a deactivated user account.
+
+        Returns True if the user was inactive and is now active, False if there is
+        no such user or the user was already active.
+        """
+        now = datetime.now(UTC).isoformat()
+        cursor = self._engine.execute(
+            f'UPDATE "{USERS_TABLE}" SET is_active = 1, updated_at = ? '
+            "WHERE id = ? AND is_active = 0",
+            (now, user_id),
+        )
+        self._engine.commit()
+        return bool(cursor.rowcount > 0)
+
     def _updated_or_refused(self, rowcount: int, user_id: str) -> bool:
         """Turn an UPDATE's row count into the result: no row means either no such
         user (False) or the last-admin condition left it alone (LastAdminError)."""

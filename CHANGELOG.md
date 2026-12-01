@@ -16,6 +16,12 @@
   entries, like deleting the newest ones, is detected only against a checkpoint recorded outside the
   database. eDB versions before this one report a keyed log as tampered, so enable the key only once
   rolling back to them is ruled out.
+- `PUT /admin/users/{user_id}/activate` and `UserManager.reactivate_user()` reactivate a deactivated
+  user; before, nothing could, short of editing `_edb_users` by hand. Reactivation revokes every token
+  the user was issued before it, so they log in again: deactivation does not revoke tokens (they stop
+  working because each request checks `is_active`), and without this an unexpired token from before
+  the deactivation would work again. An unknown id returns 404; an already active user is left as it
+  is, with its sessions, and the response says so.
 
 ### Fixed
 
