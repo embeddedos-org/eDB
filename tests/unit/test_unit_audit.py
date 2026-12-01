@@ -108,11 +108,12 @@ class TestRetrieval:
 
     # eDB#217: the logger checks limit and offset itself, not only the route.
     @pytest.mark.parametrize(
-        "kwargs", [{"limit": -1}, {"limit": 2**63}, {"offset": -1}, {"offset": 2**63}]
+        "kwargs",
+        [{"limit": -1}, {"limit": 0}, {"limit": 2**63}, {"offset": -1}, {"offset": 2**63}],
     )
     def test_get_logs_rejects_a_limit_or_offset_out_of_range(self, audit, kwargs):
         _log_three(audit)
-        with pytest.raises(ValueError, match="must be between 0 and"):
+        with pytest.raises(ValueError, match="must be between"):
             audit.get_logs(**kwargs)
 
     @pytest.mark.parametrize(
@@ -123,9 +124,9 @@ class TestRetrieval:
         with pytest.raises(TypeError, match="must be an int"):
             audit.get_logs(**kwargs)
 
-    def test_get_logs_accepts_zero_and_the_largest_sqlite_integer(self, audit):
+    def test_get_logs_accepts_the_smallest_and_largest_values(self, audit):
         _log_three(audit)
-        assert audit.get_logs(limit=0) == []
+        assert len(audit.get_logs(limit=1, offset=0)) == 1
         assert len(audit.get_logs(limit=2**63 - 1)) == 3
         assert audit.get_logs(offset=2**63 - 1) == []
 

@@ -310,11 +310,12 @@ class TestSelect:
 
     # eDB#217: the store checks limit and offset itself, not only the routes.
     @pytest.mark.parametrize(
-        "kwargs", [{"limit": -1}, {"limit": 2**63}, {"offset": -1}, {"offset": 2**63}]
+        "kwargs",
+        [{"limit": -1}, {"limit": 0}, {"limit": 2**63}, {"offset": -1}, {"offset": 2**63}],
     )
     def test_select_rejects_a_limit_or_offset_out_of_range(self, users, kwargs):
         seed_users(users, 3)
-        with pytest.raises(ValueError, match="must be between 0 and"):
+        with pytest.raises(ValueError, match="must be between"):
             users.select("users", **kwargs)
 
     @pytest.mark.parametrize(
@@ -326,9 +327,9 @@ class TestSelect:
         with pytest.raises(TypeError, match="must be an int"):
             users.select("users", **kwargs)
 
-    def test_select_accepts_zero_and_the_largest_sqlite_integer(self, users):
+    def test_select_accepts_the_smallest_and_largest_values(self, users):
         seed_users(users, 3)
-        assert users.select("users", limit=0).row_count == 0
+        assert users.select("users", limit=1, offset=0).row_count == 1
         assert users.select("users", limit=2**63 - 1).row_count == 3
         assert users.select("users", offset=2**63 - 1).row_count == 0
 
