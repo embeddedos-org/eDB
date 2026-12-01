@@ -61,6 +61,28 @@ class TestGraphNodes(unittest.TestCase):
             self.g.get_node("n1"), {"id": "n1", "label": "Admin", "properties": {"age": 30}}
         )
 
+    # eDB#206: the store checks limit and offset itself, not only the route.
+    def test_find_nodes_rejects_a_limit_or_offset_out_of_range(self):
+        self.g.add_node("Person", node_id="a")
+        for kwargs in (
+            {"limit": -1},
+            {"limit": 0},
+            {"limit": 2**63},
+            {"offset": -1},
+            {"offset": 2**63},
+        ):
+            for label in ("Person", None):
+                with (
+                    self.subTest(label=label, **kwargs),
+                    self.assertRaisesRegex(ValueError, "limit must be between 1 and"),
+                ):
+                    self.g.find_nodes(label, **kwargs)
+
+    def test_find_nodes_accepts_the_largest_sqlite_integer(self):
+        self.g.add_node("Person", node_id="a")
+        self.assertEqual(len(self.g.find_nodes(limit=2**63 - 1)), 1)
+        self.assertEqual(self.g.find_nodes(offset=2**63 - 1), [])
+
     def test_delete_node_removes_incident_edges(self):
         self.g.add_node("Person", node_id="a")
         self.g.add_node("Person", node_id="b")
@@ -121,6 +143,16 @@ class TestGraphEdges(unittest.TestCase):
         knows = self.g.get_edges("a", direction="both", relationship="KNOWS")
         pairs = {(e["source_id"], e["target_id"]) for e in knows}
         self.assertEqual(pairs, {("a", "b"), ("c", "a")})
+
+    def test_get_edges_rejects_an_unknown_direction(self):
+        # eDB#206: any other value used to be answered as "both".
+        self.g.add_edge("a", "b", "KNOWS")
+        for direction in ("outgoing", "OUT", "", "either"):
+            with (
+                self.subTest(direction=direction),
+                self.assertRaisesRegex(ValueError, "direction must be"),
+            ):
+                self.g.get_edges("a", direction=direction)
 
     def test_delete_edge(self):
         e = self.g.add_edge("a", "b", "KNOWS")

@@ -7,6 +7,10 @@ from typing import Any
 
 from .engine import StorageEngine
 
+# The largest value SQLite can bind as an INTEGER.
+_MAX_SQLITE_INT = 2**63 - 1
+
+
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS _graph_nodes (
     node_id    TEXT PRIMARY KEY,
@@ -84,6 +88,14 @@ class GraphStore:
     def find_nodes(
         self, label: str | None = None, limit: int = 100, offset: int = 0
     ) -> list[dict[str, Any]]:
+        # Checked here, not only by the route (eDB#206): SQLite reads a negative
+        # LIMIT as "no limit", ignores a negative OFFSET, and cannot bind a value
+        # past its 64-bit range.
+        if not 1 <= limit <= _MAX_SQLITE_INT or not 0 <= offset <= _MAX_SQLITE_INT:
+            raise ValueError(
+                f"limit must be between 1 and {_MAX_SQLITE_INT}, "
+                f"and offset between 0 and {_MAX_SQLITE_INT}"
+            )
         # ORDER BY rowid is insertion order (add_node keeps the rowid on update),
         # so consecutive pages neither overlap nor skip nodes unless a node is
         # deleted between requests.
@@ -131,9 +143,13 @@ class GraphStore:
         elif direction == "in":
             query = "SELECT * FROM _graph_edges WHERE dst = ?"
             params = (node_id,)
-        else:  # both
+        elif direction == "both":
             query = "SELECT * FROM _graph_edges WHERE (src = ? OR dst = ?)"
             params = (node_id, node_id)
+        else:
+            # Any other value used to fall through to "both" and answer a
+            # different question than the caller asked (eDB#206).
+            raise ValueError(f"direction must be 'out', 'in' or 'both', not {direction!r}")
         if relationship is not None:
             query += " AND relationship = ?"
             params = (*params, relationship)
