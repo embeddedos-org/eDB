@@ -58,6 +58,11 @@
 - `GET /sql/tables/{table_name}` and `GET /admin/audit` reject a `limit` outside 1–1000, and an
   `offset` that is negative or past SQLite's 64-bit range, with 422. A negative `limit` returned every
   row, because SQLite reads it as "no limit", and a value past the 64-bit range failed with a 500 error.
+- `RelationalStore.select()` and `AuditLogger.get_logs()` check `limit` and `offset` themselves, as
+  the routes in front of them already did, so Python callers get a `ValueError` instead of a wrong
+  answer: both take 0 to 2^63 - 1 (`select()` also takes `None`, meaning no limit or no offset). A
+  negative `limit` returned every row or entry, a negative `offset` was ignored, and a value past
+  2^63 - 1 raised `OverflowError`.
 - `KeyValueStore.list_keys(prefix)` (and `GET /kv/keys?prefix=`, the `kv list` query) now matches the
   prefix literally. It used SQL `LIKE`, so `_` and `%` in the prefix acted as wildcards and ASCII
   letters matched case-insensitively: `user_` also returned `userX`, `users` and `User_2`. The scan is

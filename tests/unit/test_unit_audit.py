@@ -106,6 +106,21 @@ class TestRetrieval:
         assert len(page2) == 1
         assert page1[-1]["id"] > page2[0]["id"]
 
+    # eDB#217: the logger checks limit and offset itself, not only the route.
+    @pytest.mark.parametrize(
+        "kwargs", [{"limit": -1}, {"limit": 2**63}, {"offset": -1}, {"offset": 2**63}]
+    )
+    def test_get_logs_rejects_a_limit_or_offset_out_of_range(self, audit, kwargs):
+        _log_three(audit)
+        with pytest.raises(ValueError, match="must be between 0 and"):
+            audit.get_logs(**kwargs)
+
+    def test_get_logs_accepts_zero_and_the_largest_sqlite_integer(self, audit):
+        _log_three(audit)
+        assert audit.get_logs(limit=0) == []
+        assert len(audit.get_logs(limit=2**63 - 1)) == 3
+        assert audit.get_logs(offset=2**63 - 1) == []
+
 
 class TestVerifyChain:
     def test_empty_log_verifies(self, audit):

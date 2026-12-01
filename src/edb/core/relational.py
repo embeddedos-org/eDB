@@ -24,6 +24,9 @@ _TYPE_MAP = {
 # (SECURITY-STANDARDS.md: identifiers need an allowlist).
 _IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
+# The largest value SQLite can bind as an INTEGER.
+_MAX_SQLITE_INT = 2**63 - 1
+
 
 def _ident(name: str) -> str:
     """Return ``name`` unchanged if it is a plain SQL identifier, else raise."""
@@ -192,6 +195,13 @@ class RelationalStore:
         offset: int | None = None,
         order_by: str | None = None,
     ) -> QueryResult:
+        # Checked here, not only by the routes (eDB#217): SQLite reads a negative
+        # LIMIT as "no limit", ignores a negative OFFSET, and cannot bind a value
+        # past its 64-bit range. None (the default) means no limit / no offset.
+        # Anything that is not an int still reaches SQLite as a bound value.
+        for name, value in (("limit", limit), ("offset", offset)):
+            if isinstance(value, int) and not 0 <= value <= _MAX_SQLITE_INT:
+                raise ValueError(f"{name} must be between 0 and {_MAX_SQLITE_INT}")
         table = _ident(table)
         col_str = ", ".join(_ident(c) for c in columns) if columns else "*"
         sql = f"SELECT {col_str} FROM {table}"

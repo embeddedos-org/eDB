@@ -44,6 +44,9 @@ _HASHED_FIELDS = (
     "ip_address",
 )
 
+# The largest value SQLite can bind as an INTEGER.
+_MAX_SQLITE_INT = 2**63 - 1
+
 
 class AuditLogger:
     """Append-only audit log with hash chain verification."""
@@ -148,6 +151,12 @@ class AuditLogger:
         offset: int = 0,
     ) -> list[dict[str, Any]]:
         """Retrieve audit log entries with optional filtering."""
+        # Checked here, not only by GET /admin/audit (eDB#217): SQLite reads a
+        # negative LIMIT as "no limit", ignores a negative OFFSET, and cannot bind
+        # a value past its 64-bit range.
+        for name, value in (("limit", limit), ("offset", offset)):
+            if isinstance(value, int) and not 0 <= value <= _MAX_SQLITE_INT:
+                raise ValueError(f"{name} must be between 0 and {_MAX_SQLITE_INT}")
         sql = f'SELECT * FROM "{AUDIT_TABLE}"'
         params: list[Any] = []
         conditions = []
