@@ -94,15 +94,22 @@ def reactivate_user(
     user: Annotated[dict[str, Any], Depends(require_permission(Permission.ADMIN_USERS))],
 ) -> dict[str, str]:
     """Reactivate a deactivated user account (admin only)."""
-    if state.user_manager.get_by_id(user_id) is None:
+    target = state.user_manager.get_by_id(user_id)
+    if target is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
-    if not state.user_manager.reactivate_user(user_id):
+    if target.is_active:
         return {"message": "User is already active"}
     # Deactivation does not revoke tokens; they stop working only because every
     # request re-reads is_active. Reactivating would bring back every unexpired
-    # token issued before the deactivation, so they are revoked now and the user
-    # logs in again.
+    # token issued before the deactivation, so they are revoked, and revoked
+    # first: while the cutoff is being written the account is still inactive, and
+    # once is_active is set the cutoff is already there. get_current_user() and
+    # /auth/refresh read the account before the cutoff, so no request can see the
+    # account active without the cutoff.
     state.token_blacklist.revoke_all_for_user(user_id)
+    if not state.user_manager.reactivate_user(user_id):
+        # Reactivated by a concurrent request in the meantime.
+        return {"message": "User is already active"}
     state.audit.log(
         event_type="admin",
         action="user_reactivated",

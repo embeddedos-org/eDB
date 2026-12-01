@@ -17,11 +17,14 @@
   database. eDB versions before this one report a keyed log as tampered, so enable the key only once
   rolling back to them is ruled out.
 - `PUT /admin/users/{user_id}/activate` and `UserManager.reactivate_user()` reactivate a deactivated
-  user; before, nothing could, short of editing `_edb_users` by hand. Reactivation revokes every token
+  user; before, nothing could, short of editing `_edb_users` by hand. Reactivation revokes the tokens
   the user was issued before it, so they log in again: deactivation does not revoke tokens (they stop
   working because each request checks `is_active`), and without this an unexpired token from before
-  the deactivation would work again. An unknown id returns 404; an already active user is left as it
-  is, with its sessions, and the response says so.
+  the deactivation would work again. As for a password change, a token issued in the same second as
+  the revocation is kept (token times are whole seconds). The revocation is written before the account
+  is reactivated, and requests now check the account before token revocation, so no request sees the
+  account active without the revocation. An unknown id returns 404; an already active user is left as
+  it is, with its sessions, and the response says so.
 
 ### Fixed
 

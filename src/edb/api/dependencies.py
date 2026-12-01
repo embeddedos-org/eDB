@@ -104,12 +104,7 @@ async def get_current_user(
 
     payload = state.jwt_handler.verify_token(credentials.credentials)
     keys = revocation_keys(payload)
-    if (
-        payload is None
-        or keys is None
-        or state.token_blacklist.is_revoked(keys[0])
-        or state.token_blacklist.is_revoked_for_user(keys[1], keys[2])
-    ):
+    if payload is None or keys is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid or expired token",
@@ -129,6 +124,17 @@ async def get_current_user(
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="User not found or inactive",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    # Revocation is checked after the account, not before: reactivation writes
+    # the revocation cutoff before it sets is_active again (eDB#272), so a request
+    # that has seen the account active is sure to see the cutoff too.
+    if state.token_blacklist.is_revoked(keys[0]) or state.token_blacklist.is_revoked_for_user(
+        keys[1], keys[2]
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired token",
             headers={"WWW-Authenticate": "Bearer"},
         )
     payload["role"] = db_user.role.value
