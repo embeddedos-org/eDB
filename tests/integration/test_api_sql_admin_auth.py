@@ -301,6 +301,14 @@ class TestAdminUsers:
     def test_deactivate_unknown_user_returns_404(self, app_client, h):
         assert app_client.delete("/admin/users/no-such-id", headers=h).status_code == 404
 
+    def test_change_own_role_rejected(self, app_client, h):
+        # The only admin demoting themselves would leave no admin at all.
+        me = app_client.get("/auth/me", headers=h).json()
+        resp = app_client.put(f"/admin/users/{me['id']}/role", json={"role": "read_only"}, headers=h)
+        assert resp.status_code == 400
+        assert resp.json()["detail"] == "Cannot change your own role"
+        assert app_client.get("/admin/users", headers=h).status_code == 200
+
 
 class TestAdminAudit:
     def test_get_logs_filtered(self, app_client, h):

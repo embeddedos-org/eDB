@@ -215,6 +215,18 @@ class TestEnsureAdminExists:
         assert manager.get_by_username("other") is None
         assert len(manager.list_users()) == 1
 
+    def test_creates_admin_when_the_only_admin_is_deactivated(self):
+        # A deactivated admin cannot log in, so it must not block recovery.
+        manager = make_manager()
+        manager.ensure_admin_exists("root", STRONG)
+        root = manager.get_by_username("root")
+        assert root is not None
+        manager.deactivate_user(root.id)
+        assert manager.ensure_admin_exists("rescue", STRONG2) is True
+        rescue = manager.get_by_username("rescue")
+        assert rescue is not None
+        assert rescue.role is Role.ADMIN
+
     def test_reports_whether_it_created_the_admin(self):
         manager = make_manager()
         assert manager.ensure_admin_exists("root", STRONG) is True

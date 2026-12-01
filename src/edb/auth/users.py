@@ -161,13 +161,16 @@ class UserManager:
         return bool(cursor.rowcount > 0)
 
     def ensure_admin_exists(self, username: str, password: str) -> bool:
-        """Create an admin user with the provided credentials if no admins exist.
+        """Create an admin user with the provided credentials if no active admin exists.
 
-        Returns True if the admin was created, False if an admin already existed.
+        Returns True if the admin was created, False if an active admin already existed.
+        A deactivated admin does not count: it cannot log in, so with only such admins
+        left this is the way back to an admin (`edb admin create`).
         """
         validate_password_strength(password)
         row = self._engine.fetchone(
-            f'SELECT id FROM "{USERS_TABLE}" WHERE role = ?', (Role.ADMIN.value,)
+            f'SELECT id FROM "{USERS_TABLE}" WHERE role = ? AND is_active = 1',
+            (Role.ADMIN.value,),
         )
         if row is None:
             self.create_user(

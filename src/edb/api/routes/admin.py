@@ -38,6 +38,12 @@ def update_user_role(
     user: Annotated[dict[str, Any], Depends(require_permission(Permission.ADMIN_ROLES))],
 ) -> dict[str, str]:
     """Update a user's role (admin only)."""
+    # As with deactivation: an admin who could demote themselves could leave no
+    # admin at all, and nobody could then manage users through the API.
+    if user_id == user.get("sub"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Cannot change your own role"
+        )
     success = state.user_manager.update_role(user_id, request.role)
     if not success:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
