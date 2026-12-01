@@ -270,6 +270,45 @@ def test_list_keys_empty_prefix_lists_every_live_key(kv_store):
     assert sorted(kv_store.list_keys("")) == sorted(["a", "B", "\U0010ffff"])
 
 
+# Paging (eDB#260): GET /kv/keys pages through list_keys(), so the keys come back
+# in a fixed order and limit/offset are applied in SQL.
+def test_list_keys_returns_keys_in_key_order(kv_store):
+    for key in ["b", "a", "c", "B"]:
+        kv_store.set(key, 1)
+    assert kv_store.list_keys() == ["B", "a", "b", "c"]
+
+
+def test_list_keys_pages_cover_every_key_once(kv_store):
+    keys = [f"k{i:02d}" for i in range(25)]
+    for key in reversed(keys):
+        kv_store.set(key, 1)
+    pages = [kv_store.list_keys(limit=10, offset=offset) for offset in (0, 10, 20)]
+    assert [len(page) for page in pages] == [10, 10, 5]
+    assert [key for page in pages for key in page] == keys
+    assert kv_store.list_keys(limit=10, offset=25) == []
+
+
+def test_list_keys_pages_within_a_prefix_and_skips_expired_keys(kv_store):
+    for key in ["job_a", "job_b", "job_c", "job_d", "other"]:
+        kv_store.set(key, 1)
+    kv_store.set("job_aa", 1, ttl=-1)
+    assert kv_store.list_keys("job_", limit=2) == ["job_a", "job_b"]
+    assert kv_store.list_keys("job_", limit=2, offset=2) == ["job_c", "job_d"]
+
+
+def test_list_keys_without_limit_returns_every_key(kv_store):
+    for i in range(1500):
+        kv_store.set(f"k{i:04d}", 1)
+    assert len(kv_store.list_keys()) == 1500
+    assert kv_store.list_keys(limit=0) == []
+
+
+@pytest.mark.parametrize("kwargs", [{"limit": -1}, {"offset": -1}])
+def test_list_keys_rejects_a_negative_limit_or_offset(kv_store, kwargs):
+    with pytest.raises(ValueError, match="must not be negative"):
+        kv_store.list_keys(**kwargs)
+
+
 @pytest.mark.parametrize(
     ("prefix", "upper"),
     [

@@ -168,6 +168,13 @@
   returned every row, and the find body accepted `"limit": 0`. Leaving `limit` out still works as before.
   A caller that sent `"limit": -1` or a value above 1000 to get a whole table can leave `limit` out,
   which still returns every row, or page with `limit` at most 1000 and an increasing `offset`.
+- **Behavior change: `GET /kv/keys` returns one page of keys.** It takes `limit` (1 to 1000, default
+  100) and `offset`, like the other GET routes, and returns keys in key order; it returned every key
+  in one response and ignored both. A client that read every key in one call must now page with an
+  increasing `offset` until a page has fewer than `limit` keys. `KeyValueStore.list_keys()` takes
+  optional `limit` and `offset` (a negative value raises `ValueError`) and now always returns keys in
+  key order; without `limit` it still returns every key, so the `kv list` query of
+  `POST /ebot/query` is unchanged and not paged.
 
 ## [3.0.1] - 2026-05-16
 

@@ -132,7 +132,17 @@ class KeyValueStore:
         row = self._e.execute("SELECT expires_at FROM _kv WHERE key = ?", (key,)).fetchone()
         return row is not None and not self._is_expired(row["expires_at"])
 
-    def list_keys(self, prefix: str = "") -> list[str]:
+    def list_keys(self, prefix: str = "", limit: int | None = None, offset: int = 0) -> list[str]:
+        """Return the live keys that start with `prefix`, in key order.
+
+        `limit` caps how many are returned (None returns all of them) and `offset`
+        skips that many first, so a caller can page through a large store; the
+        fixed order keeps pages from overlapping or skipping keys.
+        """
+        if (limit is not None and limit < 0) or offset < 0:
+            raise ValueError("limit and offset must not be negative")
+        # SQLite reads LIMIT -1 as "no limit".
+        page = (-1 if limit is None else limit, offset)
         now = time.time()
         if prefix:
             # Keys that start with `prefix` are exactly the keys in
@@ -143,19 +153,22 @@ class KeyValueStore:
             if upper is None:
                 rows = self._e.execute(
                     "SELECT key FROM _kv WHERE key >= ?"
-                    " AND (expires_at IS NULL OR expires_at >= ?)",
-                    (prefix, now),
+                    " AND (expires_at IS NULL OR expires_at >= ?)"
+                    " ORDER BY key LIMIT ? OFFSET ?",
+                    (prefix, now, *page),
                 ).fetchall()
             else:
                 rows = self._e.execute(
                     "SELECT key FROM _kv WHERE key >= ? AND key < ?"
-                    " AND (expires_at IS NULL OR expires_at >= ?)",
-                    (prefix, upper, now),
+                    " AND (expires_at IS NULL OR expires_at >= ?)"
+                    " ORDER BY key LIMIT ? OFFSET ?",
+                    (prefix, upper, now, *page),
                 ).fetchall()
         else:
             rows = self._e.execute(
-                "SELECT key FROM _kv WHERE expires_at IS NULL OR expires_at >= ?",
-                (now,)
+                "SELECT key FROM _kv WHERE expires_at IS NULL OR expires_at >= ?"
+                " ORDER BY key LIMIT ? OFFSET ?",
+                (now, *page),
             ).fetchall()
         return [r["key"] for r in rows]
 
