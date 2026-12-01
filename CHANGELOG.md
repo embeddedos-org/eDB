@@ -173,9 +173,11 @@
   in one response and ignored both. A client that read every key in one call must now page with an
   increasing `offset` until a page has fewer than `limit` keys; each page reads the store as it is
   then, so keys written or expired during the walk can make it skip or repeat a key.
-  `KeyValueStore.list_keys()` takes optional `limit` and `offset` (outside 0 to 2^63 - 1 raises
-  `ValueError`) and now always returns keys in key order; without `limit` it still returns every
-  key, so the `kv list` query of `POST /ebot/query` is unchanged and not paged.
+  `KeyValueStore.list_keys()` takes optional `limit` and `offset` (an `int` from 0 to 2^63 - 1;
+  otherwise `ValueError`, or `TypeError` for a value that is not an `int`) and now always returns
+  keys in key order; without `limit` it still returns every key, so the `kv list` query of
+  `POST /ebot/query` is unchanged and not paged (#280). This changes the response of a published
+  route, a breaking change under Semantic Versioning.
 
 ## [3.0.1] - 2026-05-16
 

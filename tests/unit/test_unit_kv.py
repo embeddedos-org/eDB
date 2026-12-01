@@ -312,6 +312,15 @@ def test_list_keys_rejects_a_limit_or_offset_out_of_range(kv_store, kwargs):
         kv_store.list_keys(**kwargs)
 
 
+@pytest.mark.parametrize(
+    "kwargs", [{"limit": "-1"}, {"limit": -1.0}, {"limit": 1.5}, {"offset": "2"}, {"limit": True}]
+)
+def test_list_keys_rejects_a_limit_or_offset_that_is_not_an_int(kv_store, kwargs):
+    # SQLite would convert "-1" and -1.0 to -1, "no limit".
+    with pytest.raises(TypeError, match="must be an int"):
+        kv_store.list_keys(**kwargs)
+
+
 def test_list_keys_accepts_the_largest_sqlite_integer(kv_store):
     kv_store.set("a", 1)
     assert kv_store.list_keys(limit=2**63 - 1) == ["a"]

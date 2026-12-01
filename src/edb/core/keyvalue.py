@@ -32,6 +32,16 @@ _DELETE_BATCH_FALLBACK = 900
 _MAX_SQLITE_INT = 2**63 - 1
 
 
+def _check_page_arg(name: str, value: object) -> None:
+    """Raise unless `value` is an int SQLite can take as LIMIT or OFFSET."""
+    # bool is an int subclass, and SQLite would convert a str or float ("-1" and
+    # -1.0 both mean "no limit"), so only a real int is accepted.
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise TypeError(f"{name} must be an int, not {type(value).__name__}")
+    if not 0 <= value <= _MAX_SQLITE_INT:
+        raise ValueError(f"{name} must be between 0 and {_MAX_SQLITE_INT}, not {value}")
+
+
 def _prefix_upper_bound(prefix: str) -> str | None:
     """Smallest string greater than every string that starts with `prefix`.
 
@@ -146,10 +156,9 @@ class KeyValueStore:
         key. SQLite still reads the `offset` keys it skips, so a deep page costs
         more than the first one.
         """
-        if not (limit is None or 0 <= limit <= _MAX_SQLITE_INT) or not (
-            0 <= offset <= _MAX_SQLITE_INT
-        ):
-            raise ValueError(f"limit and offset must be between 0 and {_MAX_SQLITE_INT}")
+        if limit is not None:
+            _check_page_arg("limit", limit)
+        _check_page_arg("offset", offset)
         # SQLite reads LIMIT -1 as "no limit".
         page = (-1 if limit is None else limit, offset)
         now = time.time()
