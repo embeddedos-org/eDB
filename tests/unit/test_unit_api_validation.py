@@ -80,3 +80,15 @@ def test_non_finite_is_still_found_below_a_shallow_prefix():
     value = json.loads("[" * 50 + "NaN" + "]" * 50)
     with pytest.raises(ValueError, match="not valid JSON numbers"):
         check_json_value(value)
+
+
+def test_tuples_are_checked_like_lists():
+    # json.dumps() writes a tuple as an array, so a Python caller's tuple must
+    # not slip a NaN or an over-deep value past the check (eDB#274 review).
+    with pytest.raises(ValueError, match="not valid JSON numbers"):
+        check_json_value({"a": (1.0, float("nan"))})
+    value: Any = 1
+    for _ in range(MAX_JSON_DEPTH + 1):
+        value = (value,)
+    with pytest.raises(ValueError, match="levels deep"):
+        check_json_value(value)

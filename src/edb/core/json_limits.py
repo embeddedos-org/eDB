@@ -9,7 +9,8 @@ from __future__ import annotations
 import math
 from typing import Any
 
-# A value nested deeper than this is rejected with 422 (eDB#220). Past about
+# A value nested deeper than this is rejected (eDB#220): with 422 by the API, and
+# with QueryParseError by QueryParser.parse() (eDB#241). Past about
 # 300 levels FastAPI/Pydantic fails serializing the response, so the write
 # succeeded and every response containing the value returned 500 — a value
 # eDB could store but never return. 100 is far below the failure band and far
@@ -21,7 +22,7 @@ def check_json_value(value: Any) -> Any:
     """Return `value` unchanged, or raise ValueError if eDB must not store it."""
     # Python's JSON parser accepts NaN and Infinity, but they are not valid JSON.
     # Stored as-is, they were written to the database as invalid JSON and read
-    # back as null, so a request containing one is rejected with 422 instead.
+    # back as null, so a value containing one is rejected instead.
     # Iterative, not recursive: a value nested ~1000 deep must not blow the
     # stack while being rejected. Depth counts enclosing containers; the root
     # is 0, so a value wrapped in 100 lists is accepted and 101 is rejected.
@@ -36,6 +37,8 @@ def check_json_value(value: Any) -> Any:
             raise ValueError("NaN and Infinity are not valid JSON numbers")
         if isinstance(item, dict):
             stack.extend((v, depth + 1) for v in item.values())
-        elif isinstance(item, list):
+        elif isinstance(item, (list, tuple)):
+            # A tuple never comes from JSON, but a Python caller of the query layer
+            # can pass one, and json.dumps() stores it as an array.
             stack.extend((v, depth + 1) for v in item)
     return value

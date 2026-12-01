@@ -192,6 +192,12 @@ class TestParserRejectsUnstorableValues(unittest.TestCase):
             with self.subTest(write=name):
                 self.p.parse(body)
 
+    def test_tuples_are_refused_like_lists(self):
+        # A Python caller can pass a tuple; json.dumps() would store it as an array.
+        for name, body in self.writes((1.0, float("nan"))).items():
+            with self.subTest(write=name), self.assertRaises(QueryParseError):
+                self.p.parse(body)
+
     def test_kv_value_nested_past_the_limit_on_its_own_is_refused(self):
         # A KV value is checked from its own root, like PUT /kv/{key}'s body.
         ok = json.loads("[" * MAX_JSON_DEPTH + "1" + "]" * MAX_JSON_DEPTH)
