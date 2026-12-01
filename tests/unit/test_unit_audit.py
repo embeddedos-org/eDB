@@ -115,6 +115,14 @@ class TestRetrieval:
         with pytest.raises(ValueError, match="must be between 0 and"):
             audit.get_logs(**kwargs)
 
+    @pytest.mark.parametrize(
+        "kwargs", [{"limit": "-1"}, {"limit": -1.0}, {"offset": "-3"}, {"limit": True}]
+    )
+    def test_get_logs_rejects_a_limit_or_offset_that_is_not_an_int(self, audit, kwargs):
+        _log_three(audit)
+        with pytest.raises(TypeError, match="must be an int"):
+            audit.get_logs(**kwargs)
+
     def test_get_logs_accepts_zero_and_the_largest_sqlite_integer(self, audit):
         _log_three(audit)
         assert audit.get_logs(limit=0) == []

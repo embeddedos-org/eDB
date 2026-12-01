@@ -301,10 +301,11 @@ class TestSelect:
         assert result.rows[0]["name"] == "user1"
 
     @pytest.mark.parametrize("arg", ["limit", "offset"])
-    def test_limit_and_offset_are_bound_not_interpolated(self, users, arg):
-        # A non-integer must reach SQLite as a value, never as SQL text.
+    def test_limit_and_offset_are_never_interpolated(self, users, arg):
+        # A non-integer must never reach the SQL text; it is now refused before
+        # the query is built (eDB#217).
         seed_users(users, 3)
-        with pytest.raises(sqlite3.Error):
+        with pytest.raises(TypeError, match=f"{arg} must be an int"):
             users.select("users", **{arg: "(SELECT 1)"})
 
     # eDB#217: the store checks limit and offset itself, not only the routes.
@@ -314,6 +315,15 @@ class TestSelect:
     def test_select_rejects_a_limit_or_offset_out_of_range(self, users, kwargs):
         seed_users(users, 3)
         with pytest.raises(ValueError, match="must be between 0 and"):
+            users.select("users", **kwargs)
+
+    @pytest.mark.parametrize(
+        "kwargs", [{"limit": "-1"}, {"limit": -1.0}, {"offset": "-2"}, {"limit": True}]
+    )
+    def test_select_rejects_a_limit_or_offset_that_is_not_an_int(self, users, kwargs):
+        # SQLite would convert "-1" and -1.0 to -1, "no limit", and return every row.
+        seed_users(users, 3)
+        with pytest.raises(TypeError, match="must be an int"):
             users.select("users", **kwargs)
 
     def test_select_accepts_zero_and_the_largest_sqlite_integer(self, users):
