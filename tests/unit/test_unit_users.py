@@ -199,6 +199,8 @@ class TestUpdateRoleAndDeactivate:
 
     def test_update_role_missing_returns_false(self):
         assert make_manager().update_role("no-such-id", Role.ADMIN) is False
+        # A non-admin role takes the last-admin path; a missing id is still a 404.
+        assert make_manager().update_role("no-such-id", Role.READ_ONLY) is False
 
     def test_deactivate_missing_returns_false(self):
         assert make_manager().deactivate_user("no-such-id") is False

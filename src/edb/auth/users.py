@@ -65,6 +65,15 @@ _KEEPS_AN_ACTIVE_ADMIN = (
     f' OR (SELECT COUNT(*) FROM "{USERS_TABLE}" WHERE role = ? AND is_active = 1) > 1)'
 )
 
+# The complete statements, fixed at import time: only constants go into the SQL
+# text, and every value is bound through "?".
+_SET_ROLE = f'UPDATE "{USERS_TABLE}" SET role = ?, updated_at = ? WHERE id = ?'
+_SET_ROLE_KEEPING_AN_ADMIN = _SET_ROLE + _KEEPS_AN_ACTIVE_ADMIN
+_DEACTIVATE_KEEPING_AN_ADMIN = (
+    f'UPDATE "{USERS_TABLE}" SET is_active = 0, updated_at = ? WHERE id = ?'
+    + _KEEPS_AN_ACTIVE_ADMIN
+)
+
 
 class UserManager:
     """Manages eDB users: creation, authentication, password hashing."""
@@ -162,12 +171,13 @@ class UserManager:
         user is the last active admin and `role` is not admin.
         """
         now = datetime.now(UTC).isoformat()
-        sql = f'UPDATE "{USERS_TABLE}" SET role = ?, updated_at = ? WHERE id = ?'
-        params: tuple[str, ...] = (role.value, now, user_id)
-        if role is not Role.ADMIN:
-            sql += _KEEPS_AN_ACTIVE_ADMIN
-            params += (Role.ADMIN.value, Role.ADMIN.value)
-        cursor = self._engine.execute(sql, params)
+        if role is Role.ADMIN:
+            cursor = self._engine.execute(_SET_ROLE, (role.value, now, user_id))
+        else:
+            cursor = self._engine.execute(
+                _SET_ROLE_KEEPING_AN_ADMIN,
+                (role.value, now, user_id, Role.ADMIN.value, Role.ADMIN.value),
+            )
         self._engine.commit()
         return self._updated_or_refused(cursor.rowcount, user_id)
 
@@ -179,9 +189,7 @@ class UserManager:
         """
         now = datetime.now(UTC).isoformat()
         cursor = self._engine.execute(
-            f'UPDATE "{USERS_TABLE}" SET is_active = 0, updated_at = ? WHERE id = ?'
-            + _KEEPS_AN_ACTIVE_ADMIN,
-            (now, user_id, Role.ADMIN.value, Role.ADMIN.value),
+            _DEACTIVATE_KEEPING_AN_ADMIN, (now, user_id, Role.ADMIN.value, Role.ADMIN.value)
         )
         self._engine.commit()
         return self._updated_or_refused(cursor.rowcount, user_id)
