@@ -171,10 +171,15 @@ class UserManager:
         user is the last active admin and `role` is not admin.
         """
         now = datetime.now(UTC).isoformat()
+        # Sourcery's raw-query rule flags any execute() whose SQL is not a literal.
+        # These statements are module constants built only from constants, and every
+        # value is bound through "?", so the rule is suppressed on these calls.
         if role is Role.ADMIN:
-            cursor = self._engine.execute(_SET_ROLE, (role.value, now, user_id))
+            cursor = self._engine.execute(  # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query
+                _SET_ROLE, (role.value, now, user_id)
+            )
         else:
-            cursor = self._engine.execute(
+            cursor = self._engine.execute(  # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query
                 _SET_ROLE_KEEPING_AN_ADMIN,
                 (role.value, now, user_id, Role.ADMIN.value, Role.ADMIN.value),
             )
@@ -188,7 +193,8 @@ class UserManager:
         user is the last active admin.
         """
         now = datetime.now(UTC).isoformat()
-        cursor = self._engine.execute(
+        # A module constant statement, every value bound through "?": see update_role().
+        cursor = self._engine.execute(  # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query
             _DEACTIVATE_KEEPING_AN_ADMIN, (now, user_id, Role.ADMIN.value, Role.ADMIN.value)
         )
         self._engine.commit()
