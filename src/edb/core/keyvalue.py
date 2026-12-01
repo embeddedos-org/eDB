@@ -173,6 +173,14 @@ class KeyValueStore:
         return cur.rowcount
 
     def get_many(self, keys: list[str]) -> dict[str, Any]:
+        """Return the values of the keys in ``keys`` that exist and have not expired.
+
+        Expired keys found here are deleted as a best-effort cleanup. If that
+        fails, the failure is logged and rolled back, not raised: the call still
+        returns the values it read, and the expired rows stay stored until a
+        later get() or prune_expired(). If the rollback fails as well, its error
+        is raised, because the connection may still be inside the transaction.
+        """
         if not keys:
             return {}
 
@@ -212,15 +220,18 @@ class KeyValueStore:
                     )
                 self._e.execute("COMMIT")
             except Exception:
-                self._e.execute("ROLLBACK")
                 # The values are already read, so the caller still gets them; the
                 # expired rows stay stored until a later get or prune_expired().
-                # Log it so a failing cleanup is not mistaken for a working one.
+                # Logged before the ROLLBACK, which can fail as well, so the
+                # cleanup failure is never lost. A failing ROLLBACK is not caught:
+                # it can leave the connection inside the transaction, where
+                # commit() does nothing, so later writes would look saved and not be.
                 logger.warning(
-                    "get_many() could not delete %d expired keys; rolled back",
+                    "get_many() could not delete %d expired key(s); rolling back",
                     len(keys_to_delete),
                     exc_info=True,
                 )
+                self._e.execute("ROLLBACK")
 
         return result
 
