@@ -7,6 +7,7 @@ verification to detect tampering.
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 import sqlite3
 import threading
@@ -19,10 +20,20 @@ AUDIT_TABLE = "_edb_audit_log"
 
 # How entry_hash is computed; stored per entry so older logs still verify.
 # 1: "|"-joined text without username and ip_address (logs written before 2).
-# 2: a JSON array of every stored field, so none can be changed unnoticed.
-# Accepting version 1 entries anywhere is safe only while no version is keyed:
-# a keyed version (#236) must reject version 1 after it, or relabelling skips the key.
+# 2: SHA-256 of a JSON array of every stored field, so none can be changed
+#    unnoticed. Anyone who can write the database can still recompute it.
+# 3: HMAC-SHA256 of the same array with the audit key (EDB_AUDIT_KEY), so a
+#    changed entry cannot be given a valid hash without the key (#236).
+# Version 1 and 2 entries carry no secret, so after a version 3 entry they are
+# rejected: otherwise relabelling a keyed entry as unkeyed would skip the key.
+# With a key configured, a log whose entries are all unkeyed is rejected, and a
+# logger given a key writes one keyed "audit_key_enabled" entry when the newest
+# entry is unkeyed. The key protects the entries that are kept: removing every
+# keyed entry and rewriting the rest as version 2 looks, after the next start, like
+# a key enabled on an older log. Like deleting the newest entries, that is only
+# detected against a checkpoint recorded outside the database (#236).
 HASH_VERSION = 2
+KEYED_HASH_VERSION = 3
 _HASHED_FIELDS = (
     "timestamp",
     "event_type",
@@ -37,14 +48,20 @@ _HASHED_FIELDS = (
 class AuditLogger:
     """Append-only audit log with hash chain verification."""
 
-    def __init__(self, engine: StorageEngine) -> None:
+    def __init__(self, engine: StorageEngine, key: str | None = None) -> None:
         self._engine = engine
+        # With a key, new entries are written as version 3 (keyed); without one
+        # as version 2, and a log holding version 3 entries cannot be verified.
+        self._key = key.encode("utf-8") if key else None
+        self._version = KEYED_HASH_VERSION if self._key else HASH_VERSION
         # FastAPI runs sync routes in a thread pool, so two requests can log at
         # once. Reading the last hash and inserting the next entry must not
         # interleave, or both entries chain to the same predecessor and
         # verify_chain() reports the log as tampered.
         self._lock = threading.Lock()
         self._ensure_table()
+        if self._key is not None and not self._newest_entry_is_keyed():
+            self.log(event_type="audit", action="audit_key_enabled")
 
     def _ensure_table(self) -> None:
         self._engine.execute(f"""
@@ -100,7 +117,7 @@ class AuditLogger:
                 "details": details_json,
                 "ip_address": ip_address,
             }
-            entry_hash = self._hash(entry, prev_hash, HASH_VERSION)
+            entry_hash = self._hash(entry, prev_hash, self._version)
 
             cursor = self._engine.execute(
                 f"""INSERT INTO "{AUDIT_TABLE}"
@@ -117,7 +134,7 @@ class AuditLogger:
                     ip_address,
                     prev_hash,
                     entry_hash,
-                    HASH_VERSION,
+                    self._version,
                 ),
             )
             self._engine.commit()
@@ -158,20 +175,42 @@ class AuditLogger:
         """
         rows = self._engine.fetchall(f'SELECT * FROM "{AUDIT_TABLE}" ORDER BY id ASC')
         if not rows:
+            if self._key is not None:
+                # A logger given a key always writes a keyed entry, so with a key
+                # configured an empty log means its entries were deleted.
+                return False, (
+                    "No keyed entry (hash_version 3) although an audit key is configured: "
+                    "the audit log was emptied"
+                )
             return True, "Audit log is empty"
 
         prev_hash = "genesis"
+        keyed_seen = False
         for row in rows:
             version = row["hash_version"]
-            if version not in (1, HASH_VERSION):
+            if version not in (1, HASH_VERSION, KEYED_HASH_VERSION) or (
+                keyed_seen and version != KEYED_HASH_VERSION
+            ):
                 return False, f"Tampered entry detected at ID {row['id']}: hash_version {version}"
+            if version == KEYED_HASH_VERSION:
+                if self._key is None:
+                    return False, (
+                        f"Cannot verify entry {row['id']}: it is keyed (hash_version 3) "
+                        "and no audit key is configured"
+                    )
+                keyed_seen = True
             if row["prev_hash"] != prev_hash:
                 return False, f"Chain broken at entry {row['id']}: prev_hash mismatch"
-            if row["entry_hash"] != self._hash(row, prev_hash, version):
+            if not self._hash_matches(row["entry_hash"], self._hash(row, prev_hash, version)):
                 return False, f"Tampered entry detected at ID {row['id']}"
 
             prev_hash = row["entry_hash"]
 
+        if self._key is not None and not keyed_seen:
+            return False, (
+                "No keyed entry (hash_version 3) although an audit key is configured: "
+                "the keyed entries were removed or rewritten"
+            )
         return True, f"Audit chain verified: {len(rows)} entries intact"
 
     def count(self) -> int:
@@ -179,8 +218,7 @@ class AuditLogger:
         row = self._engine.fetchone(f'SELECT COUNT(*) as cnt FROM "{AUDIT_TABLE}"')
         return row["cnt"] if row else 0
 
-    @staticmethod
-    def _hash(entry: Any, prev_hash: str, version: int) -> str:
+    def _hash(self, entry: Any, prev_hash: str, version: int) -> str:
         """Hash an entry (a dict or a row) the way its hash_version says."""
         if version == 1:
             data = (
@@ -195,7 +233,28 @@ class AuditLogger:
                 [entry[field] for field in _HASHED_FIELDS] + [prev_hash],
                 default=lambda value: {"bytes": value.hex()},
             )
+            if version == KEYED_HASH_VERSION:
+                if self._key is None:
+                    raise RuntimeError("a keyed hash was requested without an audit key")
+                return hmac.new(self._key, data.encode("utf-8"), hashlib.sha256).hexdigest()
         return hashlib.sha256(data.encode("utf-8")).hexdigest()
+
+    @staticmethod
+    def _hash_matches(stored: Any, expected: str) -> bool:
+        # Constant time, so how long a comparison takes says nothing about how
+        # much of a keyed hash matched. Compared as bytes: compare_digest() raises
+        # on a non-ASCII str, and a stored value can be anything someone wrote.
+        if not isinstance(stored, str):
+            return False
+        return hmac.compare_digest(stored.encode("utf-8"), expected.encode("utf-8"))
+
+    def _newest_entry_is_keyed(self) -> bool:
+        # The newest entry is enough: after a keyed entry every valid entry is keyed.
+        # It is found by primary key, so this does not scan the log on every start.
+        row = self._engine.fetchone(
+            f'SELECT hash_version FROM "{AUDIT_TABLE}" ORDER BY id DESC LIMIT 1'
+        )
+        return row is not None and row["hash_version"] == KEYED_HASH_VERSION
 
     def _get_last_hash(self) -> str:
         row = self._engine.fetchone(

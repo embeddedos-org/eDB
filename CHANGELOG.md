@@ -6,6 +6,16 @@
 
 - `GET /graph/nodes` and `GraphStore.find_nodes()` take an `offset`, so nodes past the 1000-node
   `limit` can be read. Nodes are returned in the order they were added.
+- `EDB_AUDIT_KEY` (`audit_key`): with it set, new audit entries are hashed with HMAC-SHA256 and the
+  key (`hash_version` 3), so someone who can write the database but lacks the key can no longer edit an
+  entry and recompute the chain unnoticed. On the first start with a key, eDB writes one keyed
+  `audit_key_enabled` entry. With a key, `verify_chain()` (and `GET /admin/audit/verify`) rejects an
+  unkeyed entry after a keyed one and a log with no keyed entry; without the key it cannot verify
+  keyed entries. Unset, nothing changes. Changing or losing the key makes existing keyed entries fail.
+  The key must be at least 32 characters. It protects the entries that are kept: removing all keyed
+  entries, like deleting the newest ones, is detected only against a checkpoint recorded outside the
+  database. eDB versions before this one report a keyed log as tampered, so enable the key only once
+  rolling back to them is ruled out.
 
 ### Fixed
 
