@@ -252,6 +252,13 @@ class TestCheckpoint:
             f"Checkpoint entry {last_id} is not a valid entry id",
         )
 
+    def test_checkpoint_from_another_log_is_not_reported_as_deleted(self, audit, engine):
+        _log_three(audit)
+        assert audit.verify_checkpoint(99, "abc") == (
+            False,
+            "Checkpoint entry 99 was never in this log: the checkpoint is from a different log",
+        )
+
     def test_binary_entry_hash_checkpoint_is_returned_as_hex(self, audit, engine):
         _log_three(audit)
         engine.execute(f"UPDATE \"{AUDIT_TABLE}\" SET entry_hash = X'FF' WHERE id = 3")

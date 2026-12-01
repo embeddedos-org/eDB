@@ -111,7 +111,9 @@ def verify_audit_chain(
     """Verify audit log hash chain integrity (admin only).
 
     The response includes the current checkpoint; passing a previously recorded
-    one as last_id and head also checks that no entry up to it was deleted.
+    one as last_id and head also checks that no entry up to it was deleted. When
+    verification fails the checkpoint is null: one taken from a log that failed
+    must never be recorded, or later checks would start trusting the tampered log.
     """
     if (last_id is None) != (head is None):
         raise HTTPException(status_code=422, detail="last_id and head must be given together")
@@ -129,7 +131,7 @@ def verify_audit_chain(
         if not still_present:
             is_valid = False
             message = f"{message}; the log changed during verification: {current_message}"
-    return {"valid": is_valid, "message": message, "checkpoint": current}
+    return {"valid": is_valid, "message": message, "checkpoint": current if is_valid else None}
 
 
 @router.get("/stats")

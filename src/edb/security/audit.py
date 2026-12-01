@@ -201,6 +201,16 @@ class AuditLogger:
             f'SELECT entry_hash FROM "{AUDIT_TABLE}" WHERE id = ?', (last_id,)
         )
         if row is None:
+            # sqlite_sequence keeps the highest id the table has ever used, so an id
+            # above it was never in this log: an operator's mistake, not a deletion.
+            seq = self._engine.fetchone(
+                "SELECT seq FROM sqlite_sequence WHERE name = ?", (AUDIT_TABLE,)
+            )
+            if seq is None or last_id > seq["seq"]:
+                return False, (
+                    f"Checkpoint entry {last_id} was never in this log: "
+                    "the checkpoint is from a different log"
+                )
             return False, f"Checkpoint entry {last_id} is missing: entries were deleted"
         if row["entry_hash"] != head:
             return False, f"Checkpoint entry {last_id} has a different hash: it was replaced"

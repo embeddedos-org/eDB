@@ -397,6 +397,15 @@ class TestAdminAudit:
         params = {"last_id": last_id, "head": "abc"}
         assert app_client.get("/admin/audit/verify", params=params, headers=h).status_code == 422
 
+    def test_failed_verification_returns_no_checkpoint(self, app_client, h):
+        # A checkpoint from a log that failed verification must never be recorded.
+        engine = app_client.app.state.edb.database.engine
+        engine.execute("UPDATE _edb_audit_log SET action = 'nothing_happened' WHERE id = 1")
+        engine.commit()
+        body = app_client.get("/admin/audit/verify", headers=h).json()
+        assert body["valid"] is False
+        assert body["checkpoint"] is None
+
     def test_verify_reports_a_binary_entry_hash_instead_of_failing(self, app_client, h):
         engine = app_client.app.state.edb.database.engine
         engine.execute(

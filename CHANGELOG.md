@@ -8,7 +8,9 @@
   `GET /admin/audit/verify` response. Recorded outside the database and passed back as
   `?last_id=...&head=...`, it shows whether entries up to it were deleted, which `verify_chain()` alone
   cannot: deleting the newest entries left a valid, shorter chain. Entries written after a checkpoint
-  are covered only by a newer one.
+  are covered only by a newer one. Record a checkpoint only from a verification that passed (a failed
+  one returns `checkpoint: null`), and keep it where the database's writers cannot reach it, such as
+  another host; a later check that fails against it should be treated as an incident.
 - `GET /graph/nodes` and `GraphStore.find_nodes()` take an `offset`, so nodes past the 1000-node
   `limit` can be read. Nodes are returned in the order they were added.
 - `EDB_AUDIT_KEY` (`audit_key`): with it set, new audit entries are hashed with HMAC-SHA256 and the
