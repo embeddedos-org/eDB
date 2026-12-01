@@ -58,9 +58,9 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
 
         self._requests[client_ip].append(now)
 
-        start = time.time()
+        start = time.monotonic()
         response = await call_next(request)
-        duration = time.time() - start
+        duration = time.monotonic() - start
         response.headers["X-Process-Time"] = f"{duration:.4f}"
         return response
 
@@ -69,9 +69,9 @@ class RequestLoggingMiddleware(BaseHTTPMiddleware):
     """Logs all incoming requests."""
 
     async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
-        start = time.time()
+        start = time.monotonic()
         response = await call_next(request)
-        duration = time.time() - start
+        duration = time.monotonic() - start
         logger.info(
             "%s %s %s %.3fs",
             request.method,

@@ -127,7 +127,10 @@
 - The API rate limiter: a 429 now carries the CORS headers, so a browser app on an allowed origin can
   read it instead of seeing a CORS error; browser preflight (`OPTIONS`) requests no longer count
   against the limit; and setting the system clock back no longer keeps clients locked out, since the
-  window is measured on a monotonic clock. `CORSMiddleware` now runs outside `RateLimitMiddleware`.
+  window is measured on a monotonic clock. `CORSMiddleware` now runs outside `RateLimitMiddleware`, so
+  preflight requests are answered by CORS and are not rate limited at all: an accepted trade-off, as
+  they need no authentication and reach no route. `X-Process-Time` and the request log measure
+  durations on the monotonic clock too.
 
 ### Changed
 

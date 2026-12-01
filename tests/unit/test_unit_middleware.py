@@ -58,3 +58,25 @@ def test_setting_the_system_clock_back_does_not_lock_clients_out(clock, monkeypa
     monkeypatch.setattr(middleware.time, "time", lambda: clock[0] - 3600)
     clock[0] += 61
     assert _send(limiter, "1.1.1.1").status_code == 200
+
+
+def _wall_clock_set_back_during_the_request(monkeypatch):
+    # The first wall-clock read is before the request, the second after it, an
+    # hour earlier: the system clock was set back while the request ran.
+    wall = iter([5000.0, 1400.0])
+    monkeypatch.setattr(middleware.time, "time", lambda: next(wall))
+
+
+def test_process_time_is_not_negative_when_the_wall_clock_goes_back(clock, monkeypatch):
+    _wall_clock_set_back_during_the_request(monkeypatch)
+    limiter = middleware.RateLimitMiddleware(app=None, max_requests=10, window_seconds=60)
+    assert float(_send(limiter, "1.1.1.1").headers["X-Process-Time"]) >= 0
+
+
+def test_logged_duration_is_not_negative_when_the_wall_clock_goes_back(clock, monkeypatch, caplog):
+    _wall_clock_set_back_during_the_request(monkeypatch)
+    logging_middleware = middleware.RequestLoggingMiddleware(app=None)
+    with caplog.at_level("INFO", logger="edb.api.middleware"):
+        asyncio.run(logging_middleware.dispatch(_request("1.1.1.1"), _ok))
+    duration = caplog.records[-1].getMessage().split()[-1]  # "GET / 200 0.000s"
+    assert float(duration.rstrip("s")) >= 0
