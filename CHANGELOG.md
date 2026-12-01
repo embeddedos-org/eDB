@@ -108,9 +108,11 @@
   named `idx_graph_nodes_label`. The index is created on the next open of an existing database and
   changes no results.
 - `GraphStore.find_nodes()` and `GraphStore.get_edges()` check their own arguments, as the
-  `/graph/*` routes already did, so Python callers get a `ValueError` instead of a wrong answer.
-  `find_nodes()` takes `limit` 1 to 2^63 - 1 and `offset` 0 to 2^63 - 1: a negative `limit` returned
-  every node, a negative `offset` was ignored, and a value past 2^63 - 1 raised `OverflowError`.
+  `/graph/*` routes already did, so Python callers get an error instead of a wrong answer.
+  `find_nodes()` takes an `int` `limit` from 1 to 2^63 - 1 and `offset` from 0 to 2^63 - 1, and
+  raises `ValueError` otherwise (`TypeError` for a value that is not an `int`): a negative `limit`
+  returned every node, a negative `offset` was ignored, and a value past 2^63 - 1 raised
+  `OverflowError`.
   `get_edges()` takes `direction` `"out"`, `"in"` or `"both"`: any other value, such as `"outgoing"`,
   was answered as `"both"`.
 - `RelationalStore.create_table()` (and `POST /sql/tables`, the `sql create_table` query) now writes

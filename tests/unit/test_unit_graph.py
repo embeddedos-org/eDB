@@ -71,12 +71,22 @@ class TestGraphNodes(unittest.TestCase):
             {"offset": -1},
             {"offset": 2**63},
         ):
+            (name,) = kwargs
             for label in ("Person", None):
                 with (
                     self.subTest(label=label, **kwargs),
-                    self.assertRaisesRegex(ValueError, "limit must be between 1 and"),
+                    self.assertRaisesRegex(ValueError, f"^{name} must be between"),
                 ):
                     self.g.find_nodes(label, **kwargs)
+
+    def test_find_nodes_rejects_a_limit_or_offset_that_is_not_an_int(self):
+        # SQLite would convert a str or float; 1.5 used to reach it and fail there.
+        for kwargs in ({"limit": 1.5}, {"limit": "2"}, {"limit": True}, {"offset": "-1"}):
+            with (
+                self.subTest(**kwargs),
+                self.assertRaisesRegex(TypeError, "must be an int"),
+            ):
+                self.g.find_nodes(**kwargs)
 
     def test_find_nodes_accepts_the_largest_sqlite_integer(self):
         self.g.add_node("Person", node_id="a")
@@ -152,7 +162,9 @@ class TestGraphEdges(unittest.TestCase):
                 self.subTest(direction=direction),
                 self.assertRaisesRegex(ValueError, "direction must be"),
             ):
-                self.g.get_edges("a", direction=direction)
+                # Deliberately not one of the Literal values: this checks the
+                # runtime error a caller without a type checker gets.
+                self.g.get_edges("a", direction=direction)  # type: ignore[arg-type]
 
     def test_delete_edge(self):
         e = self.g.add_edge("a", "b", "KNOWS")
