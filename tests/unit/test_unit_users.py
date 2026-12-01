@@ -12,7 +12,12 @@ branches), and password changes.
 import pytest
 
 from edb.auth.models import Role, UserCreate
-from edb.auth.users import MIN_PASSWORD_LENGTH, UserManager, validate_password_strength
+from edb.auth.users import (
+    MIN_PASSWORD_LENGTH,
+    LastAdminError,
+    UserManager,
+    validate_password_strength,
+)
 from edb.core.engine import StorageEngine
 
 STRONG = "Str0ng!Passw0rd"
@@ -199,6 +204,66 @@ class TestUpdateRoleAndDeactivate:
         assert make_manager().deactivate_user("no-such-id") is False
 
 
+class TestLastActiveAdmin:
+    # Two admins demoting (or deactivating) each other at the same moment both
+    # pass the routes' "not yourself" checks; the write itself must refuse to
+    # remove the last active admin. Sequential calls give the same interleaving.
+    def test_the_second_of_two_admins_cannot_be_demoted(self):
+        manager = make_manager()
+        alice = make_user(manager, "alice", role=Role.ADMIN)
+        bob = make_user(manager, "bob", role=Role.ADMIN)
+        assert manager.update_role(alice.id, Role.READ_ONLY) is True
+        with pytest.raises(LastAdminError, match="last active admin"):
+            manager.update_role(bob.id, Role.READ_ONLY)
+        stored = manager.get_by_id(bob.id)
+        assert stored is not None
+        assert stored.role is Role.ADMIN
+
+    def test_the_second_of_two_admins_cannot_be_deactivated(self):
+        manager = make_manager()
+        alice = make_user(manager, "alice", role=Role.ADMIN)
+        bob = make_user(manager, "bob", role=Role.ADMIN)
+        assert manager.deactivate_user(alice.id) is True
+        with pytest.raises(LastAdminError, match="last active admin"):
+            manager.deactivate_user(bob.id)
+        stored = manager.get_by_id(bob.id)
+        assert stored is not None
+        assert stored.is_active
+
+    def test_demoting_one_admin_then_deactivating_the_other_is_refused(self):
+        manager = make_manager()
+        alice = make_user(manager, "alice", role=Role.ADMIN)
+        bob = make_user(manager, "bob", role=Role.ADMIN)
+        assert manager.update_role(alice.id, Role.READ_WRITE) is True
+        with pytest.raises(LastAdminError):
+            manager.deactivate_user(bob.id)
+
+    def test_a_deactivated_admin_does_not_count(self):
+        manager = make_manager()
+        alice = make_user(manager, "alice", role=Role.ADMIN)
+        bob = make_user(manager, "bob", role=Role.ADMIN)
+        assert manager.deactivate_user(alice.id) is True
+        with pytest.raises(LastAdminError):
+            manager.update_role(bob.id, Role.READ_ONLY)
+
+    def test_non_admins_and_inactive_admins_are_unaffected(self):
+        manager = make_manager()
+        make_user(manager, "root", role=Role.ADMIN)
+        carol = make_user(manager, "carol")
+        old = make_user(manager, "old", role=Role.ADMIN)
+        assert manager.deactivate_user(old.id) is True
+        # root is now the last active admin; nothing below touches it.
+        assert manager.update_role(carol.id, Role.READ_WRITE) is True
+        assert manager.deactivate_user(carol.id) is True
+        assert manager.update_role(old.id, Role.READ_ONLY) is True
+        assert manager.deactivate_user(old.id) is True
+
+    def test_the_last_admin_can_still_be_given_the_admin_role(self):
+        manager = make_manager()
+        root = make_user(manager, "root", role=Role.ADMIN)
+        assert manager.update_role(root.id, Role.ADMIN) is True
+
+
 class TestEnsureAdminExists:
     def test_creates_admin_when_none_exist(self):
         manager = make_manager()
@@ -217,11 +282,13 @@ class TestEnsureAdminExists:
 
     def test_creates_admin_when_the_only_admin_is_deactivated(self):
         # A deactivated admin cannot log in, so it must not block recovery.
-        manager = make_manager()
+        # deactivate_user() now refuses the last active admin, but a database
+        # written by an earlier version can already be in this state.
+        engine = StorageEngine(":memory:")
+        manager = UserManager(engine)
         manager.ensure_admin_exists("root", STRONG)
-        root = manager.get_by_username("root")
-        assert root is not None
-        manager.deactivate_user(root.id)
+        engine.execute('UPDATE "_edb_users" SET is_active = 0')
+        engine.commit()
         assert manager.ensure_admin_exists("rescue", STRONG2) is True
         rescue = manager.get_by_username("rescue")
         assert rescue is not None
