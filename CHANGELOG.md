@@ -23,8 +23,11 @@
   the deactivation would work again. As for a password change, a token issued in the same second as
   the revocation is kept (token times are whole seconds). The revocation is written before the account
   is reactivated, and requests now check the account before token revocation, so no request sees the
-  account active without the revocation. An unknown id returns 404; an already active user is left as
-  it is, with its sessions, and the response says so.
+  account active without the revocation. Every refusal is still a 401, but the `detail` changes for a
+  token that fails two checks: a revoked token of an inactive or unknown user now reports
+  `User not found or inactive`, and a revoked token of the wrong type `Invalid token type`, rather
+  than `Invalid or expired token` (`Invalid refresh token` on `/auth/refresh`). An unknown id returns
+  404; an already active user is left as it is, with its sessions, and the response says so.
 
 ### Fixed
 
