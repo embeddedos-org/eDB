@@ -252,12 +252,39 @@ class TestCheckpoint:
             f"Checkpoint entry {last_id} is not a valid entry id",
         )
 
-    def test_checkpoint_from_another_log_is_not_reported_as_deleted(self, audit, engine):
+    def test_checkpoint_id_above_the_sequence_names_both_causes(self, audit, engine):
         _log_three(audit)
         assert audit.verify_checkpoint(99, "abc") == (
             False,
-            "Checkpoint entry 99 was never in this log: the checkpoint is from a different log",
+            "Checkpoint entry 99 is not in this log: entries were deleted, "
+            "or the checkpoint is from a different log",
         )
+
+    def test_rolled_back_sequence_cannot_hide_a_deletion(self, audit, engine):
+        # Truncating the log and rolling sqlite_sequence back (possible through
+        # POST /sql/execute) must not turn "deleted" into a harmless explanation.
+        _log_three(audit)
+        saved = audit.checkpoint()
+        engine.execute(f'DELETE FROM "{AUDIT_TABLE}" WHERE id >= 2')
+        engine.execute("UPDATE sqlite_sequence SET seq = 1 WHERE name = ?", (AUDIT_TABLE,))
+        engine.commit()
+        is_valid, message = audit.verify_checkpoint(**saved)
+        assert is_valid is False
+        assert "entries were deleted" in message
+
+    def test_checkpoint_hash_is_compared_in_constant_time(self, audit, monkeypatch):
+        _log_three(audit)
+        saved = audit.checkpoint()
+        compared = []
+        real = AuditLogger._hash_matches
+
+        def spy(stored, expected):
+            compared.append((stored, expected))
+            return real(stored, expected)
+
+        monkeypatch.setattr(AuditLogger, "_hash_matches", staticmethod(spy))
+        assert audit.verify_checkpoint(**saved)[0] is True
+        assert compared == [(saved["head"], saved["head"])]
 
     def test_binary_entry_hash_checkpoint_is_returned_as_hex(self, audit, engine):
         _log_three(audit)
