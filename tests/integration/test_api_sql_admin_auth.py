@@ -7,6 +7,8 @@ Covers the success and error paths of ``edb.api.routes.sql``,
 
 import pytest
 
+from edb.auth.models import Role, UserCreate
+
 READER_PASSWORD = "Reader@12345678!"
 
 
@@ -300,6 +302,57 @@ class TestAdminUsers:
 
     def test_deactivate_unknown_user_returns_404(self, app_client, h):
         assert app_client.delete("/admin/users/no-such-id", headers=h).status_code == 404
+
+    def test_change_own_role_rejected(self, app_client, h):
+        # The only admin demoting themselves would leave no admin at all.
+        me = app_client.get("/auth/me", headers=h).json()
+        resp = app_client.put(
+            f"/admin/users/{me['id']}/role", json={"role": "read_only"}, headers=h
+        )
+        assert resp.status_code == 400
+        assert resp.json()["detail"] == "Cannot change your own role"
+        assert app_client.get("/admin/users", headers=h).status_code == 200
+
+    def _second_admin(self, app_client):
+        state = app_client.app.state.edb
+        other = state.user_manager.create_user(
+            UserCreate(username="admin2", password="Admin2@12345678!", role=Role.ADMIN)
+        )
+        return state, other
+
+    def test_concurrent_demotion_cannot_remove_the_last_admin(self, app_client, h, monkeypatch):
+        # Two admins demote each other at once: both requests pass the admin
+        # check, then the other admin's write commits first. Ours must be refused.
+        state, other = self._second_admin(app_client)
+        me = app_client.get("/auth/me", headers=h).json()
+        real = state.user_manager.update_role
+
+        def other_admin_demotes_me_first(user_id, role):
+            assert real(me["id"], Role.READ_ONLY) is True
+            return real(user_id, role)
+
+        monkeypatch.setattr(state.user_manager, "update_role", other_admin_demotes_me_first)
+        resp = app_client.put(
+            f"/admin/users/{other.id}/role", json={"role": "read_only"}, headers=h
+        )
+        assert resp.status_code == 409
+        assert resp.json()["detail"] == "Cannot remove the last active admin"
+        assert state.user_manager.get_by_id(other.id).role is Role.ADMIN
+
+    def test_concurrent_deactivation_cannot_remove_the_last_admin(self, app_client, h, monkeypatch):
+        state, other = self._second_admin(app_client)
+        me = app_client.get("/auth/me", headers=h).json()
+        real = state.user_manager.deactivate_user
+
+        def other_admin_deactivates_me_first(user_id):
+            assert real(me["id"]) is True
+            return real(user_id)
+
+        monkeypatch.setattr(state.user_manager, "deactivate_user", other_admin_deactivates_me_first)
+        resp = app_client.delete(f"/admin/users/{other.id}", headers=h)
+        assert resp.status_code == 409
+        assert resp.json()["detail"] == "Cannot remove the last active admin"
+        assert state.user_manager.get_by_id(other.id).is_active
 
 
 class TestAdminAudit:

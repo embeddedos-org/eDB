@@ -25,6 +25,17 @@
   was added carries a `jti`, so only tokens from before then are affected. The same check also
   rejects a token whose `jti` or `sub` is not a non-empty string, or whose `iat` is not a plain
   integer, rather than passing the claim to the blacklist query.
+- An admin can no longer change their own role: `PUT /admin/users/{user_id}/role` on yourself is
+  rejected with 400 `Cannot change your own role`, as deactivating yourself already was. Before, the
+  only admin could demote themselves and leave nobody able to manage users through the API.
+- A role change or deactivation that would leave no active admin is rejected with 409
+  `Cannot remove the last active admin` (`UserManager.update_role()` and `deactivate_user()` raise
+  `LastAdminError`). The check is part of the database write, so two admins demoting or deactivating
+  each other at the same moment can no longer both succeed.
+- `edb admin create` creates an admin when every remaining admin is deactivated, as a database could
+  be left before this change. `UserManager.ensure_admin_exists()` counted deactivated admins, who
+  cannot log in, so it refused and the only way to get an admin back was editing `_edb_users` by hand.
+  A deactivated account still cannot be reactivated: no route or command does that.
 - `RelationalStore.insert_many()` binds every row's values by column name. It used each row's own
   key order with the first row's column list, so `[{"a": 1, "b": 2}, {"b": 3, "a": 4}]` stored the
   second row as `a=3, b=4`. A row whose columns differ from the first row's now raises `ValueError`
