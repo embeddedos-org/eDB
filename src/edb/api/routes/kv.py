@@ -33,7 +33,8 @@ def list_keys(
     prefix: str | None = None,
     limit: PageLimit = 100,
     # With limit capped at MAX_PAGE_LIMIT, offset is how a client pages through
-    # every key (eDB#260). Keys come back in key order, so pages do not overlap.
+    # every key (eDB#260), in key order. Each page reads the store as it is then,
+    # so keys written or expired between pages can shift the later ones.
     offset: PageOffset = 0,
 ) -> dict[str, list[str]]:
     """List keys in key order, optionally filtered by prefix, one page at a time."""

@@ -27,6 +27,10 @@ _EXPIRE_INDEX = "CREATE INDEX IF NOT EXISTS _kv_expires_at_idx ON _kv(expires_at
 # before 3.32 and 32766 from 3.32 on, so this is valid on either.
 _DELETE_BATCH_FALLBACK = 900
 
+# The largest value SQLite can bind as an INTEGER; a larger limit or offset would
+# raise OverflowError while binding.
+_MAX_SQLITE_INT = 2**63 - 1
+
 
 def _prefix_upper_bound(prefix: str) -> str | None:
     """Smallest string greater than every string that starts with `prefix`.
@@ -136,11 +140,16 @@ class KeyValueStore:
         """Return the live keys that start with `prefix`, in key order.
 
         `limit` caps how many are returned (None returns all of them) and `offset`
-        skips that many first, so a caller can page through a large store; the
-        fixed order keeps pages from overlapping or skipping keys.
+        skips that many first, so a caller can page through a large store. Each
+        call reads the store as it is then: a key written, deleted or expired
+        between two calls shifts the later pages, so a walk can skip or repeat a
+        key. SQLite still reads the `offset` keys it skips, so a deep page costs
+        more than the first one.
         """
-        if (limit is not None and limit < 0) or offset < 0:
-            raise ValueError("limit and offset must not be negative")
+        if not (limit is None or 0 <= limit <= _MAX_SQLITE_INT) or not (
+            0 <= offset <= _MAX_SQLITE_INT
+        ):
+            raise ValueError(f"limit and offset must be between 0 and {_MAX_SQLITE_INT}")
         # SQLite reads LIMIT -1 as "no limit".
         page = (-1 if limit is None else limit, offset)
         now = time.time()

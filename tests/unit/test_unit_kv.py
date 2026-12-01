@@ -303,10 +303,19 @@ def test_list_keys_without_limit_returns_every_key(kv_store):
     assert kv_store.list_keys(limit=0) == []
 
 
-@pytest.mark.parametrize("kwargs", [{"limit": -1}, {"offset": -1}])
-def test_list_keys_rejects_a_negative_limit_or_offset(kv_store, kwargs):
-    with pytest.raises(ValueError, match="must not be negative"):
+@pytest.mark.parametrize(
+    "kwargs", [{"limit": -1}, {"offset": -1}, {"limit": 2**63}, {"offset": 2**63}]
+)
+def test_list_keys_rejects_a_limit_or_offset_out_of_range(kv_store, kwargs):
+    # 2**63 does not fit SQLite's INTEGER and used to raise OverflowError.
+    with pytest.raises(ValueError, match="must be between 0 and"):
         kv_store.list_keys(**kwargs)
+
+
+def test_list_keys_accepts_the_largest_sqlite_integer(kv_store):
+    kv_store.set("a", 1)
+    assert kv_store.list_keys(limit=2**63 - 1) == ["a"]
+    assert kv_store.list_keys(offset=2**63 - 1) == []
 
 
 @pytest.mark.parametrize(
