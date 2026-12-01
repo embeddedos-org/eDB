@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
 
 from edb.api.dependencies import (
@@ -12,6 +12,7 @@ from edb.api.dependencies import (
     get_app_state,
     require_permission,
 )
+from edb.api.validation import PageLimit, PageOffset
 from edb.auth.models import Permission, Role, UserResponse
 
 router = APIRouter()
@@ -78,10 +79,8 @@ def get_audit_logs(
     state: Annotated[AppState, Depends(get_app_state)],
     user: Annotated[dict[str, Any], Depends(require_permission(Permission.ADMIN_AUDIT))],
     event_type: str | None = None,
-    # A negative LIMIT means "no limit" to SQLite, and a value past its 64-bit
-    # range raises OverflowError, so both are bounded here.
-    limit: Annotated[int, Query(ge=1, le=1000)] = 100,
-    offset: Annotated[int, Query(ge=0, le=2**63 - 1)] = 0,
+    limit: PageLimit = 100,
+    offset: PageOffset = 0,
 ) -> dict[str, Any]:
     """Get audit log entries (admin only)."""
     logs = state.audit.get_logs(event_type=event_type, limit=limit, offset=offset)

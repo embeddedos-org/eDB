@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import asdict
 from typing import Annotated, Any, cast
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
 
 from edb.api.dependencies import (
@@ -13,7 +13,7 @@ from edb.api.dependencies import (
     get_app_state,
     require_permission,
 )
-from edb.api.validation import FiniteJSONObject
+from edb.api.validation import FiniteJSONObject, PageLimit, PageOffset
 from edb.auth.models import Permission
 
 router = APIRouter()
@@ -46,8 +46,8 @@ class SelectRequest(BaseModel):
     columns: list[str] | None = None
     where: dict[str, Any] | None = None
     order_by: str | None = None
-    limit: int | None = None
-    offset: int | None = None
+    limit: PageLimit | None = None
+    offset: PageOffset | None = None
 
 
 @router.post("/execute")
@@ -123,10 +123,8 @@ def get_table_data(
     table_name: str,
     state: Annotated[AppState, Depends(get_app_state)],
     user: Annotated[dict[str, Any], Depends(require_permission(Permission.DB_READ))],
-    # A negative LIMIT means "no limit" to SQLite, and a value past its 64-bit
-    # range raises OverflowError, so both are bounded here.
-    limit: Annotated[int, Query(ge=1, le=1000)] = 100,
-    offset: Annotated[int, Query(ge=0, le=2**63 - 1)] = 0,
+    limit: PageLimit = 100,
+    offset: PageOffset = 0,
 ) -> dict[str, Any]:
     """Get data from a table."""
     _reject_internal_table(table_name)

@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 from typing import Annotated, Any
 
-from pydantic import AfterValidator
+from pydantic import AfterValidator, Field
 
 # A value nested deeper than this is rejected with 422 (eDB#220). Past about
 # 300 levels FastAPI/Pydantic fails serializing the response, so the write
@@ -48,3 +48,11 @@ FiniteJSON = Annotated[Any, AfterValidator(_reject_non_finite)]
 # the mapping holding them, so such a request could nest one level deeper than
 # a bare FiniteJSON value before being rejected.
 FiniteJSONObject = Annotated[dict[str, Any], AfterValidator(_reject_non_finite)]
+
+# Paging bounds shared by every route that takes limit/offset (eDB#216). A
+# negative LIMIT means "no limit" to SQLite and a value past its 64-bit range
+# raises OverflowError, so both ends are bounded; MAX_PAGE_LIMIT is the most
+# rows one request returns. Usable as a query parameter and as a model field.
+MAX_PAGE_LIMIT = 1000
+PageLimit = Annotated[int, Field(ge=1, le=MAX_PAGE_LIMIT)]
+PageOffset = Annotated[int, Field(ge=0, le=2**63 - 1)]
