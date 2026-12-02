@@ -133,6 +133,8 @@ def test_ebot_list_keys_returns_one_page(app_client, h, many_keys):
     result = resp.json()["result"]
     assert result["success"] is True
     assert (result["data"], result["row_count"]) == (many_keys[:100], 100)
+    # The response says the store holds more than this page.
+    assert result["metadata"] == {"limit": 100, "offset": 0, "truncated": True}
 
 
 def test_kv_keys_pages_within_a_prefix(app_client, h, many_keys):

@@ -158,14 +158,21 @@ class TestParserDocumentAndKV(unittest.TestCase):
         q2 = self.p.parse({"type": "kv", "action": "list", "limit": 1000, "offset": 2**63 - 1})
         self.assertEqual((q2.kv.limit, q2.kv.offset), (1000, 2**63 - 1))
 
-    def test_kv_limit_and_offset_out_of_range_are_refused(self):
-        # The same range as GET /kv/keys (eDB#280).
+    def test_kv_limit_and_offset_out_of_range_or_not_int_are_refused(self):
+        # The same range as GET /kv/keys (eDB#280), and an int only: a bool, a
+        # float or a string is refused rather than converted, as
+        # KeyValueStore.list_keys() would refuse it.
         for field, value in (
             ("limit", 0),
             ("limit", -1),
             ("limit", 1001),
             ("offset", -1),
             ("offset", 2**63),
+            ("limit", True),
+            ("limit", 1.0),
+            ("limit", "50"),
+            ("offset", False),
+            ("offset", 2.0),
         ):
             with self.subTest(**{field: value}):
                 with self.assertRaises(QueryParseError) as ctx:
@@ -422,6 +429,13 @@ class TestPlannerKV(_PlannerCase):
         self.db.kv.set_many({k: 1 for k in reversed(keys)})
         first = self.run_q({"type": "kv", "action": "list"})
         self.assertEqual((first.data, first.row_count), (keys[:100], 100))
+        self.assertEqual(first.metadata, {"limit": 100, "offset": 0, "truncated": True})
+        last = self.run_q({"type": "kv", "action": "list", "offset": 200})
+        self.assertEqual(last.data, keys[200:])
+        self.assertEqual(last.metadata, {"limit": 100, "offset": 200, "truncated": False})
+        # A page that ends exactly at the last key is not reported as truncated.
+        exact = self.run_q({"type": "kv", "action": "list", "limit": 50, "offset": 200})
+        self.assertEqual((exact.row_count, exact.metadata["truncated"]), (50, False))
         seen = []
         for offset in range(0, 300, 100):
             page = self.run_q({"type": "kv", "action": "list", "limit": 100, "offset": offset})
