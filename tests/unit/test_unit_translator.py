@@ -266,7 +266,7 @@ class TestNLQueryTranslator:
         # newline) so the overall match fails -- a failing match is what made
         # the old patterns retry every split of the space run.
         #
-        # Timed rather than asserted on a wall clock budget alone: the old
+        # Timed by growth rather than against a wall clock budget: the old
         # patterns were quadratic, so 8x the input cost ~64x the time. Linear
         # code costs ~8x by itself (measured 6-8x), so the allowance is 16x:
         # room for runner noise, still 4x below a quadratic regression.
@@ -287,10 +287,13 @@ class TestNLQueryTranslator:
         # Absolute ceiling: the old code needed many seconds here.
         assert large < 1.0, f"{prefix!r} took {large:.3f}s on 16k spaces"
         # Growth check: linear-ish, nowhere near the ~64x of a quadratic scan.
-        floor = 1e-4  # ignore timer noise on very fast runs
-        assert large <= max(small, floor) * 16, (
-            f"{prefix!r} scaled {large / max(small, floor):.1f}x for 8x input"
-        )
+        # Only when the small run is long enough to time: healthy code takes
+        # well under 0.1 ms there on a fast runner, where a ratio against a
+        # floor would be a fixed time budget, not a growth check. A quadratic
+        # regression is not that fast: the old patterns took 12-16 ms there.
+        floor = 1e-4
+        if small > floor:
+            assert large <= small * 16, f"{prefix!r} scaled {large / small:.1f}x for 8x input"
 
     def test_kwargs_stored(self):
         t = NLQueryTranslator(provider="rule_based", foo="bar")
