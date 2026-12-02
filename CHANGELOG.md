@@ -88,9 +88,11 @@
   raising, and the thread's next call opens a new one (`StorageEngine.discard_connection()`). A nested
   `transaction()` leaves the connection to the enclosing one, as before. If a failed
   `StorageEngine.rollback()` inside a `transaction()` block discards its connection, the block raises
-  an error saying its work was rolled back, rather than failing on the closed connection. The last
-  connection of a `":memory:"` database is kept, with a warning, since closing it would free the
-  database.
+  an error rather than failing on the closed connection: the work done before the discard was rolled
+  back, and a write made after it is outside the transaction and was saved. The last connection of a
+  `":memory:"` database is kept, with a warning, since closing it would free the database; there a
+  `transaction()` block around a failed rollback ends normally and commits what the rollback left.
+  New `StorageEngine.current_conn` returns the thread's connection without opening one.
 - `DocumentStore` now stores each document's `created_at`. It was never saved, so `find()`,
   `find_by_id()`, `update()`, `GET /docs/{collection}/{doc_id}` and the document queries reported the
   time of the read as `created_at`, a different value on every call. `update()` keeps the original

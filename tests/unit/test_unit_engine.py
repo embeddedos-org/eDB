@@ -465,7 +465,7 @@ def test_a_failed_engine_rollback_inside_a_transaction_is_reported(tmp_path, mon
 
         monkeypatch.setattr(engine_module._Connection, "rollback", rollback)
         with (
-            pytest.raises(sqlite3.OperationalError, match="rolled back its work"),
+            pytest.raises(sqlite3.OperationalError, match="outside this transaction"),
             db.transaction(),
         ):
             db.engine.execute("INSERT INTO t VALUES (1)")
@@ -481,6 +481,46 @@ def test_a_failed_engine_rollback_inside_a_transaction_is_reported(tmp_path, mon
         assert _rows_seen_by_another_connection(path) == [3]
     finally:
         db.close()
+
+
+def test_the_transaction_check_does_not_open_a_connection(tmp_path, monkeypatch):
+    # transaction() checks its connection without opening a new one, so a
+    # failure to reconnect cannot replace the error on its way out.
+    path = str(tmp_path / "db.db")
+    db = Database(path)
+    try:
+        db.engine.execute("CREATE TABLE t (v INTEGER)")
+
+        def rollback(self):
+            raise sqlite3.OperationalError("database is locked")
+
+        def connect(*args, **kwargs):
+            raise sqlite3.OperationalError("unable to open database file")
+
+        monkeypatch.setattr(engine_module._Connection, "rollback", rollback)
+        with pytest.raises(sqlite3.OperationalError, match="locked"), db.transaction():
+            db.engine.execute("INSERT INTO t VALUES (1)")
+            monkeypatch.setattr(engine_module.sqlite3, "connect", connect)
+            db.engine.rollback()
+        assert db.engine.current_conn is None
+        monkeypatch.undo()
+        assert _rows_seen_by_another_connection(path) == []
+    finally:
+        db.close()
+
+
+def test_current_conn_never_opens_a_connection(tmp_path):
+    engine = StorageEngine(str(tmp_path / "db.db"))
+    try:
+        conn = engine.conn
+        assert engine.current_conn is conn
+        engine.discard_connection()
+        assert engine.current_conn is None
+        conn = engine.conn
+        engine.close()
+        assert engine.current_conn is None
+    finally:
+        engine.close()
 
 
 def test_kv_writes_after_a_failed_set_many_rollback_are_saved(file_engine, monkeypatch, tmp_path):

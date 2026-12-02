@@ -91,6 +91,29 @@ class StorageEngine:
     def conn(self) -> sqlite3.Connection:
         return self._get_conn()
 
+    @property
+    def current_conn(self) -> sqlite3.Connection | None:
+        """The calling thread's connection, or None if it has none; never opens one.
+
+        Unlike `conn`, reading it has no side effect, so it can be compared with a
+        connection held earlier to tell whether discard_connection() or close()
+        has replaced it. A connection close() has closed counts as none.
+
+        Returns the connection, or None.
+
+        Example::
+
+            engine = StorageEngine("app.db")
+            conn = engine.conn
+            assert engine.current_conn is conn
+            engine.discard_connection()
+            assert engine.current_conn is None  # engine.conn would open a new one
+        """
+        conn: sqlite3.Connection | None = getattr(self._local, "conn", None)
+        if getattr(self._local, "generation", None) != self._generation:
+            return None
+        return conn
+
     def execute(self, sql: str, params: tuple[Any, ...] | list[Any] = ()) -> sqlite3.Cursor:
         return self.conn.execute(sql, params)
 
