@@ -63,6 +63,8 @@ class AppState:
         )
         self.user_manager = UserManager(self.database.engine)
         self.token_blacklist = TokenBlacklist(self.database.engine)
+        # Nothing else removes revoked tokens that have expired anyway (eDB#284).
+        self.token_blacklist.cleanup_expired()
         self.rbac = RBACManager()
         self.audit = AuditLogger(self.database.engine, key=self.config.audit_key or None)
         self.encryption = EncryptionManager(self.config.encryption_key)

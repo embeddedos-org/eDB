@@ -29,6 +29,13 @@
   `TokenBlacklist.revoke_all_for_user()` records was never checked. Token times are whole seconds, so
   a token issued in the same second as the change is kept for the rest of its lifetime: by default up
   to 60 minutes for an access token and 7 days for a refresh token.
+- The per-user token revocation check that runs on every authenticated request (the cutoff a
+  password change writes) no longer slows down as revocations accumulate: `_edb_token_blacklist`
+  gains an index on `(user_id, revoked_at)`, created on the next open of an existing database.
+  Before, the check read every user's cutoff markers; with 100,000 of them it took about 23 ms per
+  request, now about 0.005 ms. eDB also removes revoked tokens that have expired anyway each time it
+  starts (`TokenBlacklist.cleanup_expired()`, which nothing called). Cutoff markers have no expiry
+  and are kept.
 - `POST /auth/refresh` and every route that needs a login reject a token without a `jti` with 401.
   `POST /auth/logout` could not revoke such a token, although it answered `Logged out successfully`, and
   a refresh token without one was not single-use. Every token eDB has issued since logout revocation

@@ -6,9 +6,12 @@ in-memory StorageEngine: revoke, is_revoked, revoke_all_for_user and
 cleanup_expired.
 """
 
+import sqlite3
 from datetime import UTC, datetime, timedelta
 
+from edb.api.dependencies import AppState
 from edb.auth.token_blacklist import BLACKLIST_TABLE, TokenBlacklist
+from edb.config import EDBConfig
 from edb.core.engine import StorageEngine
 
 
@@ -121,3 +124,65 @@ class TestCleanupExpired:
     def test_cleanup_with_nothing_expired(self):
         bl = make_blacklist()
         assert bl.cleanup_expired() == 0
+
+
+# eDB#284: is_revoked_for_user() runs on every authenticated request.
+CUTOFF_QUERY = (
+    f'SELECT MAX(revoked_at) FROM "{BLACKLIST_TABLE}" '
+    "WHERE user_id = ? AND token_jti GLOB 'user_revoke_*'"
+)
+
+
+class TestUserIndex:
+    def test_the_per_user_lookup_uses_an_index_on_user_id(self):
+        engine = StorageEngine(":memory:")
+        TokenBlacklist(engine)
+        plan = " ".join(
+            row["detail"] for row in engine.fetchall("EXPLAIN QUERY PLAN " + CUTOFF_QUERY, ("u1",))
+        )
+        assert f"idx{BLACKLIST_TABLE}_user (user_id=?)" in plan
+
+    def test_the_index_is_added_to_an_existing_database(self, tmp_path):
+        path = str(tmp_path / "old.db")
+        conn = sqlite3.connect(path)
+        conn.execute(
+            f'CREATE TABLE "{BLACKLIST_TABLE}" (token_jti TEXT PRIMARY KEY, user_id TEXT, '
+            "revoked_at TEXT NOT NULL, expires_at TEXT)"
+        )
+        conn.execute(
+            f'INSERT INTO "{BLACKLIST_TABLE}" VALUES (?, ?, ?, NULL)',
+            ("user_revoke_u1_x", "u1", "2026-01-01T00:00:00+00:00"),
+        )
+        conn.commit()
+        conn.close()
+        bl = TokenBlacklist(StorageEngine(path))
+        names = {
+            row["name"]
+            for row in bl._engine.fetchall(
+                "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = ?",
+                (BLACKLIST_TABLE,),
+            )
+        }
+        assert f"idx{BLACKLIST_TABLE}_user" in names
+        # Results are unchanged: the marker still revokes older tokens.
+        assert bl.is_revoked_for_user("u1", 0) is True
+
+
+class TestCleanupAtStartup:
+    def test_starting_the_app_removes_expired_rows_only(self, tmp_path):
+        config = EDBConfig(db_path=str(tmp_path / "edb.db"), jwt_secret="x" * 40)
+        bl = TokenBlacklist(StorageEngine(config.db_path))
+        past = (datetime.now(UTC) - timedelta(days=1)).isoformat()
+        future = (datetime.now(UTC) + timedelta(days=1)).isoformat()
+        bl.revoke("jti-expired", user_id="u1", expires_at=past)
+        bl.revoke("jti-live", user_id="u1", expires_at=future)
+        bl.revoke_all_for_user("u2")
+
+        state = AppState(config)
+        try:
+            assert state.token_blacklist.is_revoked("jti-expired") is False
+            assert state.token_blacklist.is_revoked("jti-live") is True
+            # A cutoff marker has no expiry and is kept.
+            assert state.token_blacklist.is_revoked_for_user("u2", 0) is True
+        finally:
+            state.database.close()
