@@ -369,6 +369,71 @@ class TestAdminAudit:
         assert resp.status_code == 200
         assert resp.json()["valid"] is True
 
+    def test_verify_returns_a_checkpoint_that_verifies(self, app_client, h):
+        checkpoint = app_client.get("/admin/audit/verify", headers=h).json()["checkpoint"]
+        assert set(checkpoint) == {"last_id", "head"}
+        body = app_client.get("/admin/audit/verify", params=checkpoint, headers=h).json()
+        assert body["valid"] is True
+        assert body["message"].endswith(
+            f"Checkpoint entry {checkpoint['last_id']} is present and unchanged"
+        )
+
+    def test_verify_detects_entries_deleted_since_a_checkpoint(self, app_client, h):
+        checkpoint = app_client.get("/admin/audit/verify", headers=h).json()["checkpoint"]
+        engine = app_client.app.state.edb.database.engine
+        engine.execute("DELETE FROM _edb_audit_log WHERE id >= ?", (checkpoint["last_id"],))
+        engine.commit()
+        body = app_client.get("/admin/audit/verify", params=checkpoint, headers=h).json()
+        assert body["valid"] is False
+        assert "is missing: entries were deleted" in body["message"]
+
+    @pytest.mark.parametrize("params", [{"last_id": 1}, {"head": "abc"}])
+    def test_verify_needs_both_checkpoint_parts(self, app_client, h, params):
+        resp = app_client.get("/admin/audit/verify", params=params, headers=h)
+        assert resp.status_code == 422
+
+    @pytest.mark.parametrize("last_id", [0, 2**63])
+    def test_verify_rejects_an_out_of_range_last_id(self, app_client, h, last_id):
+        params = {"last_id": last_id, "head": "abc"}
+        assert app_client.get("/admin/audit/verify", params=params, headers=h).status_code == 422
+
+    def test_failed_verification_returns_no_checkpoint(self, app_client, h):
+        # A checkpoint from a log that failed verification must never be recorded.
+        engine = app_client.app.state.edb.database.engine
+        engine.execute("UPDATE _edb_audit_log SET action = 'nothing_happened' WHERE id = 1")
+        engine.commit()
+        body = app_client.get("/admin/audit/verify", headers=h).json()
+        assert body["valid"] is False
+        assert body["checkpoint"] is None
+
+    def test_verify_reports_a_binary_entry_hash_instead_of_failing(self, app_client, h):
+        engine = app_client.app.state.edb.database.engine
+        engine.execute(
+            "UPDATE _edb_audit_log SET entry_hash = X'FF' "
+            "WHERE id = (SELECT MAX(id) FROM _edb_audit_log)"
+        )
+        engine.commit()
+        resp = app_client.get("/admin/audit/verify", headers=h)
+        assert resp.status_code == 200
+        assert resp.json()["valid"] is False
+
+    def test_verify_reports_an_entry_deleted_during_the_call(self, app_client, h, monkeypatch):
+        audit = app_client.app.state.edb.audit
+        verify_chain = audit.verify_chain
+
+        def delete_newest_then_verify():
+            # Another writer removes the newest entry while the call is running.
+            audit._engine.execute(
+                "DELETE FROM _edb_audit_log WHERE id = (SELECT MAX(id) FROM _edb_audit_log)"
+            )
+            audit._engine.commit()
+            return verify_chain()
+
+        monkeypatch.setattr(audit, "verify_chain", delete_newest_then_verify)
+        body = app_client.get("/admin/audit/verify", headers=h).json()
+        assert body["valid"] is False
+        assert "the log changed during verification" in body["message"]
+
     def test_audit_forbidden_for_read_only(self, app_client, reader):
         _, token = reader
         assert app_client.get("/admin/audit", headers=_auth(token)).status_code == 403

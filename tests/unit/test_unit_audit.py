@@ -219,6 +219,104 @@ class TestVerifyChain:
         assert audit.verify_chain() == (True, "Audit chain verified: 4 entries intact")
 
 
+class TestCheckpoint:
+    def test_empty_log_has_no_checkpoint(self, audit):
+        assert audit.checkpoint() is None
+
+    def test_checkpoint_is_the_newest_entry(self, audit, engine):
+        _log_three(audit)
+        row = engine.fetchone(f'SELECT id, entry_hash FROM "{AUDIT_TABLE}" ORDER BY id DESC LIMIT 1')
+        assert audit.checkpoint() == {"last_id": row["id"], "head": row["entry_hash"]}
+        assert audit.verify_checkpoint(**audit.checkpoint()) == (
+            True,
+            f"Checkpoint entry {row['id']} is present and unchanged",
+        )
+
+    def test_deleted_newest_entries_detected(self, audit, engine):
+        # #236: deleting the newest entries leaves a valid, shorter chain.
+        _log_three(audit)
+        saved = audit.checkpoint()
+        engine.execute(f'DELETE FROM "{AUDIT_TABLE}" WHERE id >= 2')
+        engine.commit()
+        assert audit.verify_chain() == (True, "Audit chain verified: 1 entries intact")
+        assert audit.verify_checkpoint(**saved) == (
+            False,
+            f"Checkpoint entry {saved['last_id']} is missing: entries were deleted",
+        )
+
+    def test_replaced_checkpoint_entry_detected(self, audit, engine):
+        # The newest entry rewritten with a recomputed hash keeps the chain valid.
+        _log_three(audit)
+        saved = audit.checkpoint()
+        row = engine.fetchone(f'SELECT * FROM "{AUDIT_TABLE}" WHERE id = ?', (saved["last_id"],))
+        forged = {**dict(row), "action": "nothing_happened"}
+        engine.execute(
+            f'UPDATE "{AUDIT_TABLE}" SET action = ?, entry_hash = ? WHERE id = ?',
+            ("nothing_happened", audit._hash(forged, row["prev_hash"], row["hash_version"]),
+             saved["last_id"]),
+        )
+        engine.commit()
+        assert audit.verify_chain()[0] is True
+        assert audit.verify_checkpoint(**saved) == (
+            False,
+            f"Checkpoint entry {saved['last_id']} has a different hash: it was replaced",
+        )
+
+    def test_entries_after_the_checkpoint_keep_it_valid(self, audit):
+        _log_three(audit)
+        saved = audit.checkpoint()
+        audit.log("auth", "logout", user_id="u1")
+        assert audit.verify_checkpoint(**saved)[0] is True
+
+    @pytest.mark.parametrize("last_id", [0, -1, 2**63])
+    def test_out_of_range_checkpoint_id_is_reported_not_raised(self, audit, last_id):
+        # 2**63 does not fit SQLite's INTEGER and would raise OverflowError.
+        assert audit.verify_checkpoint(last_id, "x") == (
+            False,
+            f"Checkpoint entry {last_id} is not a valid entry id",
+        )
+
+    def test_checkpoint_id_above_the_sequence_names_both_causes(self, audit, engine):
+        _log_three(audit)
+        assert audit.verify_checkpoint(99, "abc") == (
+            False,
+            "Checkpoint entry 99 is not in this log: entries were deleted, "
+            "or the checkpoint is from a different log",
+        )
+
+    def test_rolled_back_sequence_cannot_hide_a_deletion(self, audit, engine):
+        # Truncating the log and rolling sqlite_sequence back (possible through
+        # POST /sql/execute) must not turn "deleted" into a harmless explanation.
+        _log_three(audit)
+        saved = audit.checkpoint()
+        engine.execute(f'DELETE FROM "{AUDIT_TABLE}" WHERE id >= 2')
+        engine.execute("UPDATE sqlite_sequence SET seq = 1 WHERE name = ?", (AUDIT_TABLE,))
+        engine.commit()
+        is_valid, message = audit.verify_checkpoint(**saved)
+        assert is_valid is False
+        assert "entries were deleted" in message
+
+    def test_checkpoint_hash_is_compared_in_constant_time(self, audit, monkeypatch):
+        _log_three(audit)
+        saved = audit.checkpoint()
+        compared = []
+        real = AuditLogger._hash_matches
+
+        def spy(stored, expected):
+            compared.append((stored, expected))
+            return real(stored, expected)
+
+        monkeypatch.setattr(AuditLogger, "_hash_matches", staticmethod(spy))
+        assert audit.verify_checkpoint(**saved)[0] is True
+        assert compared == [(saved["head"], saved["head"])]
+
+    def test_binary_entry_hash_checkpoint_is_returned_as_hex(self, audit, engine):
+        _log_three(audit)
+        engine.execute(f"UPDATE \"{AUDIT_TABLE}\" SET entry_hash = X'FF' WHERE id = 3")
+        engine.commit()
+        assert audit.checkpoint() == {"last_id": 3, "head": "ff"}
+
+
 def _version_1_hash(row, prev_hash: str) -> str:
     data = (
         f"{row['timestamp']}|{row['event_type']}|{row['user_id']}|"

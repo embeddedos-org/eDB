@@ -17,6 +17,8 @@ from typing import Any
 from edb.core.engine import StorageEngine
 
 AUDIT_TABLE = "_edb_audit_log"
+# The largest id SQLite can store; a larger last_id would make it raise OverflowError.
+MAX_ENTRY_ID = 2**63 - 1
 
 # How entry_hash is computed; stored per entry so older logs still verify.
 # 1: "|"-joined text without username and ip_address (logs written before 2).
@@ -185,6 +187,56 @@ class AuditLogger:
 
         rows = self._engine.fetchall(sql, tuple(params))
         return [self._row_to_dict(row) for row in rows]
+
+    def checkpoint(self) -> dict[str, Any] | None:
+        """Return the newest entry's id and hash, or None for an empty log.
+
+        verify_chain() checks the chain only as far as it goes, so deleting the
+        newest entries leaves a valid, shorter chain (#236). Recorded outside the
+        database, a checkpoint lets verify_checkpoint() detect that later.
+        """
+        row = self._engine.fetchone(
+            f'SELECT id, entry_hash FROM "{AUDIT_TABLE}" ORDER BY id DESC LIMIT 1'
+        )
+        if row is None:
+            return None
+        head = row["entry_hash"]
+        if isinstance(head, bytes):
+            # log() always stores text; a BLOB here was written by someone else.
+            # verify_chain() reports it, and as hex it can still be returned.
+            head = head.hex()
+        return {"last_id": row["id"], "head": head}
+
+    def verify_checkpoint(self, last_id: int, head: str) -> tuple[bool, str]:
+        """Check that the entry a checkpoint recorded is still in the log, unchanged.
+
+        With verify_chain() passing, this shows no entry up to the checkpoint was
+        deleted. Entries written after it are covered only by a newer checkpoint.
+        """
+        if not 1 <= last_id <= MAX_ENTRY_ID:
+            return False, f"Checkpoint entry {last_id} is not a valid entry id"
+        row = self._engine.fetchone(
+            f'SELECT entry_hash FROM "{AUDIT_TABLE}" WHERE id = ?', (last_id,)
+        )
+        if row is None:
+            # sqlite_sequence keeps the highest id the table has used, so a missing
+            # id at or below it was deleted. An id above it may be from a different
+            # log, but anyone who can write the database (POST /sql/execute included)
+            # can truncate the log and roll sqlite_sequence back, so that case names
+            # both causes instead of reporting the harmless one.
+            seq = self._engine.fetchone(
+                "SELECT seq FROM sqlite_sequence WHERE name = ?", (AUDIT_TABLE,)
+            )
+            if seq is None or last_id > seq["seq"]:
+                return False, (
+                    f"Checkpoint entry {last_id} is not in this log: entries were deleted, "
+                    "or the checkpoint is from a different log"
+                )
+            return False, f"Checkpoint entry {last_id} is missing: entries were deleted"
+        # Constant time, as in verify_chain(): with an audit key the hash is an HMAC.
+        if not self._hash_matches(row["entry_hash"], head):
+            return False, f"Checkpoint entry {last_id} has a different hash: it was replaced"
+        return True, f"Checkpoint entry {last_id} is present and unchanged"
 
     def verify_chain(self) -> tuple[bool, str]:
         """Verify the integrity of the audit log hash chain.

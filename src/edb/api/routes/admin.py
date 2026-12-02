@@ -15,6 +15,7 @@ from edb.api.dependencies import (
 from edb.api.validation import PageLimit, PageOffset
 from edb.auth.models import Permission, Role, UserResponse
 from edb.auth.users import LastAdminError
+from edb.security.audit import MAX_ENTRY_ID
 
 router = APIRouter()
 
@@ -104,10 +105,33 @@ def get_audit_logs(
 def verify_audit_chain(
     state: Annotated[AppState, Depends(get_app_state)],
     user: Annotated[dict[str, Any], Depends(require_permission(Permission.ADMIN_AUDIT))],
+    last_id: int | None = None,
+    head: str | None = None,
 ) -> dict[str, Any]:
-    """Verify audit log hash chain integrity (admin only)."""
+    """Verify audit log hash chain integrity (admin only).
+
+    The response includes the current checkpoint; passing a previously recorded
+    one as last_id and head also checks that no entry up to it was deleted. When
+    verification fails the checkpoint is null: one taken from a log that failed
+    must never be recorded, or later checks would start trusting the tampered log.
+    """
+    if (last_id is None) != (head is None):
+        raise HTTPException(status_code=422, detail="last_id and head must be given together")
+    if last_id is not None and not 1 <= last_id <= MAX_ENTRY_ID:
+        raise HTTPException(status_code=422, detail=f"last_id must be 1 to {MAX_ENTRY_ID}")
+    # Read before the chain is checked, then confirmed still present below, so an
+    # entry deleted during the call is reported rather than returned as a head to trust.
+    current = state.audit.checkpoint()
     is_valid, message = state.audit.verify_chain()
-    return {"valid": is_valid, "message": message}
+    if is_valid and last_id is not None and head is not None:
+        is_valid, checkpoint_message = state.audit.verify_checkpoint(last_id, head)
+        message = f"{message}; {checkpoint_message}"
+    if is_valid and current is not None:
+        still_present, current_message = state.audit.verify_checkpoint(**current)
+        if not still_present:
+            is_valid = False
+            message = f"{message}; the log changed during verification: {current_message}"
+    return {"valid": is_valid, "message": message, "checkpoint": current if is_valid else None}
 
 
 @router.get("/stats")
