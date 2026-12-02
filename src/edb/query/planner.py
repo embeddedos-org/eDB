@@ -285,7 +285,7 @@ class QueryPlanner:
             )
 
         elif q.action == "list":
-            keys = store.list_keys(q.prefix or "")
+            keys = store.list_keys(q.prefix or "", q.limit, q.offset)
             return UnifiedQueryResult(query_type=QueryType.KV, data=keys, row_count=len(keys))
 
         elif q.action == "exists":

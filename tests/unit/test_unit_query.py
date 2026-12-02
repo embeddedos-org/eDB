@@ -150,6 +150,28 @@ class TestParserDocumentAndKV(unittest.TestCase):
         with self.assertRaises(QueryParseError):
             self.p.parse({"type": "kv", "action": "incr", "key": "k"})
 
+    def test_kv_list_pages_by_default_and_takes_limit_and_offset(self):
+        q = self.p.parse({"type": "kv", "action": "list"})
+        self.assertEqual((q.kv.limit, q.kv.offset), (100, 0))
+        q_null = self.p.parse({"type": "kv", "action": "list", "limit": None, "offset": None})
+        self.assertEqual((q_null.kv.limit, q_null.kv.offset), (100, 0))
+        q2 = self.p.parse({"type": "kv", "action": "list", "limit": 1000, "offset": 2**63 - 1})
+        self.assertEqual((q2.kv.limit, q2.kv.offset), (1000, 2**63 - 1))
+
+    def test_kv_limit_and_offset_out_of_range_are_refused(self):
+        # The same range as GET /kv/keys (eDB#280).
+        for field, value in (
+            ("limit", 0),
+            ("limit", -1),
+            ("limit", 1001),
+            ("offset", -1),
+            ("offset", 2**63),
+        ):
+            with self.subTest(**{field: value}):
+                with self.assertRaises(QueryParseError) as ctx:
+                    self.p.parse({"type": "kv", "action": "list", field: value})
+                self.assertIn(field, str(ctx.exception))
+
 
 class TestParserRejectsUnstorableValues(unittest.TestCase):
     # eDB#241: the values a query writes get the same checks as the API bodies.
@@ -392,6 +414,23 @@ class TestPlannerKV(_PlannerCase):
                             ("delete", "Delete requires 'key'"), ("exists", "Exists requires 'key'")):
             r = self.run_q({"type": "kv", "action": action})
             self.assertEqual((r.success, r.error), (False, msg))
+
+    def test_list_returns_one_page_in_key_order(self):
+        # "list" returned every key in one response (eDB#280); it now returns a
+        # page, 100 keys by default, like GET /kv/keys.
+        keys = [f"k{i:03d}" for i in range(250)]
+        self.db.kv.set_many({k: 1 for k in reversed(keys)})
+        first = self.run_q({"type": "kv", "action": "list"})
+        self.assertEqual((first.data, first.row_count), (keys[:100], 100))
+        seen = []
+        for offset in range(0, 300, 100):
+            page = self.run_q({"type": "kv", "action": "list", "limit": 100, "offset": offset})
+            seen.extend(page.data)
+        self.assertEqual(seen, keys)
+        within = self.run_q(
+            {"type": "kv", "action": "list", "prefix": "k1", "limit": 3, "offset": 98}
+        )
+        self.assertEqual(within.data, ["k198", "k199"])
 
     def test_unknown_kv_action_reaching_planner(self):
         q = UnifiedQuery(type=QueryType.KV, kv=KVQuery(action="incr", key="k"))
