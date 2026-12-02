@@ -27,6 +27,7 @@ Behaviour pinned as the code implements it:
   .engine property returns the engine itself.
 """
 
+import gc
 import sqlite3
 import threading
 
@@ -519,6 +520,33 @@ def test_current_conn_never_opens_a_connection(tmp_path):
         conn = engine.conn
         engine.close()
         assert engine.current_conn is None
+    finally:
+        engine.close()
+
+
+def test_discarding_the_keeper_hands_a_memory_database_to_another_connection():
+    # A ":memory:" database lives while a connection to it is open, and _keeper
+    # is the one the engine holds on to. If the thread whose connection is the
+    # keeper discards it while another connection is open, that one becomes the
+    # keeper, so the database survives when nothing else holds it.
+    engine = StorageEngine(":memory:")
+    try:
+        engine.execute("CREATE TABLE t (v INTEGER)")
+        engine.execute("INSERT INTO t VALUES (1)")
+        first = engine.conn
+        assert engine._keeper is first
+        opened = []
+        worker = threading.Thread(target=lambda: opened.append(engine.conn))
+        worker.start()
+        worker.join()
+        engine.discard_connection()
+        assert engine._keeper is opened[0]
+        with pytest.raises(sqlite3.ProgrammingError):
+            first.execute("SELECT 1")
+        engine.discard_connection()  # no connection on this thread: nothing to do
+        opened.clear()
+        gc.collect()  # the worker's connection is now held only by the engine
+        assert [row[0] for row in engine.fetchall("SELECT v FROM t")] == [1]
     finally:
         engine.close()
 
