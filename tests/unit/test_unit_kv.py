@@ -313,10 +313,19 @@ def test_list_keys_rejects_a_limit_or_offset_out_of_range(kv_store, kwargs):
 
 
 @pytest.mark.parametrize(
-    "kwargs", [{"limit": "-1"}, {"limit": -1.0}, {"limit": 1.5}, {"offset": "2"}, {"limit": True}]
+    "kwargs",
+    [
+        {"limit": "-1"},
+        {"limit": -1.0},
+        {"limit": 1.5},
+        {"limit": 2.0},
+        {"offset": "2"},
+        {"limit": True},
+    ],
 )
 def test_list_keys_rejects_a_limit_or_offset_that_is_not_an_int(kv_store, kwargs):
-    # SQLite would convert "-1" and -1.0 to -1, "no limit".
+    # A float or bool in range reached SQLite: 2.0 was read as 2 and True as 1, and
+    # 1.5 failed there. "-1" and -1.0 were already refused by the range check.
     with pytest.raises(TypeError, match="must be an int"):
         kv_store.list_keys(**kwargs)
 

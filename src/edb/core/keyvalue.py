@@ -34,8 +34,9 @@ _MAX_SQLITE_INT = 2**63 - 1
 
 def _check_page_arg(name: str, value: object) -> None:
     """Raise unless `value` is an int SQLite can take as LIMIT or OFFSET."""
-    # bool is an int subclass, and SQLite would convert a str or float ("-1" and
-    # -1.0 both mean "no limit"), so only a real int is accepted.
+    # Only a real int is accepted: a float or a bool (an int subclass) in range
+    # used to pass the range check, and SQLite read 2.0 as 2 and True as 1, or
+    # failed on 1.5 with "datatype mismatch".
     if isinstance(value, bool) or not isinstance(value, int):
         raise TypeError(f"{name} must be an int, not {type(value).__name__}")
     if not 0 <= value <= _MAX_SQLITE_INT:
