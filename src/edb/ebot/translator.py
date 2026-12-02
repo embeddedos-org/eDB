@@ -84,6 +84,28 @@ _DELETE_HEAD = re.compile(
 )
 
 
+def _coerce_numeric(value: str) -> int | float | str:
+    """Try to interpret *value* as an int or float; return it unchanged otherwise.
+
+    Document filter comparisons are ``==``-based, so a stored ``25`` (int) does
+    not match a filter value of ``"25"`` (str). Values that look numeric are
+    therefore returned as their Python numeric type so that the filter matches.
+    """
+    try:
+        return int(value)
+    except ValueError:
+        pass
+    try:
+        f = float(value)
+        # Reject NaN/Infinity — they are not valid JSON numbers, and
+        # float("nan") != float("nan"), so a NaN filter matches nothing.
+        if f == f and f not in (float("inf"), float("-inf")):
+            return f
+    except ValueError:
+        pass
+    return value
+
+
 def _extract_value(raw: str) -> str | None:
     r"""Turn the text following a rule's last fixed character into a value.
 
@@ -194,7 +216,7 @@ class NLQueryTranslator:
                         "type": "document",
                         "action": "find",
                         "collection": collection,
-                        "filter": {key: value},
+                        "filter": {key: _coerce_numeric(value)},
                     },
                     confidence=0.6,
                     explanation=f"Find in '{collection}' where {key}={value}",
