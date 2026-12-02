@@ -30,6 +30,7 @@ Behaviour pinned as the code implements it:
 import gc
 import sqlite3
 import threading
+import weakref
 
 import pytest
 
@@ -539,12 +540,15 @@ def test_discarding_the_keeper_hands_a_memory_database_to_another_connection():
         worker = threading.Thread(target=lambda: opened.append(engine.conn))
         worker.start()
         worker.join()
+        assert opened, "the worker thread did not open a connection"
         engine.discard_connection()
         assert engine._keeper is opened[0]
         with pytest.raises(sqlite3.ProgrammingError):
             first.execute("SELECT 1")
         engine.discard_connection()  # no connection on this thread: nothing to do
         opened.clear()
+        # The read below can fail only if _conns holds connections weakly.
+        assert isinstance(engine._conns, weakref.WeakSet)
         gc.collect()  # the worker's connection is now held only by the engine
         assert [row[0] for row in engine.fetchall("SELECT v FROM t")] == [1]
     finally:
