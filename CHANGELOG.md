@@ -25,9 +25,11 @@
   is reactivated, and requests now check the account before token revocation, so no request sees the
   account active without the revocation. Every refusal is still a 401, but the `detail` changes for a
   token that fails two checks: a revoked token of an inactive or unknown user now reports
-  `User not found or inactive`, and a revoked token of the wrong type `Invalid token type`, rather
-  than `Invalid or expired token` (`Invalid refresh token` on `/auth/refresh`). An unknown id returns
-  404; an already active user is left as it is, with its sessions, and the response says so.
+  `User not found or inactive` (before: `Invalid or expired token`, or `Invalid refresh token` on
+  `/auth/refresh`), and on `/auth/me` and other routes a revoked token of the wrong type reports
+  `Invalid token type` (before: `Invalid or expired token`); `/auth/refresh` still answers
+  `Invalid refresh token` for a token of the wrong type. An unknown id returns 404; an already active
+  user is left as it is, with its sessions, and the response says so.
 
 ### Fixed
 
