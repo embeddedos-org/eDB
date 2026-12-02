@@ -55,6 +55,15 @@
   serialize the response, so the write succeeded and the value could never be read back; the 422
   error path itself is also guarded, so a rejected input nested ~500+ levels deep still returns 422
   rather than a 500.
+- Values written through the query layer (`QueryParser` / `QueryPlanner`: `KVQuery.value`,
+  `DocumentQuery.data`, `SQLQuery.data`) get the same checks as the API request bodies: a NaN or
+  Infinity, or a value nested more than 100 levels deep, fails `QueryParser.parse()` with
+  `QueryParseError` instead of being stored. The check now lives in `edb.core.json_limits`
+  (`check_json_value()`, `MAX_JSON_DEPTH`), which both layers import. `POST /ebot/query` could not
+  produce such values, since its translator only emits strings; Python code using the query layer
+  directly could. A tuple is checked like a list, as `json.dumps()` stores it as an array. Raw-SQL
+  `params` are bound as SQL values, not stored as JSON, and are not checked: a NaN there is still
+  stored as SQL `NULL` (enforcing the limits in the stores themselves is #217).
 - `GET /sql/tables/{table_name}` and `GET /admin/audit` reject a `limit` outside 1–1000, and an
   `offset` that is negative or past SQLite's 64-bit range, with 422. A negative `limit` returned every
   row, because SQLite reads it as "no limit", and a value past the 64-bit range failed with a 500 error.

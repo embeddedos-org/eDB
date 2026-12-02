@@ -3,9 +3,17 @@
 from __future__ import annotations
 
 from enum import StrEnum
-from typing import Any
+from typing import Annotated, Any
 
-from pydantic import BaseModel, Field
+from pydantic import AfterValidator, BaseModel, Field
+
+from edb.core.json_limits import check_json_value
+
+# The values a query writes get the same checks as the API request bodies
+# (eDB#241): without them a NaN, or a value nested past MAX_JSON_DEPTH, was
+# stored and then failed every response that tried to return it.
+_StoredValue = Annotated[Any, AfterValidator(check_json_value)]
+_StoredObject = Annotated[dict[str, Any], AfterValidator(check_json_value)]
 
 
 class QueryType(StrEnum):
@@ -23,7 +31,7 @@ class SQLQuery(BaseModel):
     action: str  # select, insert, update, delete, raw
     table: str
     columns: list[str] | None = None
-    data: dict[str, Any] | None = None
+    data: _StoredObject | None = None
     where: dict[str, Any] | None = None
     order_by: str | None = None
     limit: int | None = None
@@ -38,7 +46,7 @@ class DocumentQuery(BaseModel):
     type: QueryType = QueryType.DOCUMENT
     action: str  # find, insert, update, delete, count
     collection: str
-    data: dict[str, Any] | None = None
+    data: _StoredObject | None = None
     filter: dict[str, Any] | None = None
     doc_id: str | None = None
     merge: bool = True
@@ -52,7 +60,7 @@ class KVQuery(BaseModel):
     type: QueryType = QueryType.KV
     action: str  # get, set, delete, list, exists
     key: str | None = None
-    value: Any = None
+    value: _StoredValue = None
     # Seconds, as KeyValueStore.set() accepts. A zero, negative or non-finite TTL
     # gives an expires_at that is already past (the write is silently lost) or
     # never reached (the key never expires), so only positive finite values pass.

@@ -7,10 +7,12 @@ layer, eDB#88): every type alias and action the parser accepts or refuses,
 and every planner route against a real in-memory Database, including the
 validation errors each action returns instead of raising.
 """
+import json
 import unittest
 from typing import Any
 
 from edb.core.database import Database
+from edb.core.json_limits import MAX_JSON_DEPTH
 from edb.query.models import (
     DocumentQuery,
     KVQuery,
@@ -147,6 +149,62 @@ class TestParserDocumentAndKV(unittest.TestCase):
     def test_unknown_kv_action_is_refused(self):
         with self.assertRaises(QueryParseError):
             self.p.parse({"type": "kv", "action": "incr", "key": "k"})
+
+
+class TestParserRejectsUnstorableValues(unittest.TestCase):
+    # eDB#241: the values a query writes get the same checks as the API bodies.
+    # Without them a NaN, or a value nested past MAX_JSON_DEPTH, was stored
+    # and then failed every response that tried to return it.
+    def setUp(self):
+        self.p = QueryParser()
+
+    def writes(self, value):
+        """One write per store, each storing `value` inside an object {"x": value}."""
+        return {
+            "kv value": {"type": "kv", "action": "set", "key": "k", "value": {"x": value}},
+            "document data": {
+                "type": "document", "action": "insert", "collection": "c",
+                "data": {"x": value},
+            },
+            "sql data": {"type": "sql", "action": "insert", "table": "t", "data": {"x": value}},
+        }
+
+    def test_non_finite_numbers_are_refused(self):
+        for bad in (float("nan"), float("inf"), float("-inf")):
+            for name, body in self.writes([{"a": bad}]).items():
+                with self.subTest(bad=bad, write=name):
+                    with self.assertRaises(QueryParseError) as ctx:
+                        self.p.parse(body)
+                    self.assertIn("not valid JSON numbers", str(ctx.exception))
+
+    def test_values_nested_past_the_limit_are_refused(self):
+        # MAX_JSON_DEPTH lists inside the {"x": ...} object nest one level too deep.
+        too_deep = json.loads("[" * MAX_JSON_DEPTH + "1" + "]" * MAX_JSON_DEPTH)
+        for name, body in self.writes(too_deep).items():
+            with self.subTest(write=name):
+                with self.assertRaises(QueryParseError) as ctx:
+                    self.p.parse(body)
+                self.assertIn("nested more than", str(ctx.exception))
+
+    def test_values_at_the_limit_are_accepted(self):
+        deepest = json.loads("[" * (MAX_JSON_DEPTH - 1) + "1.5" + "]" * (MAX_JSON_DEPTH - 1))
+        for name, body in self.writes(deepest).items():
+            with self.subTest(write=name):
+                self.p.parse(body)
+
+    def test_tuples_are_refused_like_lists(self):
+        # A Python caller can pass a tuple; json.dumps() would store it as an array.
+        for name, body in self.writes((1.0, float("nan"))).items():
+            with self.subTest(write=name), self.assertRaises(QueryParseError):
+                self.p.parse(body)
+
+    def test_kv_value_nested_past_the_limit_on_its_own_is_refused(self):
+        # A KV value is checked from its own root, like PUT /kv/{key}'s body.
+        ok = json.loads("[" * MAX_JSON_DEPTH + "1" + "]" * MAX_JSON_DEPTH)
+        q = self.p.parse({"type": "kv", "action": "set", "key": "k", "value": ok})
+        self.assertEqual(q.kv.value, ok)
+        with self.assertRaises(QueryParseError):
+            self.p.parse({"type": "kv", "action": "set", "key": "k", "value": [ok]})
 
 
 class _PlannerCase(unittest.TestCase):
