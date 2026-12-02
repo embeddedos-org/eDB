@@ -148,6 +148,27 @@ class DocumentStore:
 
     def update(self, collection: str, doc_id: str, data: dict[str, Any],
                merge: bool = True) -> Document | None:
+        # The read and the write must be one transaction: otherwise two merges
+        # of the same document can both read it before either writes, and the
+        # second write drops the first one's change (eDB#306). BEGIN IMMEDIATE
+        # takes the write lock before the read, so a second update waits for
+        # the first and then reads its result. Inside a caller's transaction
+        # (Database.transaction()) both already run in that transaction, and a
+        # BEGIN there would fail, so the caller's transaction is used as it is.
+        if self._e.conn.in_transaction:
+            return self._update(collection, doc_id, data, merge)
+        self._e.execute("BEGIN IMMEDIATE")
+        try:
+            doc = self._update(collection, doc_id, data, merge)
+            self._e.execute("COMMIT")
+        except Exception:
+            self._e.rollback()
+            raise
+        return doc
+
+    def _update(
+        self, collection: str, doc_id: str, data: dict[str, Any], merge: bool
+    ) -> Document | None:
         existing = self.find_by_id(collection, doc_id)
         if existing is None:
             return None
@@ -156,7 +177,6 @@ class DocumentStore:
             "UPDATE _documents SET data = ? WHERE collection = ? AND doc_id = ?",
             (json.dumps(new_data), collection, doc_id),
         )
-        self._e.commit()
         return Document(id=doc_id, collection=collection, data=new_data,
                         created_at=existing.created_at)
 

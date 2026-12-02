@@ -27,9 +27,11 @@ Behaviour pinned as the code implements it:
 """
 
 import itertools
+import threading
 
 import pytest
 
+from edb.core.database import Database
 from edb.core.document import Document, DocumentStore
 from edb.core.engine import StorageEngine
 
@@ -174,6 +176,67 @@ def test_update_replace_with_merge_false(populated):
 
 def test_update_missing_document_returns_none(populated):
     assert populated.update("users", "nope", {"x": 1}) is None
+
+
+# update() reads, merges and writes back; the read and the write are one
+# transaction, so two merges of one document cannot both read the old version
+# and drop each other's change (eDB#306).
+@pytest.mark.parametrize("file_db", [True, False], ids=["file", "memory"])
+def test_concurrent_merges_of_one_document_keep_both_changes(tmp_path, monkeypatch, file_db):
+    store = DocumentStore(StorageEngine(str(tmp_path / "t.db") if file_db else ":memory:"))
+    store.insert("c", {"a": 0, "b": 0}, doc_id="x")
+    first_read, second_read = threading.Event(), threading.Event()
+    real_find_by_id = DocumentStore.find_by_id
+
+    def find_by_id(self, collection, doc_id):
+        doc = real_find_by_id(self, collection, doc_id)
+        if not first_read.is_set():
+            # Let the second update read before this one writes, if it can.
+            # With the fix it cannot (it waits for the lock), so this times out.
+            first_read.set()
+            second_read.wait(timeout=1)
+        else:
+            second_read.set()
+        return doc
+
+    monkeypatch.setattr(DocumentStore, "find_by_id", find_by_id)
+    errors = []
+
+    def update(data):
+        try:
+            store.update("c", "x", data)
+        except Exception as e:
+            errors.append(e)
+
+    first = threading.Thread(target=update, args=({"a": 1},))
+    first.start()
+    assert first_read.wait(timeout=5)
+    second = threading.Thread(target=update, args=({"b": 2},))
+    second.start()
+    first.join(timeout=10)
+    second.join(timeout=10)
+    assert errors == []
+    monkeypatch.undo()
+    assert store.find_by_id("c", "x").data == {"a": 1, "b": 2}
+
+
+def test_update_inside_a_transaction_is_kept_or_rolled_back_with_it():
+    db = Database(":memory:")
+    db.docs.insert("c", {"a": 0}, doc_id="x")
+    with db.transaction():
+        db.docs.update("c", "x", {"a": 1})
+    assert db.docs.find_by_id("c", "x").data == {"a": 1}
+    with pytest.raises(RuntimeError), db.transaction():
+        db.docs.update("c", "x", {"a": 2})
+        raise RuntimeError("abort")
+    assert db.docs.find_by_id("c", "x").data == {"a": 1}
+
+
+def test_a_failed_update_leaves_no_transaction_open(populated):
+    with pytest.raises(TypeError):
+        populated.update("users", "u1", {"bad": object()})  # not JSON-serializable
+    assert not populated._e.conn.in_transaction
+    assert populated.update("users", "u1", {"age": 41}).data["age"] == 41
 
 
 def test_delete_reports_whether_a_row_existed(populated):
