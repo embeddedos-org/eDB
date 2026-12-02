@@ -216,6 +216,10 @@
   returned every row, and the find body accepted `"limit": 0`. Leaving `limit` out still works as before.
   A caller that sent `"limit": -1` or a value above 1000 to get a whole table can leave `limit` out,
   which still returns every row, or page with `limit` at most 1000 and an increasing `offset`.
+- **Behavior change: `limit` and `offset` in a request body must be JSON integers.** The bodies of
+  `POST /sql/tables/{table_name}/select` and `POST /docs/{collection}/find` refuse `true`, `false`, `1.0`
+  and `"2"` with 422; they were converted, so `"limit": true` returned one row and `"offset": "1"`
+  skipped one (#299). Query strings are unchanged: `GET` routes still read `?limit=2`.
 - **Behavior change: `GET /kv/keys` returns one page of keys.** It takes `limit` (1 to 1000, default
   100) and `offset`, like the other GET routes, and returns keys in key order; it returned every key
   in one response and ignored both. A client that read every key in one call must now page with an

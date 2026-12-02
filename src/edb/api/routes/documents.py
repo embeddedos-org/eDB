@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Annotated, Any, cast
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from edb.api.dependencies import (
     AppState,
@@ -30,8 +30,9 @@ class DocumentUpdateRequest(BaseModel):
 
 class DocumentFilterRequest(BaseModel):
     filter: dict[str, Any] | None = None
-    limit: PageLimit | None = None
-    offset: PageOffset | None = None
+    # Strict, as in SelectRequest (eDB#299).
+    limit: Annotated[PageLimit, Field(strict=True)] | None = None
+    offset: Annotated[PageOffset, Field(strict=True)] | None = None
 
 
 @router.get("/collections")
