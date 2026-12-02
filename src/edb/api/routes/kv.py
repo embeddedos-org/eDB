@@ -22,8 +22,10 @@ class KVSetRequest(BaseModel):
     value: FiniteJSON
     # Seconds, with the same rule as the query DSL (KVQuery.ttl): a zero or
     # negative TTL would store a key that is already expired, so it must be
-    # positive and finite.
-    ttl: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    # positive and finite. Strict here, unlike KVQuery.ttl so far, so true and
+    # "5" are refused rather than converted (eDB#303); a JSON integer such as 5
+    # is still a valid float.
+    ttl: float | None = Field(default=None, gt=0, allow_inf_nan=False, strict=True)
 
 
 @router.get("/keys")
