@@ -278,6 +278,72 @@ def test_list_keys_empty_prefix_lists_every_live_key(kv_store):
     assert sorted(kv_store.list_keys("")) == sorted(["a", "B", "\U0010ffff"])
 
 
+# Paging (eDB#260): GET /kv/keys pages through list_keys(), so the keys come back
+# in a fixed order and limit/offset are applied in SQL.
+def test_list_keys_returns_keys_in_key_order(kv_store):
+    for key in ["b", "a", "c", "B"]:
+        kv_store.set(key, 1)
+    assert kv_store.list_keys() == ["B", "a", "b", "c"]
+
+
+def test_list_keys_pages_cover_every_key_once(kv_store):
+    keys = [f"k{i:02d}" for i in range(25)]
+    for key in reversed(keys):
+        kv_store.set(key, 1)
+    pages = [kv_store.list_keys(limit=10, offset=offset) for offset in (0, 10, 20)]
+    assert [len(page) for page in pages] == [10, 10, 5]
+    assert [key for page in pages for key in page] == keys
+    assert kv_store.list_keys(limit=10, offset=25) == []
+
+
+def test_list_keys_pages_within_a_prefix_and_skips_expired_keys(kv_store):
+    for key in ["job_a", "job_b", "job_c", "job_d", "other"]:
+        kv_store.set(key, 1)
+    kv_store.set("job_aa", 1, ttl=-1)
+    assert kv_store.list_keys("job_", limit=2) == ["job_a", "job_b"]
+    assert kv_store.list_keys("job_", limit=2, offset=2) == ["job_c", "job_d"]
+
+
+def test_list_keys_without_limit_returns_every_key(kv_store):
+    for i in range(1500):
+        kv_store.set(f"k{i:04d}", 1)
+    assert len(kv_store.list_keys()) == 1500
+    assert kv_store.list_keys(limit=0) == []
+
+
+@pytest.mark.parametrize(
+    "kwargs", [{"limit": -1}, {"offset": -1}, {"limit": 2**63}, {"offset": 2**63}]
+)
+def test_list_keys_rejects_a_limit_or_offset_out_of_range(kv_store, kwargs):
+    # 2**63 does not fit SQLite's INTEGER and used to raise OverflowError.
+    with pytest.raises(ValueError, match="must be between 0 and"):
+        kv_store.list_keys(**kwargs)
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"limit": "-1"},
+        {"limit": -1.0},
+        {"limit": 1.5},
+        {"limit": 2.0},
+        {"offset": "2"},
+        {"limit": True},
+    ],
+)
+def test_list_keys_rejects_a_limit_or_offset_that_is_not_an_int(kv_store, kwargs):
+    # A float or bool in range reached SQLite: 2.0 was read as 2 and True as 1, and
+    # 1.5 failed there. "-1" and -1.0 were already refused by the range check.
+    with pytest.raises(TypeError, match="must be an int"):
+        kv_store.list_keys(**kwargs)
+
+
+def test_list_keys_accepts_the_largest_sqlite_integer(kv_store):
+    kv_store.set("a", 1)
+    assert kv_store.list_keys(limit=2**63 - 1) == ["a"]
+    assert kv_store.list_keys(offset=2**63 - 1) == []
+
+
 @pytest.mark.parametrize(
     ("prefix", "upper"),
     [

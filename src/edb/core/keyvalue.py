@@ -27,6 +27,21 @@ _EXPIRE_INDEX = "CREATE INDEX IF NOT EXISTS _kv_expires_at_idx ON _kv(expires_at
 # before 3.32 and 32766 from 3.32 on, so this is valid on either.
 _DELETE_BATCH_FALLBACK = 900
 
+# The largest value SQLite can bind as an INTEGER; a larger limit or offset would
+# raise OverflowError while binding.
+_MAX_SQLITE_INT = 2**63 - 1
+
+
+def _check_page_arg(name: str, value: object) -> None:
+    """Raise unless `value` is an int SQLite can take as LIMIT or OFFSET."""
+    # Only a real int is accepted: a float or a bool (an int subclass) in range
+    # used to pass the range check, and SQLite read 2.0 as 2 and True as 1, or
+    # failed on 1.5 with "datatype mismatch".
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise TypeError(f"{name} must be an int, not {type(value).__name__}")
+    if not 0 <= value <= _MAX_SQLITE_INT:
+        raise ValueError(f"{name} must be between 0 and {_MAX_SQLITE_INT}, not {value}")
+
 
 def _prefix_upper_bound(prefix: str) -> str | None:
     """Smallest string greater than every string that starts with `prefix`.
@@ -132,7 +147,21 @@ class KeyValueStore:
         row = self._e.execute("SELECT expires_at FROM _kv WHERE key = ?", (key,)).fetchone()
         return row is not None and not self._is_expired(row["expires_at"])
 
-    def list_keys(self, prefix: str = "") -> list[str]:
+    def list_keys(self, prefix: str = "", limit: int | None = None, offset: int = 0) -> list[str]:
+        """Return the live keys that start with `prefix`, in key order.
+
+        `limit` caps how many are returned (None returns all of them) and `offset`
+        skips that many first, so a caller can page through a large store. Each
+        call reads the store as it is then: a key written, deleted or expired
+        between two calls shifts the later pages, so a walk can skip or repeat a
+        key. SQLite still reads the `offset` keys it skips, so a deep page costs
+        more than the first one.
+        """
+        if limit is not None:
+            _check_page_arg("limit", limit)
+        _check_page_arg("offset", offset)
+        # SQLite reads LIMIT -1 as "no limit".
+        page = (-1 if limit is None else limit, offset)
         now = time.time()
         if prefix:
             # Keys that start with `prefix` are exactly the keys in
@@ -143,19 +172,22 @@ class KeyValueStore:
             if upper is None:
                 rows = self._e.execute(
                     "SELECT key FROM _kv WHERE key >= ?"
-                    " AND (expires_at IS NULL OR expires_at >= ?)",
-                    (prefix, now),
+                    " AND (expires_at IS NULL OR expires_at >= ?)"
+                    " ORDER BY key LIMIT ? OFFSET ?",
+                    (prefix, now, *page),
                 ).fetchall()
             else:
                 rows = self._e.execute(
                     "SELECT key FROM _kv WHERE key >= ? AND key < ?"
-                    " AND (expires_at IS NULL OR expires_at >= ?)",
-                    (prefix, upper, now),
+                    " AND (expires_at IS NULL OR expires_at >= ?)"
+                    " ORDER BY key LIMIT ? OFFSET ?",
+                    (prefix, upper, now, *page),
                 ).fetchall()
         else:
             rows = self._e.execute(
-                "SELECT key FROM _kv WHERE expires_at IS NULL OR expires_at >= ?",
-                (now,)
+                "SELECT key FROM _kv WHERE expires_at IS NULL OR expires_at >= ?"
+                " ORDER BY key LIMIT ? OFFSET ?",
+                (now, *page),
             ).fetchall()
         return [r["key"] for r in rows]
 

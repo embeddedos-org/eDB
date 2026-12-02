@@ -7,7 +7,7 @@ OverflowError (a 500 on /admin/audit).
 
 import pytest
 
-PATHS = ["/sql/tables/numbers", "/admin/audit"]
+PATHS = ["/sql/tables/numbers", "/admin/audit", "/kv/keys"]
 OUT_OF_RANGE = [
     {"limit": -1},
     {"limit": 0},
@@ -89,7 +89,9 @@ def test_find_body_can_still_be_paged(app_client, h, numbers):
 
 # The GET routes take the range as query parameters; the published schema must
 # still advertise it, not only enforce it.
-@pytest.mark.parametrize("path", ["/sql/tables/{table_name}", "/admin/audit", "/graph/nodes"])
+@pytest.mark.parametrize(
+    "path", ["/sql/tables/{table_name}", "/admin/audit", "/graph/nodes", "/kv/keys"]
+)
 def test_get_routes_publish_the_paging_range(app_client, path):
     parameters = app_client.get("/openapi.json").json()["paths"][path]["get"]["parameters"]
     schema = {p["name"]: p["schema"] for p in parameters}
@@ -97,3 +99,35 @@ def test_get_routes_publish_the_paging_range(app_client, path):
     assert schema["limit"]["default"] == 100
     assert (schema["offset"]["minimum"], schema["offset"]["maximum"]) == (0, 2**63 - 1)
     assert schema["offset"]["default"] == 0
+
+
+# GET /kv/keys returned every key in one response and ignored limit/offset
+# (eDB#260). It now pages like the other GET routes, in key order.
+@pytest.fixture
+def many_keys(app_client):
+    """250 keys, k000 to k249, written through the store to keep the test fast."""
+    kv = app_client.app.state.edb.database.kv
+    kv.set_many({f"k{i:03d}": i for i in range(250)})
+    return [f"k{i:03d}" for i in range(250)]
+
+
+def test_kv_keys_returns_one_page_by_default(app_client, h, many_keys):
+    resp = app_client.get("/kv/keys", headers=h)
+    assert resp.status_code == 200
+    assert resp.json()["keys"] == many_keys[:100]
+
+
+def test_kv_keys_pages_cover_every_key_once(app_client, h, many_keys):
+    seen = []
+    for offset in range(0, 300, 100):
+        resp = app_client.get("/kv/keys", params={"limit": 100, "offset": offset}, headers=h)
+        assert resp.status_code == 200
+        seen.extend(resp.json()["keys"])
+    assert seen == many_keys
+
+
+def test_kv_keys_pages_within_a_prefix(app_client, h, many_keys):
+    params = {"prefix": "k1", "limit": 3, "offset": 98}
+    resp = app_client.get("/kv/keys", params=params, headers=h)
+    assert resp.status_code == 200
+    assert resp.json()["keys"] == ["k198", "k199"]
