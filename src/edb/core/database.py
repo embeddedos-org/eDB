@@ -60,6 +60,7 @@ class Database:
     def transaction(self) -> Generator[None, None, None]:
         import uuid as _uuid
         conn = self._engine.conn
+        outermost = not conn.in_transaction
         sp = 'sp_' + _uuid.uuid4().hex[:8]
         conn.execute(f'SAVEPOINT {sp}')
         try:
@@ -72,8 +73,11 @@ class Database:
             except sqlite3.Error:
                 # The savepoint is still open, so the connection is inside a
                 # transaction where commit() does nothing (eDB#267): replace it.
-                # Closing it rolls back whatever it had open.
-                self._engine.discard_connection()
+                # Closing it rolls back whatever it had open. Inside an
+                # enclosing transaction the connection is left to that one, as
+                # closing it would roll back the enclosing work too.
+                if outermost:
+                    self._engine.discard_connection()
                 raise
             raise
 

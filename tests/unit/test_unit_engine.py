@@ -343,14 +343,21 @@ def test_a_failed_rollback_does_not_lose_later_writes(file_engine, failing_rollb
     assert _rows_seen_by_another_connection(str(tmp_path / "main.db")) == [2]
 
 
-def test_a_failed_rollback_keeps_the_last_connection_of_a_memory_database(mem, failing_rollback):
-    # Closing it would free the database, so it is kept and the error raised.
+def test_a_failed_rollback_keeps_the_last_connection_of_a_memory_database(
+    mem, failing_rollback, caplog
+):
+    # Closing it would free the database, so it is kept, with a warning, and the
+    # error raised.
     mem.execute("CREATE TABLE t (v INTEGER)")
     mem.execute("INSERT INTO t VALUES (1)")
     mem.execute("BEGIN")
     mem.execute("INSERT INTO t VALUES (2)")
+    kept = mem.conn
     with pytest.raises(sqlite3.OperationalError):
         mem.rollback()
+    assert mem.conn is kept
+    assert mem.conn.in_transaction
+    assert "Kept the last connection" in caplog.text
     mem.rollback()
     assert [row[0] for row in mem.fetchall("SELECT v FROM t")] == [1]
 
@@ -376,6 +383,69 @@ def test_a_failed_savepoint_rollback_does_not_lose_later_writes(tmp_path, monkey
         db.engine.execute("INSERT INTO t VALUES (2)")
         db.engine.commit()
         assert _rows_seen_by_another_connection(path) == [2]
+    finally:
+        db.close()
+
+
+def test_a_failed_nested_savepoint_rollback_leaves_the_enclosing_transaction(tmp_path, monkeypatch):
+    # The connection belongs to the enclosing transaction, so a nested one that
+    # cannot roll back leaves it open; the enclosing one then rolls everything
+    # back, and its caller gets the original error.
+    path = str(tmp_path / "db.db")
+    db = Database(path)
+    try:
+        db.engine.execute("CREATE TABLE t (v INTEGER)")
+        real = engine_module._Connection.execute
+        failed: list[str] = []
+
+        def execute(self, sql, *args):
+            if sql.startswith("ROLLBACK TO") and not failed:
+                failed.append(sql)
+                raise sqlite3.OperationalError("database is locked")
+            return real(self, sql, *args)
+
+        monkeypatch.setattr(engine_module._Connection, "execute", execute)
+        with pytest.raises(sqlite3.OperationalError, match="locked"), db.transaction():
+            db.engine.execute("INSERT INTO t VALUES (1)")
+            with db.transaction():
+                db.engine.execute("INSERT INTO t VALUES (2)")
+                raise ValueError("fails inside the nested transaction")
+        monkeypatch.undo()
+        assert not db.engine.conn.in_transaction
+        db.engine.execute("INSERT INTO t VALUES (3)")
+        db.engine.commit()
+        assert _rows_seen_by_another_connection(path) == [3]
+    finally:
+        db.close()
+
+
+def test_a_failed_nested_savepoint_release_keeps_the_enclosing_writes(tmp_path, monkeypatch):
+    # The nested work was rolled back; only releasing its savepoint failed. The
+    # enclosing transaction carries on and commits its own writes.
+    path = str(tmp_path / "db.db")
+    db = Database(path)
+    try:
+        db.engine.execute("CREATE TABLE t (v INTEGER)")
+        real = engine_module._Connection.execute
+        rolled_back: list[str] = []
+
+        def execute(self, sql, *args):
+            if sql.startswith("ROLLBACK TO"):
+                rolled_back.append(sql)
+            elif sql.startswith("RELEASE") and len(rolled_back) == 1:
+                rolled_back.append(sql)
+                raise sqlite3.OperationalError("database is locked")
+            return real(self, sql, *args)
+
+        monkeypatch.setattr(engine_module._Connection, "execute", execute)
+        with db.transaction():
+            db.engine.execute("INSERT INTO t VALUES (1)")
+            with pytest.raises(sqlite3.OperationalError), db.transaction():
+                db.engine.execute("INSERT INTO t VALUES (2)")
+                raise ValueError("fails inside the nested transaction")
+            db.engine.execute("INSERT INTO t VALUES (3)")
+        monkeypatch.undo()
+        assert _rows_seen_by_another_connection(path) == [1, 3]
     finally:
         db.close()
 

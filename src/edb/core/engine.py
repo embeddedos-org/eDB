@@ -2,12 +2,15 @@
 from __future__ import annotations
 
 import contextlib
+import logging
 import sqlite3
 import threading
 import uuid
 import weakref
 from pathlib import Path
 from typing import Any, cast
+
+logger = logging.getLogger("edb.core.engine")
 
 
 class _Connection(sqlite3.Connection):
@@ -122,8 +125,20 @@ class StorageEngine:
         end. It is closed first, which makes SQLite roll that transaction back and
         releases its locks, and this thread's next call opens a new connection.
         Other threads' connections are not touched. A ":memory:" database lives
-        only while a connection is open, so its last open connection is kept, and
-        the caller gets the error it is handling, as without this method.
+        only while a connection is open, so its last open connection is kept, with
+        a warning, and the caller gets the error it is handling, as without this
+        method.
+
+        Takes no arguments and returns None.
+
+        Example::
+
+            engine = StorageEngine("app.db")
+            engine.execute("BEGIN")
+            stuck = engine.conn
+            engine.discard_connection()  # closes stuck, rolling its BEGIN back
+            assert engine.conn is not stuck
+            assert not engine.conn.in_transaction
         """
         old: sqlite3.Connection | None = getattr(self._local, "conn", None)
         if old is None:
@@ -131,6 +146,11 @@ class StorageEngine:
         with self._conns_lock:
             others = [c for c in self._conns if c is not old]
             if self._uri is not None and not others:
+                logger.warning(
+                    'Kept the last connection to a ":memory:" database: closing it '
+                    "would free the database. It may still be in its transaction, "
+                    "so later writes on this thread may not be saved."
+                )
                 return
             self._conns.discard(cast(_Connection, old))
             if self._keeper is old:
