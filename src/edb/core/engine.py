@@ -1,6 +1,7 @@
 """EoS eDB StorageEngine — SQLite-backed low-level storage layer."""
 from __future__ import annotations
 
+import contextlib
 import sqlite3
 import threading
 import uuid
@@ -100,7 +101,43 @@ class StorageEngine:
         self.conn.commit()
 
     def rollback(self) -> None:
-        self.conn.rollback()
+        """Roll back the calling thread's transaction.
+
+        If the rollback itself fails, the connection can be left inside the
+        transaction, where commit() does nothing, so every later write on it
+        would look saved and never be (eDB#267). The connection is then
+        discarded (see discard_connection()) before the error is raised, and this
+        thread's next call opens a new one.
+        """
+        try:
+            self.conn.rollback()
+        except sqlite3.Error:
+            self.discard_connection()
+            raise
+
+    def discard_connection(self) -> None:
+        """Replace the calling thread's connection with a new one.
+
+        For a connection that may be stuck in a transaction a ROLLBACK could not
+        end. It is closed first, which makes SQLite roll that transaction back and
+        releases its locks, and this thread's next call opens a new connection.
+        Other threads' connections are not touched. A ":memory:" database lives
+        only while a connection is open, so its last open connection is kept, and
+        the caller gets the error it is handling, as without this method.
+        """
+        old: sqlite3.Connection | None = getattr(self._local, "conn", None)
+        if old is None:
+            return
+        with self._conns_lock:
+            others = [c for c in self._conns if c is not old]
+            if self._uri is not None and not others:
+                return
+            self._conns.discard(cast(_Connection, old))
+            if self._keeper is old:
+                self._keeper = others[0] if others else None
+        self._local.conn = None
+        with contextlib.suppress(sqlite3.Error):
+            old.close()
 
     def close(self) -> None:
         """Close every connection the engine has open, in all threads.

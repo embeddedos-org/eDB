@@ -1,6 +1,7 @@
 """EoS eDB Database — unified facade over all storage subsystems."""
 from __future__ import annotations
 
+import sqlite3
 from collections.abc import Generator
 from contextlib import contextmanager
 from types import TracebackType
@@ -65,8 +66,15 @@ class Database:
             yield
             conn.execute(f'RELEASE SAVEPOINT {sp}')
         except Exception:
-            conn.execute(f'ROLLBACK TO SAVEPOINT {sp}')
-            conn.execute(f'RELEASE SAVEPOINT {sp}')
+            try:
+                conn.execute(f'ROLLBACK TO SAVEPOINT {sp}')
+                conn.execute(f'RELEASE SAVEPOINT {sp}')
+            except sqlite3.Error:
+                # The savepoint is still open, so the connection is inside a
+                # transaction where commit() does nothing (eDB#267): replace it.
+                # Closing it rolls back whatever it had open.
+                self._engine.discard_connection()
+                raise
             raise
 
     # ── Repr ─────────────────────────────────────────────────────────────────

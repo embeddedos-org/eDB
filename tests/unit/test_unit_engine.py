@@ -32,8 +32,10 @@ import threading
 
 import pytest
 
+import edb.core.engine as engine_module
 from edb.core.database import Database
 from edb.core.engine import StorageEngine
+from edb.core.keyvalue import KeyValueStore
 
 
 @pytest.fixture
@@ -299,3 +301,114 @@ def test_a_thread_opens_a_new_connection_after_close(file_engine):
     thread.join()
     assert not isinstance(result[0], Exception), result[0]
     assert [row[0] for row in result[0]] == [1]
+
+
+# eDB#267: a ROLLBACK that fails can leave the connection inside its transaction,
+# where commit() does nothing, so every later write looked saved and was lost.
+@pytest.fixture
+def failing_rollback(monkeypatch):
+    """Make the next connection rollback fail once, as a locked database does."""
+    real = engine_module._Connection.rollback
+    left = [1]
+
+    def rollback(self):
+        if left[0]:
+            left[0] -= 1
+            raise sqlite3.OperationalError("database is locked")
+        return real(self)
+
+    monkeypatch.setattr(engine_module._Connection, "rollback", rollback)
+    return left
+
+
+def _rows_seen_by_another_connection(path, table="t", column="v"):
+    conn = sqlite3.connect(path)
+    try:
+        return [row[0] for row in conn.execute(f"SELECT {column} FROM {table} ORDER BY 1")]
+    finally:
+        conn.close()
+
+
+def test_a_failed_rollback_does_not_lose_later_writes(file_engine, failing_rollback, tmp_path):
+    file_engine.execute("CREATE TABLE t (v INTEGER)")
+    file_engine.execute("BEGIN")
+    file_engine.execute("INSERT INTO t VALUES (1)")
+    with pytest.raises(sqlite3.OperationalError):
+        file_engine.rollback()
+    assert not file_engine.conn.in_transaction
+    file_engine.execute("INSERT INTO t VALUES (2)")
+    file_engine.commit()
+    # Row 1 was in the transaction that could not be rolled back: closing the
+    # stuck connection rolled it back. Row 2 was written on a new connection.
+    assert _rows_seen_by_another_connection(str(tmp_path / "main.db")) == [2]
+
+
+def test_a_failed_rollback_keeps_the_last_connection_of_a_memory_database(mem, failing_rollback):
+    # Closing it would free the database, so it is kept and the error raised.
+    mem.execute("CREATE TABLE t (v INTEGER)")
+    mem.execute("INSERT INTO t VALUES (1)")
+    mem.execute("BEGIN")
+    mem.execute("INSERT INTO t VALUES (2)")
+    with pytest.raises(sqlite3.OperationalError):
+        mem.rollback()
+    mem.rollback()
+    assert [row[0] for row in mem.fetchall("SELECT v FROM t")] == [1]
+
+
+def test_a_failed_savepoint_rollback_does_not_lose_later_writes(tmp_path, monkeypatch):
+    path = str(tmp_path / "db.db")
+    db = Database(path)
+    try:
+        db.engine.execute("CREATE TABLE t (v INTEGER)")
+        real = engine_module._Connection.execute
+
+        def execute(self, sql, *args):
+            if sql.startswith("ROLLBACK TO"):
+                raise sqlite3.OperationalError("database is locked")
+            return real(self, sql, *args)
+
+        monkeypatch.setattr(engine_module._Connection, "execute", execute)
+        with pytest.raises(sqlite3.OperationalError), db.transaction():
+            db.engine.execute("INSERT INTO t VALUES (1)")
+            raise ValueError("fails inside the transaction")
+        monkeypatch.undo()
+        assert not db.engine.conn.in_transaction
+        db.engine.execute("INSERT INTO t VALUES (2)")
+        db.engine.commit()
+        assert _rows_seen_by_another_connection(path) == [2]
+    finally:
+        db.close()
+
+
+def test_kv_writes_after_a_failed_set_many_rollback_are_saved(file_engine, monkeypatch, tmp_path):
+    # set_many() rolls back through the engine, so a failing ROLLBACK there no
+    # longer leaves the store writing into a transaction that is never committed.
+    kv = KeyValueStore(file_engine)
+    kv.set("before", 1)
+    real_execute = engine_module._Connection.execute
+    real_rollback = engine_module._Connection.rollback
+    # Fail the INSERT, then the rollback once, whether it is sent as a
+    # "ROLLBACK" statement or through the connection's rollback().
+    fail = {"INSERT": 1, "ROLLBACK": 1}
+
+    def execute(self, sql, *args):
+        for word in ("INSERT", "ROLLBACK"):
+            if sql.startswith(word) and fail[word]:
+                fail[word] -= 1
+                raise sqlite3.OperationalError("database is locked")
+        return real_execute(self, sql, *args)
+
+    def rollback(self):
+        if fail["ROLLBACK"]:
+            fail["ROLLBACK"] -= 1
+            raise sqlite3.OperationalError("database is locked")
+        return real_rollback(self)
+
+    monkeypatch.setattr(engine_module._Connection, "execute", execute)
+    monkeypatch.setattr(engine_module._Connection, "rollback", rollback)
+    with pytest.raises(sqlite3.OperationalError):
+        kv.set_many({"a": 1})
+    monkeypatch.undo()
+    kv.set("important", "must-persist")
+    keys = _rows_seen_by_another_connection(str(tmp_path / "main.db"), "_kv", "key")
+    assert keys == ["before", "important"]

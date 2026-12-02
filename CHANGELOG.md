@@ -79,6 +79,14 @@
   while the expired rows stayed stored. The call still returns the values it read. The warning is
   logged before the rollback; if the rollback fails as well, its error is raised, since the connection
   may still be inside the transaction, where later writes would not be committed.
+- A failed `ROLLBACK` no longer makes later writes disappear. It could leave the thread's connection
+  inside its transaction, where `StorageEngine.commit()` does nothing, so every later write on that
+  thread reported success and read back on the same connection but was never saved.
+  `StorageEngine.rollback()`, which `KeyValueStore.get_many()` and `set_many()` now use instead of a
+  `ROLLBACK` statement, and a failing `ROLLBACK TO SAVEPOINT` in `Database.transaction()` now close
+  that connection (which rolls its transaction back) before raising, and the thread's next call opens
+  a new one (`StorageEngine.discard_connection()`). The last connection of a `":memory:"` database is
+  kept, since closing it would free the database.
 - `DocumentStore` now stores each document's `created_at`. It was never saved, so `find()`,
   `find_by_id()`, `update()`, `GET /docs/{collection}/{doc_id}` and the document queries reported the
   time of the read as `created_at`, a different value on every call. `update()` keeps the original
