@@ -33,10 +33,14 @@ class TokenBlacklist:
         # is_revoked_for_user() runs on every authenticated request and filters on
         # user_id; without this index it read every revocation marker of every
         # user (about 23 ms per request with 100,000 markers), with it one user's
-        # (eDB#284). Created on the next open of an existing database.
+        # (eDB#284). Partial, so it holds only the cutoff markers: a user's own
+        # revoked tokens (one per logout or refresh) are not in it and cannot slow
+        # the lookup (about 19 ms with 100,000 of them in a full index). Created on
+        # the next open of an existing database.
         self._engine.execute(
             f'CREATE INDEX IF NOT EXISTS "idx{BLACKLIST_TABLE}_user" '
-            f'ON "{BLACKLIST_TABLE}" (user_id, revoked_at)'
+            f'ON "{BLACKLIST_TABLE}" (user_id, revoked_at) '
+            "WHERE token_jti GLOB 'user_revoke_*'"
         )
         self._engine.commit()
 

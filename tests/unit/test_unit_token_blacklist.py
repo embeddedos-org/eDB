@@ -127,20 +127,47 @@ class TestCleanupExpired:
 
 
 # eDB#284: is_revoked_for_user() runs on every authenticated request.
-CUTOFF_QUERY = (
-    f'SELECT MAX(revoked_at) FROM "{BLACKLIST_TABLE}" '
-    "WHERE user_id = ? AND token_jti GLOB 'user_revoke_*'"
-)
-
-
 class TestUserIndex:
-    def test_the_per_user_lookup_uses_an_index_on_user_id(self):
+    def test_the_per_user_lookup_uses_an_index_on_user_id(self, monkeypatch):
         engine = StorageEngine(":memory:")
-        TokenBlacklist(engine)
+        bl = TokenBlacklist(engine)
+        # Capture the query is_revoked_for_user() really sends, and explain that.
+        sent = []
+        real = engine.fetchone
+
+        def spy(sql, params=()):
+            sent.append((sql, params))
+            return real(sql, params)
+
+        monkeypatch.setattr(engine, "fetchone", spy)
+        bl.is_revoked_for_user("u1", 0)
+        monkeypatch.undo()
+        ((sql, params),) = sent
         plan = " ".join(
-            row["detail"] for row in engine.fetchall("EXPLAIN QUERY PLAN " + CUTOFF_QUERY, ("u1",))
+            row["detail"] for row in engine.fetchall("EXPLAIN QUERY PLAN " + sql, params)
         )
         assert f"idx{BLACKLIST_TABLE}_user (user_id=?)" in plan
+
+    def test_the_index_holds_only_cutoff_markers(self):
+        # A user's own revoked tokens (one per logout or refresh) are not indexed,
+        # so a user with many of them still finds the cutoff in one step.
+        engine = StorageEngine(":memory:")
+        bl = TokenBlacklist(engine)
+        future = (datetime.now(UTC) + timedelta(days=7)).isoformat()
+        for i in range(50):
+            bl.revoke(f"jti-{i}", user_id="u1", expires_at=future)
+        bl.revoke_all_for_user("u1")
+        indexed = engine.fetchone(
+            f'SELECT COUNT(*) AS n FROM "{BLACKLIST_TABLE}" '
+            f'INDEXED BY "idx{BLACKLIST_TABLE}_user" '
+            "WHERE user_id = 'u1' AND token_jti GLOB 'user_revoke_*'"
+        )
+        definition = engine.fetchone(
+            "SELECT sql FROM sqlite_master WHERE type = 'index' AND name = ?",
+            (f"idx{BLACKLIST_TABLE}_user",),
+        )
+        assert indexed["n"] == 1
+        assert "WHERE token_jti GLOB 'user_revoke_*'" in definition["sql"]
 
     def test_the_index_is_added_to_an_existing_database(self, tmp_path):
         path = str(tmp_path / "old.db")
@@ -169,6 +196,18 @@ class TestUserIndex:
 
 
 class TestCleanupAtStartup:
+    def test_a_locked_database_does_not_stop_the_app_starting(self, tmp_path, monkeypatch):
+        def locked(self):
+            raise sqlite3.OperationalError("database is locked")
+
+        monkeypatch.setattr(TokenBlacklist, "cleanup_expired", locked)
+        config = EDBConfig(db_path=str(tmp_path / "edb.db"), jwt_secret="x" * 40)
+        state = AppState(config)
+        try:
+            assert state.token_blacklist.is_revoked("jti-anything") is False
+        finally:
+            state.database.close()
+
     def test_starting_the_app_removes_expired_rows_only(self, tmp_path):
         config = EDBConfig(db_path=str(tmp_path / "edb.db"), jwt_secret="x" * 40)
         bl = TokenBlacklist(StorageEngine(config.db_path))
