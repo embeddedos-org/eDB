@@ -450,6 +450,39 @@ def test_a_failed_nested_savepoint_release_keeps_the_enclosing_writes(tmp_path, 
         db.close()
 
 
+def test_a_failed_engine_rollback_inside_a_transaction_is_reported(tmp_path, monkeypatch):
+    # StorageEngine.rollback() discards the connection the transaction holds.
+    # The block then reports that its work was rolled back, instead of failing
+    # on the closed connection or reporting success, and an error already on
+    # its way out reaches the caller unchanged.
+    path = str(tmp_path / "db.db")
+    db = Database(path)
+    try:
+        db.engine.execute("CREATE TABLE t (v INTEGER)")
+
+        def rollback(self):
+            raise sqlite3.OperationalError("database is locked")
+
+        monkeypatch.setattr(engine_module._Connection, "rollback", rollback)
+        with (
+            pytest.raises(sqlite3.OperationalError, match="rolled back its work"),
+            db.transaction(),
+        ):
+            db.engine.execute("INSERT INTO t VALUES (1)")
+            with pytest.raises(sqlite3.OperationalError, match="locked"):
+                db.engine.rollback()
+        with pytest.raises(sqlite3.OperationalError, match="locked"), db.transaction():
+            db.engine.execute("INSERT INTO t VALUES (2)")
+            db.engine.rollback()
+        monkeypatch.undo()
+        assert not db.engine.conn.in_transaction
+        db.engine.execute("INSERT INTO t VALUES (3)")
+        db.engine.commit()
+        assert _rows_seen_by_another_connection(path) == [3]
+    finally:
+        db.close()
+
+
 def test_kv_writes_after_a_failed_set_many_rollback_are_saved(file_engine, monkeypatch, tmp_path):
     # set_many() rolls back through the engine, so a failing ROLLBACK there no
     # longer leaves the store writing into a transaction that is never committed.

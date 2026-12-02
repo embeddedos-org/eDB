@@ -65,8 +65,18 @@ class Database:
         conn.execute(f'SAVEPOINT {sp}')
         try:
             yield
+            if self._engine.conn is not conn:
+                raise sqlite3.OperationalError(
+                    "the transaction's connection was discarded after a failed "
+                    "rollback, which rolled back its work"
+                )
             conn.execute(f'RELEASE SAVEPOINT {sp}')
         except Exception:
+            if self._engine.conn is not conn:
+                # A failed StorageEngine.rollback() inside the block discarded
+                # the connection; closing it rolled back the transaction and
+                # this savepoint with it, so there is nothing left to roll back.
+                raise
             try:
                 conn.execute(f'ROLLBACK TO SAVEPOINT {sp}')
                 conn.execute(f'RELEASE SAVEPOINT {sp}')
