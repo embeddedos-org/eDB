@@ -44,6 +44,19 @@ _HASHED_FIELDS = (
     "ip_address",
 )
 
+# The largest value SQLite can bind as an INTEGER.
+_MAX_SQLITE_INT = 2**63 - 1
+
+
+def _check_page_arg(name: str, value: object, minimum: int) -> None:
+    """Raise unless `value` is an int SQLite can take as LIMIT or OFFSET."""
+    # bool is an int subclass, and SQLite would convert a str or float ("-1" and
+    # -1.0 both mean "no limit"), so only a real int is accepted.
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise TypeError(f"{name} must be an int, not {type(value).__name__}")
+    if not minimum <= value <= _MAX_SQLITE_INT:
+        raise ValueError(f"{name} must be between {minimum} and {_MAX_SQLITE_INT}, not {value}")
+
 
 class AuditLogger:
     """Append-only audit log with hash chain verification."""
@@ -148,6 +161,11 @@ class AuditLogger:
         offset: int = 0,
     ) -> list[dict[str, Any]]:
         """Retrieve audit log entries with optional filtering."""
+        # Checked here, not only by GET /admin/audit (eDB#217): SQLite reads a
+        # negative LIMIT as "no limit", ignores a negative OFFSET, and cannot bind
+        # a value past its 64-bit range.
+        _check_page_arg("limit", limit, 1)
+        _check_page_arg("offset", offset, 0)
         sql = f'SELECT * FROM "{AUDIT_TABLE}"'
         params: list[Any] = []
         conditions = []

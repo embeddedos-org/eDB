@@ -301,11 +301,55 @@ class TestSelect:
         assert result.rows[0]["name"] == "user1"
 
     @pytest.mark.parametrize("arg", ["limit", "offset"])
-    def test_limit_and_offset_are_bound_not_interpolated(self, users, arg):
-        # A non-integer must reach SQLite as a value, never as SQL text.
+    def test_limit_and_offset_are_never_interpolated(self, users, arg):
+        # A non-integer must never reach the SQL text; it is now refused before
+        # the query is built (eDB#217).
         seed_users(users, 3)
-        with pytest.raises(sqlite3.Error):
+        with pytest.raises(TypeError, match=f"{arg} must be an int"):
             users.select("users", **{arg: "(SELECT 1)"})
+
+    def test_limit_and_offset_are_bound_as_parameters(self, users, monkeypatch):
+        # What the old test showed before the type check existed: an accepted
+        # limit and offset reach SQLite as "?" parameters, never as SQL text.
+        seed_users(users, 3)
+        sent = []
+        real = users._e.fetchall
+
+        def spy(sql, params=()):
+            sent.append((sql, params))
+            return real(sql, params)
+
+        monkeypatch.setattr(users._e, "fetchall", spy)
+        result = users.select("users", order_by="id", limit=2, offset=1)
+        assert [r["name"] for r in result.rows] == ["user1", "user2"]
+        sql, params = sent[-1]
+        assert sql.endswith(" LIMIT ? OFFSET ?")
+        assert params[-2:] == (2, 1)
+
+    # eDB#217: the store checks limit and offset itself, not only the routes.
+    @pytest.mark.parametrize(
+        "kwargs",
+        [{"limit": -1}, {"limit": 0}, {"limit": 2**63}, {"offset": -1}, {"offset": 2**63}],
+    )
+    def test_select_rejects_a_limit_or_offset_out_of_range(self, users, kwargs):
+        seed_users(users, 3)
+        with pytest.raises(ValueError, match="must be between"):
+            users.select("users", **kwargs)
+
+    @pytest.mark.parametrize(
+        "kwargs", [{"limit": "-1"}, {"limit": -1.0}, {"offset": "-2"}, {"limit": True}]
+    )
+    def test_select_rejects_a_limit_or_offset_that_is_not_an_int(self, users, kwargs):
+        # SQLite would convert "-1" and -1.0 to -1, "no limit", and return every row.
+        seed_users(users, 3)
+        with pytest.raises(TypeError, match="must be an int"):
+            users.select("users", **kwargs)
+
+    def test_select_accepts_the_smallest_and_largest_values(self, users):
+        seed_users(users, 3)
+        assert users.select("users", limit=1, offset=0).row_count == 1
+        assert users.select("users", limit=2**63 - 1).row_count == 3
+        assert users.select("users", offset=2**63 - 1).row_count == 0
 
 
 class TestUpdateDelete:
