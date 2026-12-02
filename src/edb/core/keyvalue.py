@@ -223,15 +223,15 @@ class KeyValueStore:
                 # The values are already read, so the caller still gets them; the
                 # expired rows stay stored until a later get or prune_expired().
                 # Logged before the ROLLBACK, which can fail as well, so the
-                # cleanup failure is never lost. A failing ROLLBACK is not caught:
-                # it can leave the connection inside the transaction, where
-                # commit() does nothing, so later writes would look saved and not be.
+                # cleanup failure is never lost. A failing ROLLBACK is raised, and
+                # the engine replaces the connection it may have left inside the
+                # transaction, where later writes would look saved and not be.
                 logger.warning(
                     "get_many() could not delete %d expired key(s); rolling back",
                     len(keys_to_delete),
                     exc_info=True,
                 )
-                self._e.execute("ROLLBACK")
+                self._e.rollback()
 
         return result
 
@@ -248,7 +248,7 @@ class KeyValueStore:
                 self._e.execute("INSERT OR REPLACE INTO _kv (key, value, expires_at) VALUES (?, ?, ?)", args)
             self._e.execute("COMMIT")
         except Exception as e:
-            self._e.execute("ROLLBACK")
+            self._e.rollback()
             raise e
 
         return [KVEntry(key=k, value=v, expires_at=expires_at) for k, v in mapping.items()]

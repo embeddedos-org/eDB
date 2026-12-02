@@ -98,6 +98,14 @@ class _FailingEngine:
     def commit(self):
         return self._real.commit()
 
+    def rollback(self):
+        # The store rolls back through the engine (eDB#267); record and fail it
+        # like the "ROLLBACK" statement it replaced.
+        self.seen.append("ROLLBACK")
+        if self._fail_pred("ROLLBACK"):
+            raise RuntimeError("injected failure")
+        return self._real.rollback()
+
 
 def test_get_many_delete_failure_rolls_back(kv_store):
     kv_store.set("alive", "yes", ttl=10)
