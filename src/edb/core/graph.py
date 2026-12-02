@@ -105,7 +105,7 @@ class GraphStore:
 
         With a `label`, only nodes with that label. Raises ValueError unless
         `limit` is 1 to 2**63 - 1 and `offset` 0 to 2**63 - 1, and TypeError if
-        either is not an int.
+        either is not an int or is a bool.
         """
         # Checked here, not only by the route (eDB#206): SQLite reads a negative
         # LIMIT as "no limit", ignores a negative OFFSET, and cannot bind a value

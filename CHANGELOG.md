@@ -110,11 +110,12 @@
 - `GraphStore.find_nodes()` and `GraphStore.get_edges()` check their own arguments, as the
   `/graph/*` routes already did, so Python callers get an error instead of a wrong answer.
   `find_nodes()` takes an `int` `limit` from 1 to 2^63 - 1 and `offset` from 0 to 2^63 - 1, and
-  raises `ValueError` otherwise (`TypeError` for a value that is not an `int`): a negative `limit`
-  returned every node, a negative `offset` was ignored, and a value past 2^63 - 1 raised
-  `OverflowError`.
+  raises `ValueError` otherwise (`TypeError` for a value that is not an `int`, or is a `bool`): a
+  negative `limit` returned every node, a negative `offset` was ignored, and a value past 2^63 - 1
+  raised `OverflowError`.
   `get_edges()` takes `direction` `"out"`, `"in"` or `"both"`: any other value, such as `"outgoing"`,
-  was answered as `"both"`.
+  was answered as `"both"`. Its annotation is now `Literal["out", "in", "both"]` instead of `str`, so
+  code that passes a plain `str` variable no longer passes a type checker such as mypy.
 - `RelationalStore.create_table()` (and `POST /sql/tables`, the `sql create_table` query) now writes
   `ColumnDefinition.default` into the table as a `DEFAULT` clause. It was ignored, so a row inserted
   without that column got `NULL` instead of the default. Text, numbers, booleans and bytes are
