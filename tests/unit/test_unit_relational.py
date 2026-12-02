@@ -308,6 +308,24 @@ class TestSelect:
         with pytest.raises(TypeError, match=f"{arg} must be an int"):
             users.select("users", **{arg: "(SELECT 1)"})
 
+    def test_limit_and_offset_are_bound_as_parameters(self, users, monkeypatch):
+        # What the old test showed before the type check existed: an accepted
+        # limit and offset reach SQLite as "?" parameters, never as SQL text.
+        seed_users(users, 3)
+        sent = []
+        real = users._e.fetchall
+
+        def spy(sql, params=()):
+            sent.append((sql, params))
+            return real(sql, params)
+
+        monkeypatch.setattr(users._e, "fetchall", spy)
+        result = users.select("users", order_by="id", limit=2, offset=1)
+        assert [r["name"] for r in result.rows] == ["user1", "user2"]
+        sql, params = sent[-1]
+        assert sql.endswith(" LIMIT ? OFFSET ?")
+        assert params[-2:] == (2, 1)
+
     # eDB#217: the store checks limit and offset itself, not only the routes.
     @pytest.mark.parametrize(
         "kwargs",
