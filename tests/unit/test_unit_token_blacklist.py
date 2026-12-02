@@ -196,17 +196,45 @@ class TestUserIndex:
 
 
 class TestCleanupAtStartup:
-    def test_a_locked_database_does_not_stop_the_app_starting(self, tmp_path, monkeypatch):
-        def locked(self):
-            raise sqlite3.OperationalError("database is locked")
-
-        monkeypatch.setattr(TokenBlacklist, "cleanup_expired", locked)
+    def test_a_locked_database_does_not_stop_the_app_starting(self, tmp_path, monkeypatch, caplog):
+        # The first start after upgrading, while another process holds the write
+        # lock: creating the index and the cleanup are both skipped, and the next
+        # start creates the index.
         config = EDBConfig(db_path=str(tmp_path / "edb.db"), jwt_secret="x" * 40)
-        state = AppState(config)
+        AppState(config).database.close()
+        index = f"idx{BLACKLIST_TABLE}_user"
+        before_upgrade = sqlite3.connect(config.db_path)
+        before_upgrade.execute(f'DROP INDEX "{index}"')
+        before_upgrade.commit()
+        before_upgrade.close()
+
+        other_process = sqlite3.connect(config.db_path, isolation_level=None)
+        other_process.execute("BEGIN EXCLUSIVE")
+        real_connect = sqlite3.connect
+
+        def connect(*args, **kwargs):
+            kwargs["timeout"] = 0.1  # rather than waiting 5 s for the lock, twice
+            return real_connect(*args, **kwargs)
+
+        monkeypatch.setattr(sqlite3, "connect", connect)
         try:
-            assert state.token_blacklist.is_revoked("jti-anything") is False
+            state = AppState(config)
+            try:
+                assert state.token_blacklist.is_revoked("jti-anything") is False
+            finally:
+                state.database.close()
         finally:
-            state.database.close()
+            other_process.rollback()
+            other_process.close()
+        assert "Could not create the revocation index" in caplog.text
+        assert "Skipped removing expired revoked tokens" in caplog.text
+
+        AppState(config).database.close()
+        check = real_connect(config.db_path)
+        try:
+            assert check.execute("SELECT 1 FROM sqlite_master WHERE name = ?", (index,)).fetchone()
+        finally:
+            check.close()
 
     def test_starting_the_app_removes_expired_rows_only(self, tmp_path):
         config = EDBConfig(db_path=str(tmp_path / "edb.db"), jwt_secret="x" * 40)

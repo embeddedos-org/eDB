@@ -32,7 +32,8 @@
 - The per-user token revocation check that runs on every authenticated request (the cutoff a
   password change writes) no longer slows down as revocations accumulate: `_edb_token_blacklist`
   gains a partial index on `(user_id, revoked_at)` holding only the cutoff markers, created on the
-  next open of an existing database. Before, the check read every user's cutoff markers; with
+  next open of an existing database (if another process holds the database lock then, eDB starts
+  without it, logs a warning and creates it on a later start). Before, the check read every user's cutoff markers; with
   100,000 of them it took about 23 ms per request, now about 0.005 ms, and a user's own revoked
   tokens (one per logout or refresh) are not in the index, so they cannot slow it either. eDB also
   removes revoked tokens that have expired anyway each time it starts
