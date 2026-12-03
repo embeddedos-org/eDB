@@ -290,6 +290,14 @@ class TestJsonValues:
             items.insert("items", {"id": 1, "meta": {"x": float("nan")}})
         assert items.select("items").rows == []
 
+    @pytest.mark.parametrize("meta", [{"tags": {"a", "b"}}, [b"raw"]])
+    def test_a_nested_value_json_cannot_hold_is_a_value_error(self, items, meta):
+        # json.dumps raises TypeError for a set or bytes; the store raises the
+        # same ValueError as for every other value it refuses.
+        with pytest.raises(ValueError, match="value is not JSON"):
+            items.insert("items", {"id": 1, "meta": meta})
+        assert items.select("items").rows == []
+
     def test_a_bad_row_in_insert_many_writes_nothing(self, items):
         # Every row is converted before executemany() runs, so a bad value in
         # a later row stops the batch before the first one is written.

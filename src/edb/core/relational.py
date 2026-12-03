@@ -86,28 +86,17 @@ def _column_value(value: Any) -> Any:
     caller had to pass before; reads return that text. A tuple is stored as a
     JSON array, as json.dumps writes one. The value gets the same checks as the
     API and the query layer (check_json_value(): no NaN or infinities, at most
-    MAX_JSON_DEPTH levels deep), and a dict key that is not a string is refused,
-    as json.dumps would otherwise turn it into one (1 and "1" would collide).
+    MAX_JSON_DEPTH levels deep, no dict key that is not a string), and a nested
+    value JSON has no type for raises ValueError too, not json.dumps' TypeError.
     """
     if isinstance(value, (dict, list, tuple)):
         check_json_value(value)
-        _check_json_keys(value)
-        return json.dumps(value)
+        try:
+            return json.dumps(value)
+        except TypeError as e:
+            # A nested value JSON has no type for (a set, bytes, a datetime).
+            raise ValueError(f"value is not JSON: {e}") from e
     return value
-
-
-def _check_json_keys(value: Any) -> None:
-    """Raise ValueError if any dict inside value has a key that is not a string."""
-    pending = [value]
-    while pending:
-        item = pending.pop()
-        if isinstance(item, dict):
-            for key, child in item.items():
-                if not isinstance(key, str):
-                    raise ValueError(f"JSON object keys must be strings, not {key!r}")
-                pending.append(child)
-        elif isinstance(item, (list, tuple)):
-            pending.extend(item)
 
 
 def _where(where: dict[str, Any]) -> tuple[str, list[Any]]:
