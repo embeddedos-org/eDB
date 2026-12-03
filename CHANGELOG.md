@@ -45,9 +45,12 @@
 - `edb restore` checks the backup before it replaces anything. It copied any file over the database
   and reported success, so a wrong `--source` (a text file, an empty or truncated download) destroyed
   the database and its `-wal` (#314). The copy must now open as a SQLite database, pass
-  `PRAGMA quick_check` and contain at least one table; otherwise the command prints why and exits with
-  status 1, leaving the database untouched. A missing `--source` exits the same way instead of with a
-  `FileNotFoundError` traceback.
+  `PRAGMA quick_check` and hold at least one of eDB's own tables (`_kv`, `_documents`, `_edb_users`,
+  ...); otherwise the command prints why and exits with status 1, leaving the database untouched. It
+  also refuses a `--source` that is the database itself, which lost the writes still in its `-wal`,
+  and a missing or unreadable `--source` exits the same way instead of with a traceback. Each run
+  copies to its own temporary file, so two restores of one database cannot swap copies. Stop the
+  server before restoring: a running one keeps writing to the database it had open.
 - An admin can no longer change their own role: `PUT /admin/users/{user_id}/role` on yourself is
   rejected with 400 `Cannot change your own role`, as deactivating yourself already was. Before, the
   only admin could demote themselves and leave nobody able to manage users through the API.
