@@ -205,13 +205,16 @@
 - `FullTextSearch` no longer lets an index name reach another index whose name differs only in case.
   SQLite table names ignore case, so `Articles` and `articles` shared one table: `drop_index("articles")`
   deleted the documents of `Articles`, `delete_document("articles", ...)` deleted from it, and
-  `create_index("articles", ...)` was accepted (#307). `create_index()` now refuses such a name with
-  `ValueError`, and `drop_index()` and `delete_document()` act only on an index recorded under exactly
-  the given name. `delete_document()` on an index that does not exist now raises `ValueError`, as
-  `index_document()` does, instead of `sqlite3.OperationalError`. Where a database already records
-  two such names for one table, `drop_index()` and `delete_document()` refuse both with `ValueError`
-  until one is removed from `_fts_meta`. `create_index()` runs in one write transaction, so two calls
-  at the same time cannot both pass the check, and a failed call leaves no table behind.
+  `create_index("articles", ...)` was accepted (#307). `create_index()` now refuses such a name, and
+  `drop_index()` and `delete_document()` refuse a name that maps to another index's table, with
+  `ValueError`. Where a database already records two such names for one table, `index_document()`,
+  `search()`, `delete_document()` and `drop_index()` refuse both until one is removed from
+  `_fts_meta`. `create_index()` and `drop_index()` each run in one write transaction, so two calls at
+  the same time cannot both pass the check and a failed call leaves no table or row behind;
+  `drop_index()` still removes a table that has no `_fts_meta` row. `delete_document()` on an index
+  that does not exist now raises `ValueError`, as `index_document()` does, instead of
+  `sqlite3.OperationalError`: a caller catching `sqlite3.OperationalError` there should catch
+  `ValueError` instead.
 
 ### Changed
 

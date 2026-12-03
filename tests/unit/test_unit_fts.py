@@ -198,7 +198,8 @@ class TestNamesDifferingOnlyInCase:
         assert upper.list_indexes() == ["Articles"]
 
     def test_drop_index_leaves_the_other_index_alone(self, upper):
-        upper.drop_index("articles")
+        with pytest.raises(ValueError, match="same table"):
+            upper.drop_index("articles")
         assert upper.list_indexes() == ["Articles"]
         assert self.found(upper) == ["a1"]
 
@@ -218,13 +219,18 @@ class TestNamesDifferingOnlyInCase:
         return upper
 
     @pytest.mark.parametrize("name", ["Articles", "articles"])
-    def test_drop_and_delete_refuse_names_recorded_for_one_table(self, recorded_twice, name):
-        with pytest.raises(ValueError, match="shares its table"):
-            recorded_twice.drop_index(name)
-        with pytest.raises(ValueError, match="shares its table"):
-            recorded_twice.delete_document(name, "a1")
+    def test_every_call_refuses_names_recorded_for_one_table(self, recorded_twice, name):
+        for call in (
+            lambda: recorded_twice.drop_index(name),
+            lambda: recorded_twice.delete_document(name, "a1"),
+            lambda: recorded_twice.index_document(name, "a1", {"title": "replaced"}),
+            lambda: recorded_twice.search(name, "sqlite"),
+        ):
+            with pytest.raises(ValueError, match="same table"):
+                call()
         assert recorded_twice.list_indexes() == ["Articles", "articles"]
-        assert self.found(recorded_twice) == ["a1"]
+        rows = recorded_twice._e.execute("SELECT doc_id, title FROM _fts_Articles").fetchall()
+        assert [(r["doc_id"], r["title"]) for r in rows] == [("a1", "sqlite tips")]
 
     def test_removing_one_recorded_name_lets_the_other_be_dropped(self, recorded_twice):
         recorded_twice._e.execute("DELETE FROM _fts_meta WHERE index_name = 'articles'")
@@ -243,7 +249,25 @@ class _Rows:
         return self._rows[0] if self._rows else None
 
 
-# create_index() checks, creates and records in one write transaction (eDB#307).
+# A table with no _fts_meta row, as a create_index() that failed between its
+# CREATE and its metadata row could leave before it was one transaction (eDB#307).
+class TestOrphanTable:
+    @pytest.fixture
+    def orphan(self, fts):
+        fts._e.execute("CREATE VIRTUAL TABLE _fts_articles USING fts5(doc_id UNINDEXED, title)")
+        fts._e.commit()
+        return fts
+
+    def test_drop_index_removes_it_and_the_name_can_be_created_again(self, orphan):
+        orphan.drop_index("articles")
+        rows = orphan._e.execute("SELECT name FROM sqlite_master WHERE name = '_fts_articles'")
+        assert rows.fetchall() == []
+        orphan.create_index("articles", ["body"])
+        orphan.index_document("articles", "2", {"body": "new"})
+        assert [r.doc_id for r in orphan.search("articles", "new")] == ["2"]
+
+
+# create_index() and drop_index() each run in one write transaction (eDB#307).
 class TestCreateIndexIsOneTransaction:
     def test_a_failed_create_leaves_no_table_behind(self, fts, monkeypatch):
         real_execute = StorageEngine.execute
@@ -264,6 +288,22 @@ class TestCreateIndexIsOneTransaction:
         fts.create_index("articles", ["body"])
         fts.index_document("articles", "1", {"body": "kept"})
         assert [r.doc_id for r in fts.search("articles", "kept")] == ["1"]
+
+    def test_a_failed_drop_leaves_the_index_in_place(self, articles, monkeypatch):
+        articles.index_document("articles", "1", {"title": "kept", "body": "intact"})
+        real_execute = StorageEngine.execute
+
+        def execute(self, sql, params=()):
+            if sql.startswith("DELETE FROM _fts_meta"):
+                raise RuntimeError("disk full")
+            return real_execute(self, sql, params)
+
+        with monkeypatch.context() as m:
+            m.setattr(StorageEngine, "execute", execute)
+            with pytest.raises(RuntimeError):
+                articles.drop_index("articles")
+        assert articles.list_indexes() == ["articles"]
+        assert [r.doc_id for r in articles.search("articles", "intact")] == ["1"]
 
     def test_concurrent_creates_of_names_differing_in_case_record_one(self, tmp_path, monkeypatch):
         fts = FullTextSearch(StorageEngine(str(tmp_path / "t.db")))

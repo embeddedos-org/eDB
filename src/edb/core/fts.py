@@ -3,8 +3,9 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, TypeVar
 
 from .engine import StorageEngine
 
@@ -20,6 +21,8 @@ CREATE TABLE IF NOT EXISTS _fts_meta (
 # valid suffix of its "_fts_<name>" table; a field name is a column on its own.
 _INDEX_NAME = re.compile(r"[A-Za-z0-9_]+")
 _FIELD_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
+_T = TypeVar("_T")
 
 
 @dataclass
@@ -49,17 +52,26 @@ class FullTextSearch:
         # transaction: two calls at the same time with "Articles" and "articles"
         # could otherwise both pass the case check, and a failure between the
         # CREATE and the metadata row would leave a table no index owns
-        # (eDB#307). Inside a caller's transaction, that one is used.
+        # (eDB#307).
+        self._write(lambda: self._create_index(name, fields, tbl))
+
+    def _write(self, work: Callable[[], _T]) -> _T:
+        """Run work in one write transaction, or in the caller's if there is one.
+
+        BEGIN IMMEDIATE takes the write lock first, so checks made inside work
+        still hold when it writes. Rolled back on any exception, KeyboardInterrupt
+        included, so the connection is never left inside the transaction (eDB#267).
+        """
         if self._e.conn.in_transaction:
-            self._create_index(name, fields, tbl)
-            return
+            return work()
         self._e.execute("BEGIN IMMEDIATE")
         try:
-            self._create_index(name, fields, tbl)
+            result = work()
             self._e.execute("COMMIT")
         except BaseException:
             self._e.rollback()
             raise
+        return result
 
     def _create_index(self, name: str, fields: list[str], tbl: str) -> None:
         # SQLite table names ignore case but index names do not, so "Articles"
@@ -102,17 +114,18 @@ class FullTextSearch:
         return None if row is None else str(row["index_name"])
 
     def _check_owns_table(self, name: str) -> None:
-        """Refuse to change an index whose table another index name also maps to.
+        """Refuse a name whose table another recorded index name also maps to.
 
-        create_index() refuses such a name now, but a database written before
-        eDB#307 can record both "Articles" and "articles" for one table.
+        SQLite table names ignore case, so "articles" reaches the table of an
+        index named "Articles". create_index() refuses such a name now, but a
+        database written before eDB#307 can record both for one table.
         """
         other = self._case_variant(name)
         if other is not None:
             raise ValueError(
-                f"Index '{name}' shares its table with index '{other}': the names "
-                "differ only in case, which eDB accepted before #307. Changing either "
-                "would change both; delete one of them from _fts_meta first"
+                f"Index '{name}' maps to the same table as index '{other}': their "
+                "names differ only in case. If both are recorded, which eDB allowed "
+                "before #307, delete one of them from _fts_meta first"
             )
 
     def _exists(self, name: str) -> bool:
@@ -130,6 +143,8 @@ class FullTextSearch:
         ).fetchone()
         if meta is None:
             raise ValueError(f"Index '{index}' does not exist")
+        # Writing through "articles" must not replace a document of "Articles".
+        self._check_owns_table(index)
         fields = json.loads(meta["fields"])
         tbl = self._table(index)
         # Delete existing entry for this doc_id
@@ -149,6 +164,8 @@ class FullTextSearch:
         ).fetchone()
         if meta is None:
             return []
+        # Raise rather than return another index's documents.
+        self._check_owns_table(index)
         fields = json.loads(meta["fields"])
         tbl = self._table(index)
         try:
@@ -171,18 +188,25 @@ class FullTextSearch:
         # reach the table of an index named "Articles" (eDB#307).
         if not self._exists(index):
             raise ValueError(f"Index '{index}' does not exist")
-        self._check_owns_table(index)
-        cur = self._e.execute(f"DELETE FROM {tbl} WHERE doc_id = ?", (doc_id,))
-        self._e.commit()
-        return cur.rowcount > 0
+
+        def delete() -> bool:
+            self._check_owns_table(index)
+            cur = self._e.execute(f"DELETE FROM {tbl} WHERE doc_id = ?", (doc_id,))
+            return cur.rowcount > 0
+
+        return self._write(delete)
 
     def drop_index(self, name: str) -> None:
         tbl = self._table(name)
-        # As in delete_document(): dropping "articles" must not drop the table of
-        # an index named "Articles" (eDB#307). A missing index is still a no-op.
-        if not self._exists(name):
-            return
-        self._check_owns_table(name)
-        self._e.execute(f"DROP TABLE IF EXISTS {tbl}")
-        self._e.execute("DELETE FROM _fts_meta WHERE index_name = ?", (name,))
-        self._e.commit()
+
+        # Dropping "articles" must not drop the table of an index named
+        # "Articles" (eDB#307). Otherwise the table is dropped whether or not the
+        # name is recorded, so a table left without its _fts_meta row (by a
+        # create_index() that failed before it was one transaction) can still be
+        # removed. The DROP and the row's removal are one transaction.
+        def drop() -> None:
+            self._check_owns_table(name)
+            self._e.execute(f"DROP TABLE IF EXISTS {tbl}")
+            self._e.execute("DELETE FROM _fts_meta WHERE index_name = ?", (name,))
+
+        self._write(drop)
