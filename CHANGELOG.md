@@ -45,9 +45,9 @@
 - A JSON object or array in a SQL insert or update is stored as JSON text. `POST /sql/tables/{table}/insert`
   and `PUT /sql/tables/{table}/update` answered 400 with the driver's "Error binding parameter" for
   one, so a `JSON` column only took a value already serialized as a string (#318).
-  `RelationalStore.insert()`, `insert_many()` and `update()` now write a `dict` or `list` value with
-  `json.dumps`, in any column, and refuse one holding NaN or an infinity with `ValueError`. Reads
-  return the JSON text, as for a string stored before.
+  `RelationalStore.insert()`, `insert_many()` and `update()` now write a `dict`, `list` or `tuple`
+  value with `json.dumps`, in any column, and refuse one holding NaN, an infinity or a `dict` key
+  that is not a string with `ValueError`. Reads return the JSON text, as for a string stored before.
 - `edb restore` refuses a `--source` that is not an eDB database before it replaces anything. It
   copied any file over the database and reported success, so a wrong `--source` (a text file, an empty
   or truncated download, another program's SQLite file) destroyed the database and its `-wal` (#314).

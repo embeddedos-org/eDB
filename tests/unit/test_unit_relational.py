@@ -289,6 +289,17 @@ class TestJsonValues:
             items.insert("items", {"id": 1, "meta": {"x": float("nan")}})
         assert items.select("items").rows == []
 
+    def test_a_tuple_is_stored_as_a_json_array(self, items):
+        items.insert("items", {"id": 1, "meta": (1, "two", (3,))})
+        assert self.meta(items, 1) == '[1, "two", [3]]'
+
+    @pytest.mark.parametrize("meta", [{1: "a"}, {"a": [{None: 1}]}, ({2.5: 1},)])
+    def test_a_dict_key_that_is_not_a_string_is_refused(self, items, meta):
+        # json.dumps would turn 1 into "1", so {1: .., "1": ..} would collide.
+        with pytest.raises(ValueError, match="keys must be strings"):
+            items.insert("items", {"id": 1, "meta": meta})
+        assert items.select("items").rows == []
+
 
 class TestSelect:
     def test_select_all(self, users):

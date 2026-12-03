@@ -77,17 +77,34 @@ def _default_literal(value: Any) -> str:
 
 
 def _column_value(value: Any) -> Any:
-    """A value as it is bound for a column: a dict or list becomes JSON text.
+    """A value as it is bound for a column: a dict, list or tuple becomes JSON text.
 
     SQLite cannot bind a dict or a list, so storing one in a JSON column failed
     with the driver's "Error binding parameter" (eDB#318). It is stored as JSON
     text, which is what a JSON column holds (it is created as TEXT) and what a
-    caller had to pass before; reads return that text. NaN and infinities are
-    refused, as they are not JSON.
+    caller had to pass before; reads return that text. A tuple is stored as a
+    JSON array, as json.dumps writes one. NaN and infinities are refused, as
+    they are not JSON, and so is a dict key that is not a string, which
+    json.dumps would otherwise turn into one (1 and "1" would then collide).
     """
-    if isinstance(value, (dict, list)):
+    if isinstance(value, (dict, list, tuple)):
+        _check_json_keys(value)
         return json.dumps(value, allow_nan=False)
     return value
+
+
+def _check_json_keys(value: Any) -> None:
+    """Raise ValueError if any dict inside value has a key that is not a string."""
+    pending = [value]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, dict):
+            for key, child in item.items():
+                if not isinstance(key, str):
+                    raise ValueError(f"JSON object keys must be strings, not {key!r}")
+                pending.append(child)
+        elif isinstance(item, (list, tuple)):
+            pending.extend(item)
 
 
 def _where(where: dict[str, Any]) -> tuple[str, list[Any]]:
