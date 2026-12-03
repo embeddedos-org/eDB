@@ -272,12 +272,17 @@ class TestNLQueryTranslator:
         # room for runner noise, still 4x below a quadratic regression.
         import time
 
+        # Each timed batch runs until it has taken BATCH_SECONDS, long enough to
+        # clear the timer's resolution: healthy code takes microseconds a call,
+        # so a single call was too fast to time and the growth check had to be
+        # skipped on fast runners (eDB#300). A regression takes far longer than
+        # that on its first call, so it stops after one call and costs no more
+        # than before. MAX_CALLS only guards against a runaway loop; healthy
+        # code reaches BATCH_SECONDS first (a few hundred calls).
+        batch_seconds = 1e-3
+        max_calls = 500
+
         def elapsed(n):
-            # Time per call, from enough calls to clear the timer's resolution:
-            # healthy code takes microseconds a call, so one call was too fast
-            # to time and the growth check had to be skipped on fast runners
-            # (eDB#300). A regression takes well over 1 ms on its first call,
-            # so it stops after one call and costs no more than before.
             text = prefix + " " * n + "x\ny"
             best = float("inf")
             for _ in range(3):
@@ -286,17 +291,26 @@ class TestNLQueryTranslator:
                     self.t.translate(text)
                     calls += 1
                     spent = time.perf_counter() - t0
-                    if spent >= 1e-3 or calls >= 500:
+                    if spent >= batch_seconds or calls >= max_calls:
                         break
                 best = min(best, spent / calls)
             return best
 
-        small = elapsed(2_000)
-        large = elapsed(16_000)
+        def measure():
+            return elapsed(2_000), elapsed(16_000)
 
+        small, large = measure()
         # Absolute ceiling: the old code needed many seconds here.
         assert large < 1.0, f"{prefix!r} took {large:.3f}s on 16k spaces"
         # Growth check: linear-ish, nowhere near the ~64x of a quadratic scan.
+        # A pause in a busy runner during the small batches can inflate one
+        # measurement past 16x on healthy code. A real regression scales the
+        # same way every time, so measure again, up to twice, and fail only if
+        # every measurement is over.
+        for _ in range(2):
+            if large <= small * 16:
+                break
+            small, large = measure()
         assert large <= small * 16, f"{prefix!r} scaled {large / small:.1f}x for 8x input"
 
     def test_kwargs_stored(self):
