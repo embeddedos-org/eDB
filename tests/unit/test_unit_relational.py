@@ -558,6 +558,31 @@ class TestInsertManyIsOneTransaction:
             other.execute("ROLLBACK")
             other.close()
 
+    @pytest.mark.parametrize(
+        "table, rows, message",
+        [
+            ("t", [{"id": 1}, {"nope": 2}], "row 1 has columns"),
+            ("t; DROP TABLE t", [{"id": 1}], "Invalid SQL identifier"),
+        ],
+    )
+    def test_a_bad_batch_is_refused_without_waiting_for_the_write_lock(
+        self, tmp_path, table, rows, message
+    ):
+        path = str(tmp_path / "t.db")
+        store = RelationalStore(StorageEngine(path))
+        store.create_table(
+            TableSchema("t", [ColumnDefinition("id", ColumnType.INTEGER, primary_key=True)])
+        )
+        other = sqlite3.connect(path, isolation_level=None)
+        other.execute("BEGIN IMMEDIATE")  # another writer holds the lock
+        try:
+            # Its own error, not "database is locked" after the busy timeout.
+            with pytest.raises(ValueError, match=message):
+                store.insert_many(table, rows)
+        finally:
+            other.execute("ROLLBACK")
+            other.close()
+
     def test_inside_a_transaction_it_joins_the_callers(self):
         from edb.core.database import Database
 

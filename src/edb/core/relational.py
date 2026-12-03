@@ -120,6 +120,22 @@ class QueryResult:
         return len(self.rows)
 
 
+def _check_insert_many_rows(rows: list[dict[str, Any]]) -> list[str]:
+    """Return the batch's columns, or raise ValueError if the rows disagree.
+
+    Every row must have the first row's columns, each a plain identifier.
+    """
+    keys = list(rows[0])
+    for i, r in enumerate(rows):
+        if set(r) != set(keys):
+            raise ValueError(
+                f"insert_many: row {i} has columns {sorted(r)}, expected {sorted(keys)}"
+            )
+    for k in keys:
+        _ident(k)
+    return keys
+
+
 class RelationalStore:
     def __init__(self, engine: StorageEngine) -> None:
         self._e = engine
@@ -187,25 +203,47 @@ class RelationalStore:
             A QueryResult whose affected_rows is the number of rows inserted and
             whose last_insert_id is the id of the last one.
 
+        Raises:
+            ValueError: A table or column name is not a plain identifier, or the
+                rows do not all have the same columns. Checked before the
+                transaction opens, so it is raised at once even while another
+                connection holds the write lock.
+
         Example::
 
             store.insert_many("t", [{"id": 1}, {"id": 2}])   # both written
             store.insert_many("t", [{"id": 3}, {"id": 1}])   # IntegrityError
             [r["id"] for r in store.select("t").rows]        # [1, 2]: no 3
         """
+        # A call that will not write must not wait for the write lock: an empty
+        # batch, a bad table name and rows that disagree are answered before
+        # any transaction opens, with their own error rather than "database
+        # is locked" when another writer holds the lock.
         if not rows:
-            # Nothing to write: no transaction, so no wait for the write lock.
             return QueryResult()
+        _ident(table)
+        _check_insert_many_rows(rows)
         if self._e.conn.in_transaction:
+            # The savepoint name is a fixed prefix and a fresh UUID, never
+            # input, so the raw-query rule is suppressed on these statements,
+            # as on the statements users.py builds from constants.
             savepoint = f"insert_many_{uuid.uuid4().hex}"
-            self._e.execute(f"SAVEPOINT {savepoint}")
+            self._e.execute(  # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query
+                f"SAVEPOINT {savepoint}"
+            )
             try:
                 result = self._insert_many(table, rows)
             except BaseException:
-                self._e.execute(f"ROLLBACK TO SAVEPOINT {savepoint}")
-                self._e.execute(f"RELEASE SAVEPOINT {savepoint}")
+                self._e.execute(  # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query
+                    f"ROLLBACK TO SAVEPOINT {savepoint}"
+                )
+                self._e.execute(  # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query
+                    f"RELEASE SAVEPOINT {savepoint}"
+                )
                 raise
-            self._e.execute(f"RELEASE SAVEPOINT {savepoint}")
+            self._e.execute(  # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query
+                f"RELEASE SAVEPOINT {savepoint}"
+            )
             return result
         try:
             # Inside the try, so an interrupt that lands just after BEGIN
@@ -226,13 +264,7 @@ class RelationalStore:
         if not rows:
             return QueryResult()
         table = _ident(table)
-        keys = list(rows[0])
-        for i, r in enumerate(rows):
-            if set(r) != set(keys):
-                raise ValueError(
-                    f"insert_many: row {i} has columns {sorted(r)}, "
-                    f"expected {sorted(keys)}"
-                )
+        keys = _check_insert_many_rows(rows)
         cols = ", ".join(_ident(k) for k in keys)
         placeholders = ", ".join(["?"] * len(keys))
         # Bind each row's values in the column order of the first row, not
