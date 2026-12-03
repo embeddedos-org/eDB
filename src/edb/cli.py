@@ -32,7 +32,14 @@ def main() -> None:
     backup_p.add_argument("--dest", required=True, help="Backup destination path")
 
     restore_p = subparsers.add_parser("restore", help="Restore database from backup")
-    restore_p.add_argument("--source", required=True, help="Backup file to restore from")
+    restore_p.add_argument(
+        "--source",
+        required=True,
+        help=(
+            "Backup file to restore from, as made by `edb backup`. A copy of a database "
+            "file taken while eDB had it open can miss writes still in its -wal."
+        ),
+    )
     restore_p.add_argument("--db", default="edb_data.db", help="Target database path")
 
     admin_p = subparsers.add_parser("admin", help="Admin user management")
@@ -215,15 +222,105 @@ def _cmd_backup(args: argparse.Namespace) -> None:
     print(f"✅ Backup created: {args.dest}")
 
 
+# Tables only eDB creates. A backup must hold at least one: which ones depends on
+# what the database was used for (the API adds the users, audit and token tables).
+_EDB_TABLES = (
+    "_kv",
+    "_documents",
+    "_doc_collections",
+    "_graph_nodes",
+    "_graph_edges",
+    "_fts_meta",
+    "_edb_users",
+    "_edb_audit_log",
+    "_edb_token_blacklist",
+)
+
+
+def _restore_problem(path: str) -> str | None:
+    """Why the file at path cannot be restored, or None if it can.
+
+    It must open as a SQLite database, pass PRAGMA quick_check and hold at least
+    one of eDB's own tables: an empty file opens as an empty database, and another
+    program's SQLite file passes the check too (eDB#314).
+    """
+    import sqlite3
+    from pathlib import Path
+
+    try:
+        conn = sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True)
+        try:
+            # One error is enough to refuse, and keeps the message to one line.
+            check = [row[0] for row in conn.execute("PRAGMA quick_check(1)")]
+            placeholders = ", ".join("?" * len(_EDB_TABLES))
+            found = conn.execute(
+                "SELECT COUNT(*) FROM sqlite_master"
+                f" WHERE type = 'table' AND name IN ({placeholders})",
+                _EDB_TABLES,
+            ).fetchone()[0]
+        finally:
+            conn.close()
+    except sqlite3.DatabaseError as e:
+        return str(e)
+    if check != ["ok"]:
+        # SQLite's report spans lines ("*** in database main ***" first).
+        return " ".join(" ".join(check).split())
+    if found == 0:
+        return "it holds none of eDB's tables"
+    return None
+
+
 def _cmd_restore(args: argparse.Namespace) -> None:
     import os
     import shutil
+    import tempfile
 
+    # As in _cmd_backup(): a mistyped path must not end in a traceback.
+    if not os.path.isfile(args.source):
+        print(f"❌ No backup at {args.source}; nothing was restored.")
+        raise SystemExit(1)
+    # Restoring a database onto itself would copy only its main file and then
+    # delete its -wal, losing the writes still in it.
+    if os.path.exists(args.db) and os.path.samefile(args.source, args.db):
+        print(f"❌ {args.source} is the database itself; nothing was restored.")
+        raise SystemExit(1)
+    # Only the main file is copied, so writes in a -wal beside the source would be
+    # lost. A copy taken while eDB had the database open with no -wal beside it
+    # cannot be told apart from a complete backup; `edb backup` avoids both.
+    # Resolved, like the samefile() check above, so a symlink to a live database
+    # finds the -wal beside the real file, not beside the link.
+    source_wal = os.path.realpath(args.source) + "-wal"
+    if os.path.isfile(source_wal) and os.path.getsize(source_wal) > 0:
+        print(
+            f"❌ {args.source} has writes in {source_wal} that a restore would lose; "
+            "nothing was restored. Open and close it with eDB first, or make the "
+            "backup with `edb backup`."
+        )
+        raise SystemExit(1)
     # Copy to a temporary file next to the target first: if the copy fails, the old
-    # database (including writes still in its -wal) is left untouched.
-    tmp_path = args.db + ".restore-tmp"
+    # database (including writes still in its -wal) is left untouched. The copy is
+    # checked before it replaces anything, so a file that is not an eDB database (a
+    # wrong path, a truncated download) cannot destroy the current one (eDB#314).
+    # Each run gets its own temporary file, so two restores cannot swap copies.
+    target_dir = os.path.dirname(os.path.abspath(args.db))
     try:
-        shutil.copy2(args.source, tmp_path)
+        fd, tmp_path = tempfile.mkstemp(
+            prefix=os.path.basename(args.db) + ".", suffix=".restore-tmp", dir=target_dir
+        )
+    except OSError as e:
+        print(f"❌ Could not write next to {args.db} ({e.strerror}); nothing was restored.")
+        raise SystemExit(1) from None
+    os.close(fd)
+    try:
+        try:
+            shutil.copy2(args.source, tmp_path)
+        except OSError as e:
+            print(f"❌ Could not read {args.source} ({e.strerror}); nothing was restored.")
+            raise SystemExit(1) from None
+        problem = _restore_problem(tmp_path)
+        if problem is not None:
+            print(f"❌ {args.source} is not a usable eDB backup ({problem}); nothing was restored.")
+            raise SystemExit(1)
         os.replace(tmp_path, args.db)
     finally:
         if os.path.exists(tmp_path):
