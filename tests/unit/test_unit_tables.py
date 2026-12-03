@@ -60,10 +60,10 @@ def test_a_database_with_writes_still_in_its_wal_is_refused(tmp_path):
     db.kv.set_many({f"k{i}": "x" * 100 for i in range(50)})
     try:
         assert (tmp_path / "live.db-wal").stat().st_size > 0
-        problem = StorageEngine.backup_problem(path)
-        assert problem is not None
-        assert problem.startswith("it has writes in ")
-        assert problem.endswith("live.db-wal that are not in the file itself")
+        assert StorageEngine.backup_problem(path) == (
+            "it has a live live.db-wal beside it, which this check cannot read; "
+            "check a copy made by edb backup instead"
+        )
     finally:
         db.close()
     # Closing checkpoints the -wal into the file, which is then usable.

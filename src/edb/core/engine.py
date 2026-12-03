@@ -245,10 +245,16 @@ class StorageEngine:
 
         # Checked first: the open below is immutable, which ignores a -wal, so a
         # database with writes still in its -wal would be judged on its older
-        # main file alone, and could even be refused for the wrong reason.
+        # main file alone, and could even be refused for the wrong reason. A
+        # -wal can also be non-empty with nothing pending (SQLite resets it
+        # after a checkpoint without truncating it), and this check cannot
+        # tell the two apart, so it refuses without claiming writes are missing.
         wal = Path(str(Path(path).resolve()) + "-wal")
         if wal.is_file() and wal.stat().st_size > 0:
-            return f"it has writes in {wal} that are not in the file itself"
+            return (
+                f"it has a live {wal.name} beside it, which this check cannot read; "
+                "check a copy made by edb backup instead"
+            )
         try:
             # immutable=1: a WAL-mode file opened only read-only still gets a -wal
             # and -shm beside it, which `edb restore` left behind next to every
