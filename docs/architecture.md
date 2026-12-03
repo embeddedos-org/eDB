@@ -67,7 +67,7 @@ Routes parsed queries to the correct store and executes them. Returns unified re
 
 ### Security (`edb.security`)
 - **Encryption**: AES-256-GCM field-level encryption at rest
-- **Audit Logger**: Tamper-resistant append-only log with hash chain verification
+- **Audit Logger**: Append-only log with hash chain verification; it detects modification of a stored entry, not a chain recomputed by a writer with database access
 - **Input Validator**: SQL injection, NoSQL injection, and prompt injection detection
 
 ### ebot (`edb.ebot`)
