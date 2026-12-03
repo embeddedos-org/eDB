@@ -166,6 +166,28 @@ class TestGraphEdges(unittest.TestCase):
                 # runtime error a caller without a type checker gets.
                 self.g.get_edges("a", direction=direction)  # type: ignore[arg-type]
 
+    def test_add_edge_refuses_a_node_that_does_not_exist(self):
+        # eDB#312: before, each of these was stored as an edge no node owns.
+        cases = [
+            ("ghost", "a", "source node 'ghost' does not exist"),
+            ("a", "ghost", "target node 'ghost' does not exist"),
+            ("g1", "g2", "source node 'g1' and target node 'g2' do not exist"),
+        ]
+        for src, dst, message in cases:
+            with self.subTest(src=src, dst=dst):
+                with self.assertRaises(ValueError) as ctx:
+                    self.g.add_edge(src, dst, "KNOWS")
+                self.assertEqual(str(ctx.exception), message)
+        self.assertEqual(self.g.edge_count(), 0)
+        self.assertEqual(self.g.get_edges("a", direction="both"), [])
+
+    def test_a_node_created_after_a_refused_edge_has_no_edges(self):
+        with self.assertRaises(ValueError):
+            self.g.add_edge("a", "later", "KNOWS")
+        self.g.add_node("Person", node_id="later")
+        self.assertEqual(self.g.get_edges("later", direction="both"), [])
+        self.assertEqual([n["id"] for n in self.g.traverse("a")], ["a"])
+
     def test_delete_edge(self):
         e = self.g.add_edge("a", "b", "KNOWS")
         self.assertTrue(self.g.delete_edge(e["id"]))
@@ -207,6 +229,12 @@ class TestGraphTraversal(unittest.TestCase):
 
     def test_shortest_path_self(self):
         self.assertEqual(self.g.shortest_path("a", "a"), ["a"])
+
+    def test_shortest_path_with_an_end_that_does_not_exist_is_none(self):
+        # eDB#312: shortest_path("zz", "zz") was ["zz"] for a node that does not exist.
+        for src, dst in (("a", "zz"), ("zz", "a"), ("zz", "zz")):
+            with self.subTest(src=src, dst=dst):
+                self.assertIsNone(self.g.shortest_path(src, dst))
 
     def test_shortest_path_unreachable(self):
         self.g.add_node("N", node_id="z")

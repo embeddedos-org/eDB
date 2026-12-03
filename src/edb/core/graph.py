@@ -63,6 +63,7 @@ class GraphStore:
 
     find_nodes() and get_edges() check their arguments and raise ValueError or
     TypeError instead of answering a different question (see their docstrings).
+    add_edge() raises ValueError unless both of its nodes exist.
     """
 
     def __init__(self, engine: StorageEngine) -> None:
@@ -140,13 +141,53 @@ class GraphStore:
     # ── Edges ────────────────────────────────────────────────────────────────
     def add_edge(self, src: str, dst: str, relationship: str,
                  properties: dict | None = None, weight: float = 1.0) -> dict[str, Any]:
+        """Add a directed edge from node ``src`` to node ``dst`` and return it.
+
+        Both nodes must exist (eDB#312). The check and the insert are one
+        statement, so a node deleted at the same time cannot be left with an
+        edge.
+
+        Args:
+            src: The id of the node the edge starts at.
+            dst: The id of the node the edge ends at.
+            relationship: The edge's type, such as ``"KNOWS"``.
+            properties: The edge's properties; ``{}`` if None.
+            weight: The edge's weight.
+
+        Returns:
+            The edge as a dict with ``id``, ``source_id``, ``target_id``,
+            ``relationship``, ``properties`` and ``weight``.
+
+        Raises:
+            ValueError: ``src`` or ``dst`` is not an existing node. Nothing is
+                written.
+
+        Example::
+
+            a = g.add_node("Person")["id"]
+            b = g.add_node("Person")["id"]
+            g.add_edge(a, b, "KNOWS")          # {"id": ..., "source_id": a, ...}
+            g.add_edge(a, "nobody", "KNOWS")   # ValueError: target node 'nobody' does not exist
+        """
         eid = str(uuid.uuid4())
         props = properties or {}
-        self._e.execute(
+        cur = self._e.execute(
             "INSERT INTO _graph_edges (edge_id, src, dst, relationship, properties, weight) "
-            "VALUES (?, ?, ?, ?, ?, ?)",
-            (eid, src, dst, relationship, json.dumps(props), weight),
+            "SELECT ?, ?, ?, ?, ?, ? "
+            "WHERE EXISTS (SELECT 1 FROM _graph_nodes WHERE node_id = ?) "
+            "AND EXISTS (SELECT 1 FROM _graph_nodes WHERE node_id = ?)",
+            (eid, src, dst, relationship, json.dumps(props), weight, src, dst),
         )
+        if cur.rowcount == 0:
+            missing = [
+                f"{end} node {node_id!r}"
+                for end, node_id in (("source", src), ("target", dst))
+                if self.get_node(node_id) is None
+            ]
+            if not missing:  # created between the insert and this check
+                missing = [f"source node {src!r} or target node {dst!r}"]
+            verb = "do" if len(missing) > 1 else "does"
+            raise ValueError(f"{' and '.join(missing)} {verb} not exist")
         self._e.commit()
         return {"id": eid, "source_id": src, "target_id": dst,
                 "relationship": relationship, "properties": props, "weight": weight}
@@ -232,7 +273,13 @@ class GraphStore:
         return result
 
     def shortest_path(self, src: str, dst: str) -> list[str] | None:
-        """BFS shortest path. Returns None if no path exists."""
+        """BFS shortest path. Returns None if no path exists.
+
+        Also None if ``src`` or ``dst`` is not an existing node, even when they
+        are the same id (eDB#312).
+        """
+        if self.get_node(src) is None or self.get_node(dst) is None:
+            return None
         if src == dst:
             return [src]
         visited: dict[str, str | None] = {src: None}
