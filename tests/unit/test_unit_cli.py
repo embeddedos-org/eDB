@@ -467,6 +467,30 @@ class TestBackupRestore:
         assert "a restore would lose" in capsys.readouterr().out
         self.assert_untouched(tmp_path, target)
 
+    def test_a_symlink_to_a_source_with_writes_in_its_wal_fails_too(
+        self, monkeypatch, tmp_path, capsys
+    ):
+        # The -wal is beside the real file, not beside the link.
+        from edb.core.database import Database
+
+        target = self.live_database_with_a_wal_only_write(tmp_path)
+        real = tmp_path / "real"
+        real.mkdir()
+        backup = real / "backup.db"
+        db = Database(str(backup))
+        db.kv.set("k", "backup value")
+        db.close()
+        (real / "backup.db-wal").write_bytes(b"not empty")
+        staging = tmp_path / "staging"
+        staging.mkdir()
+        link = staging / "backup.db"
+        link.symlink_to(backup)
+        with pytest.raises(SystemExit) as exc:
+            run_cli(monkeypatch, ["restore", "--source", str(link), "--db", target])
+        assert exc.value.code == 1
+        assert "a restore would lose" in capsys.readouterr().out
+        self.assert_untouched(tmp_path, target)
+
     def test_a_target_folder_that_cannot_be_written_fails_with_a_message(
         self, monkeypatch, tmp_path, capsys
     ):

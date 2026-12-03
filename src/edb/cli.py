@@ -287,7 +287,9 @@ def _cmd_restore(args: argparse.Namespace) -> None:
     # Only the main file is copied, so writes in a -wal beside the source would be
     # lost. A copy taken while eDB had the database open with no -wal beside it
     # cannot be told apart from a complete backup; `edb backup` avoids both.
-    source_wal = args.source + "-wal"
+    # Resolved, like the samefile() check above, so a symlink to a live database
+    # finds the -wal beside the real file, not beside the link.
+    source_wal = os.path.realpath(args.source) + "-wal"
     if os.path.isfile(source_wal) and os.path.getsize(source_wal) > 0:
         print(
             f"❌ {args.source} has writes in {source_wal} that a restore would lose; "
