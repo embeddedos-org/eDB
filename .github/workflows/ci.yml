@@ -10,7 +10,8 @@ on:
 jobs:
   # ── Test Matrix ───────────────────────────────────────────────────────────
   test:
-    name: Test (Python ${{ matrix.python-version }})
+    # The OS is in the name so each of the matrix's jobs has a distinct check.
+    name: Test (Python ${{ matrix.python-version }}, ${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     # Every step here is written in bash (backslashes, $(...)). Without this
     # the Windows legs run them under PowerShell, where the multi-line
