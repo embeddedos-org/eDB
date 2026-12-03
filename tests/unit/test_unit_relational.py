@@ -526,6 +526,38 @@ class TestInsertManyIsOneTransaction:
         assert self.stored(ids) == [3]
         assert not ids._e.conn.in_transaction
 
+    def test_a_failed_batch_is_undone_inside_the_callers_transaction(self):
+        # The caller catches the error and commits: the batch's earlier rows
+        # must not be committed with the rest of the transaction.
+        from edb.core.database import Database
+
+        db = Database(":memory:")
+        db.sql.create_table(
+            TableSchema("t", [ColumnDefinition("id", ColumnType.INTEGER, primary_key=True)])
+        )
+        db.sql.insert("t", {"id": 3})
+        with db.transaction():
+            db.sql.insert("t", {"id": 10})
+            with pytest.raises(sqlite3.IntegrityError):
+                db.sql.insert_many("t", [{"id": 1}, {"id": 2}, {"id": 3}])
+            db.sql.insert("t", {"id": 11})
+        assert [r["id"] for r in db.sql.select("t", order_by="id").rows] == [3, 10, 11]
+        db.close()
+
+    def test_an_empty_batch_does_not_wait_for_the_write_lock(self, tmp_path):
+        path = str(tmp_path / "t.db")
+        store = RelationalStore(StorageEngine(path))
+        store.create_table(
+            TableSchema("t", [ColumnDefinition("id", ColumnType.INTEGER, primary_key=True)])
+        )
+        other = sqlite3.connect(path, isolation_level=None)
+        other.execute("BEGIN IMMEDIATE")  # another writer holds the lock
+        try:
+            assert store.insert_many("t", []).affected_rows == 0
+        finally:
+            other.execute("ROLLBACK")
+            other.close()
+
     def test_inside_a_transaction_it_joins_the_callers(self):
         from edb.core.database import Database
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import re
+import uuid
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -174,7 +175,9 @@ class RelationalStore:
         bad value), the rows before it are rolled back with it (eDB#324). The
         engine runs in autocommit mode, so executemany() alone committed each
         row as it went and left the earlier ones written. Inside
-        Database.transaction() the rows join the caller's transaction instead.
+        Database.transaction() the rows go in a savepoint of the caller's
+        transaction, so a failed batch is undone there too, even if the caller
+        catches the error and commits.
 
         Args:
             table: The table to insert into.
@@ -190,15 +193,30 @@ class RelationalStore:
             store.insert_many("t", [{"id": 3}, {"id": 1}])   # IntegrityError
             [r["id"] for r in store.select("t").rows]        # [1, 2]: no 3
         """
+        if not rows:
+            # Nothing to write: no transaction, so no wait for the write lock.
+            return QueryResult()
         if self._e.conn.in_transaction:
-            return self._insert_many(table, rows)
-        self._e.execute("BEGIN IMMEDIATE")
+            savepoint = f"insert_many_{uuid.uuid4().hex}"
+            self._e.execute(f"SAVEPOINT {savepoint}")
+            try:
+                result = self._insert_many(table, rows)
+            except BaseException:
+                self._e.execute(f"ROLLBACK TO SAVEPOINT {savepoint}")
+                self._e.execute(f"RELEASE SAVEPOINT {savepoint}")
+                raise
+            self._e.execute(f"RELEASE SAVEPOINT {savepoint}")
+            return result
         try:
+            # Inside the try, so an interrupt that lands just after BEGIN
+            # still rolls back.
+            self._e.execute("BEGIN IMMEDIATE")
             result = self._insert_many(table, rows)
             self._e.execute("COMMIT")
         except BaseException:
             # BaseException, so an interrupt does not leave the connection in
             # the transaction, where every later write would be lost (eDB#267).
+            # rollback() is harmless if BEGIN itself failed.
             self._e.rollback()
             raise
         return result
