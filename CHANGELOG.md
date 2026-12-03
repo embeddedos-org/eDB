@@ -30,8 +30,9 @@
   same document at the same time no longer lose one of them. Both merges reported success, but the
   second write was based on the version before the first, so `PUT /docs/{collection}/{doc_id}` with
   `{"a": 1}` and another with `{"b": 2}` could leave only one of the changes (#306). A second update
-  now waits for the first, up to the 5-second busy timeout. Inside `Database.transaction()` the update
-  runs in that transaction, as before.
+  now waits for the first, up to the 5-second busy timeout. This covers `update()` called on its own.
+  Inside `Database.transaction()` it runs in the caller's transaction, as before, so two such
+  transactions updating at the same time can still fail with `database is locked`, as before.
 - `edb serve` reads `EDB_DB_PATH`, `EDB_API_HOST` and `EDB_API_PORT` from the environment and `.env`
   when `--db`, `--host` or `--port` is not given, and a flag that is given wins. Before, `--host` and
   `--port` always fell back to `127.0.0.1:8000`, a `.env` database path was replaced by `edb_data.db`,

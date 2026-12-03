@@ -161,7 +161,10 @@ class DocumentStore:
         try:
             doc = self._update(collection, doc_id, data, merge)
             self._e.execute("COMMIT")
-        except Exception:
+        except BaseException:
+            # BaseException, not Exception: a KeyboardInterrupt here would
+            # otherwise leave the connection in this transaction, where
+            # commit() does nothing and every later write is lost (eDB#267).
             self._e.rollback()
             raise
         return doc

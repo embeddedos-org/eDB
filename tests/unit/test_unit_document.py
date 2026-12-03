@@ -183,17 +183,21 @@ def test_update_missing_document_returns_none(populated):
 # and drop each other's change (eDB#306).
 @pytest.mark.parametrize("file_db", [True, False], ids=["file", "memory"])
 def test_concurrent_merges_of_one_document_keep_both_changes(tmp_path, monkeypatch, file_db):
-    store = DocumentStore(StorageEngine(str(tmp_path / "t.db") if file_db else ":memory:"))
+    path = str(tmp_path / "t.db") if file_db else ":memory:"
+    store = DocumentStore(StorageEngine(path))
     store.insert("c", {"a": 0, "b": 0}, doc_id="x")
-    first_read, second_read = threading.Event(), threading.Event()
+    first_read, second_started, second_read = (threading.Event() for _ in range(3))
     real_find_by_id = DocumentStore.find_by_id
 
     def find_by_id(self, collection, doc_id):
         doc = real_find_by_id(self, collection, doc_id)
         if not first_read.is_set():
-            # Let the second update read before this one writes, if it can.
-            # With the fix it cannot (it waits for the lock), so this times out.
+            # Let the second update read before this one writes, if it can:
+            # wait until it has started, then for its read. With the fix it
+            # cannot read yet (it waits for the lock), so the second wait times
+            # out; without it, the second update reads the old version here.
             first_read.set()
+            assert second_started.wait(timeout=5)
             second_read.wait(timeout=1)
         else:
             second_read.set()
@@ -202,7 +206,9 @@ def test_concurrent_merges_of_one_document_keep_both_changes(tmp_path, monkeypat
     monkeypatch.setattr(DocumentStore, "find_by_id", find_by_id)
     errors = []
 
-    def update(data):
+    def update(data, started=None):
+        if started is not None:
+            started.set()
         try:
             store.update("c", "x", data)
         except Exception as e:
@@ -211,13 +217,16 @@ def test_concurrent_merges_of_one_document_keep_both_changes(tmp_path, monkeypat
     first = threading.Thread(target=update, args=({"a": 1},))
     first.start()
     assert first_read.wait(timeout=5)
-    second = threading.Thread(target=update, args=({"b": 2},))
+    second = threading.Thread(target=update, args=({"b": 2}, second_started))
     second.start()
     first.join(timeout=10)
     second.join(timeout=10)
     assert errors == []
     monkeypatch.undo()
     assert store.find_by_id("c", "x").data == {"a": 1, "b": 2}
+    if file_db:
+        # Committed, so a new connection to the file reads both changes.
+        assert DocumentStore(StorageEngine(path)).find_by_id("c", "x").data == {"a": 1, "b": 2}
 
 
 def test_update_inside_a_transaction_is_kept_or_rolled_back_with_it():
@@ -237,6 +246,26 @@ def test_a_failed_update_leaves_no_transaction_open(populated):
         populated.update("users", "u1", {"bad": object()})  # not JSON-serializable
     assert not populated._e.conn.in_transaction
     assert populated.update("users", "u1", {"age": 41}).data["age"] == 41
+
+
+def test_an_interrupted_update_leaves_no_transaction_open(tmp_path, monkeypatch):
+    # A KeyboardInterrupt is not an Exception: it must still roll the update's
+    # transaction back, or every later write on the connection is lost (eDB#267).
+    path = str(tmp_path / "t.db")
+    store = DocumentStore(StorageEngine(path))
+    store.insert("c", {"a": 0}, doc_id="x")
+
+    def interrupted(self, collection, doc_id):
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as m:
+        m.setattr(DocumentStore, "find_by_id", interrupted)
+        with pytest.raises(KeyboardInterrupt):
+            store.update("c", "x", {"a": 1})
+    assert not store._e.conn.in_transaction
+    store.insert("c", {"a": 2}, doc_id="y")
+    # Saved, so another connection sees it.
+    assert DocumentStore(StorageEngine(path)).find_by_id("c", "y").data == {"a": 2}
 
 
 def test_delete_reports_whether_a_row_existed(populated):
