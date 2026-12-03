@@ -52,6 +52,24 @@ def test_a_database_and_its_backup_are_usable(tmp_path):
     assert StorageEngine.backup_problem(backup) is None
 
 
+def test_a_database_with_writes_still_in_its_wal_is_refused(tmp_path):
+    # The check opens the file immutable, which ignores a -wal; a live database
+    # would otherwise be judged on its older main file alone.
+    path = str(tmp_path / "live.db")
+    db = Database(path)
+    db.kv.set_many({f"k{i}": "x" * 100 for i in range(50)})
+    try:
+        assert (tmp_path / "live.db-wal").stat().st_size > 0
+        problem = StorageEngine.backup_problem(path)
+        assert problem is not None
+        assert problem.startswith("it has writes in ")
+        assert problem.endswith("live.db-wal that are not in the file itself")
+    finally:
+        db.close()
+    # Closing checkpoints the -wal into the file, which is then usable.
+    assert StorageEngine.backup_problem(path) is None
+
+
 @pytest.mark.parametrize(
     ("content", "reason"),
     [

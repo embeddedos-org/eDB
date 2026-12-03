@@ -216,15 +216,39 @@ class StorageEngine:
     def backup_problem(path: str) -> str | None:
         """Why the file at *path* is not a usable eDB backup, or None if it is.
 
-        It must open as a SQLite database, pass PRAGMA quick_check and hold at
-        least one of eDB's own tables (edb.core.tables.EDB_TABLES): an empty file
-        opens as an empty database, and another program's SQLite file passes the
-        check too (eDB#314). The file is opened read-only and creates no -wal or
-        -shm beside it. `edb restore` calls this on its copy before replacing the
-        database (eDB#317).
+        The file must have no live -wal beside it, open as a SQLite database,
+        pass PRAGMA quick_check and hold at least one of eDB's own tables
+        (edb.core.tables.EDB_TABLES): an empty file opens as an empty database,
+        and another program's SQLite file passes the check too (eDB#314). The
+        file is opened read-only and creates no -wal or -shm beside it. `edb
+        restore` calls this on its copy before replacing the database (eDB#317).
+
+        A copy of a database file made while eDB had it open, without its -wal,
+        is a valid older snapshot and passes: nothing in the file shows the
+        writes it is missing. StorageEngine.backup() makes a complete one.
+
+        Args:
+            path: The file to check.
+
+        Returns:
+            None if the file can be restored, otherwise a one-line reason.
+
+        Example::
+
+            db = Database("app.db")  # edb.core.database; creates eDB's tables
+            db.engine.backup("backup.db")
+            db.close()
+            assert StorageEngine.backup_problem("backup.db") is None
+            assert StorageEngine.backup_problem("notes.txt") == "file is not a database"
         """
         from .tables import EDB_TABLES
 
+        # Checked first: the open below is immutable, which ignores a -wal, so a
+        # database with writes still in its -wal would be judged on its older
+        # main file alone, and could even be refused for the wrong reason.
+        wal = Path(str(Path(path).resolve()) + "-wal")
+        if wal.is_file() and wal.stat().st_size > 0:
+            return f"it has writes in {wal} that are not in the file itself"
         try:
             # immutable=1: a WAL-mode file opened only read-only still gets a -wal
             # and -shm beside it, which `edb restore` left behind next to every
@@ -251,7 +275,6 @@ class StorageEngine:
         if found == 0:
             return "it holds none of eDB's tables"
         return None
-
 
     def table_exists(self, name: str) -> bool:
         row = self.conn.execute(
