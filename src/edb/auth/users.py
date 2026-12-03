@@ -98,7 +98,14 @@ class UserManager:
         self._engine.commit()
 
     def create_user(self, user_data: UserCreate, skip_password_check: bool = False) -> UserResponse:
-        """Create a new user with hashed password."""
+        """Create a new user with hashed password.
+
+        Raises ValueError if the username is taken, including when another call
+        takes it while this one hashes the password (eDB#311). That holds for a
+        call made outside Database.transaction(): inside one, SQLite refuses the
+        second writer with sqlite3.OperationalError ("database is locked") before
+        the UNIQUE constraint is reached.
+        """
         if self.get_by_username(user_data.username):
             raise ValueError(f"Username '{user_data.username}' already exists")
 
@@ -116,13 +123,18 @@ class UserManager:
                 VALUES (?, ?, ?, ?, 1, ?, ?)""",
                 (user_id, user_data.username, password_hash, user_data.role.value, now, now),
             )
-        except sqlite3.IntegrityError:
+        except sqlite3.IntegrityError as e:
             # The check above runs before bcrypt, which takes a while, so another
             # request can create the same username in between; the UNIQUE
             # constraint then refuses this INSERT (eDB#311). Same error as the
-            # check, so the route answers 409 either way.
+            # check, so the route answers 409 either way. Any other constraint
+            # failure keeps its own error.
             if self.get_by_username(user_data.username) is not None:
-                raise ValueError(f"Username '{user_data.username}' already exists") from None
+                logger.info(
+                    "Username '%s' was taken between the check and the insert (eDB#311).",
+                    user_data.username,
+                )
+                raise ValueError(f"Username '{user_data.username}' already exists") from e
             raise
         self._engine.commit()
 
