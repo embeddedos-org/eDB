@@ -248,6 +248,48 @@ class TestInsert:
         assert result.rows == []
 
 
+class TestJsonValues:
+    """A dict or list value is stored as JSON text (eDB#318)."""
+
+    @pytest.fixture
+    def items(self, store):
+        store.create_table(
+            TableSchema(
+                name="items",
+                columns=[
+                    ColumnDefinition("id", ColumnType.INTEGER, primary_key=True),
+                    ColumnDefinition("meta", ColumnType.JSON),
+                ],
+            )
+        )
+        return store
+
+    def meta(self, store, row_id):
+        rows = store.select("items", where={"id": row_id}).rows
+        return rows[0]["meta"]
+
+    def test_insert_stores_a_dict_or_list_as_json_text(self, items):
+        items.insert("items", {"id": 1, "meta": {"a": 1, "b": [1, 2]}})
+        items.insert("items", {"id": 2, "meta": [1, "two", None]})
+        assert self.meta(items, 1) == '{"a": 1, "b": [1, 2]}'
+        assert self.meta(items, 2) == '[1, "two", null]'
+
+    def test_a_string_is_still_stored_as_it_is(self, items):
+        items.insert("items", {"id": 1, "meta": '{"a": 1}'})
+        assert self.meta(items, 1) == '{"a": 1}'
+
+    def test_insert_many_and_update_store_json_text_too(self, items):
+        items.insert_many("items", [{"id": 1, "meta": {"a": 1}}, {"id": 2, "meta": [2]}])
+        assert [self.meta(items, 1), self.meta(items, 2)] == ['{"a": 1}', "[2]"]
+        items.update("items", {"meta": {"a": 2}}, {"id": 1})
+        assert self.meta(items, 1) == '{"a": 2}'
+
+    def test_a_non_finite_number_inside_is_refused(self, items):
+        with pytest.raises(ValueError):
+            items.insert("items", {"id": 1, "meta": {"x": float("nan")}})
+        assert items.select("items").rows == []
+
+
 class TestSelect:
     def test_select_all(self, users):
         seed_users(users, 3)

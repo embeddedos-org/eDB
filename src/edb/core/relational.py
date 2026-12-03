@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import math
 import re
 from dataclasses import dataclass, field
@@ -73,6 +74,20 @@ def _default_literal(value: Any) -> str:
     if isinstance(value, bytes):
         return f"X'{value.hex()}'"
     raise ValueError(f"Unsupported column default: {value!r}")
+
+
+def _column_value(value: Any) -> Any:
+    """A value as it is bound for a column: a dict or list becomes JSON text.
+
+    SQLite cannot bind a dict or a list, so storing one in a JSON column failed
+    with the driver's "Error binding parameter" (eDB#318). It is stored as JSON
+    text, which is what a JSON column holds (it is created as TEXT) and what a
+    caller had to pass before; reads return that text. NaN and infinities are
+    refused, as they are not JSON.
+    """
+    if isinstance(value, (dict, list)):
+        return json.dumps(value, allow_nan=False)
+    return value
 
 
 def _where(where: dict[str, Any]) -> tuple[str, list[Any]]:
@@ -158,7 +173,7 @@ class RelationalStore:
         placeholders = ", ".join(["?"] * len(data))
         cur = self._e.execute(
             f"INSERT INTO {table} ({cols}) VALUES ({placeholders})",
-            tuple(data.values()),
+            tuple(_column_value(v) for v in data.values()),
         )
         self._e.commit()
         return QueryResult(
@@ -184,7 +199,7 @@ class RelationalStore:
         # in the row's own dict order, so {"b": .., "a": ..} lands in a and b.
         self._e.executemany(
             f"INSERT INTO {table} ({cols}) VALUES ({placeholders})",
-            [tuple(r[k] for k in keys) for r in rows],
+            [tuple(_column_value(r[k]) for k in keys) for r in rows],
         )
         # executemany() leaves cursor.lastrowid unset, so ask SQLite for the id of
         # the last row this connection inserted (the batch's final row).
@@ -239,7 +254,7 @@ class RelationalStore:
         table = _ident(table)
         set_clause = ", ".join([f"{_ident(k)} = ?" for k in data])
         where_clause, where_params = _where(where)
-        params = tuple(data.values()) + tuple(where_params)
+        params = tuple(_column_value(v) for v in data.values()) + tuple(where_params)
         cur = self._e.execute(f"UPDATE {table} SET {set_clause} WHERE {where_clause}", params)
         self._e.commit()
         return QueryResult(rows=[], affected_rows=cur.rowcount)
