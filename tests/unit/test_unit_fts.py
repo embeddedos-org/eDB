@@ -164,3 +164,42 @@ class TestDeleteDocument:
         articles.index_document("articles", "1", {"title": "Python", "body": "code"})
         articles.delete_document("articles", "1")
         assert articles.search("articles", "Python") == []
+
+    def test_delete_on_a_missing_index_raises(self, fts):
+        with pytest.raises(ValueError, match="does not exist"):
+            fts.delete_document("never_existed", "1")
+
+
+# SQLite table names ignore case but index names do not, so "Articles" and
+# "articles" mapped to one _fts_ table, and a call on either name reached the
+# other index's documents (eDB#307).
+class TestNamesDifferingOnlyInCase:
+    @pytest.fixture
+    def upper(self, fts):
+        fts.create_index("Articles", ["title"])
+        fts.index_document("Articles", "a1", {"title": "sqlite tips"})
+        return fts
+
+    def found(self, fts):
+        return [r.doc_id for r in fts.search("Articles", "sqlite")]
+
+    @pytest.mark.parametrize("fields", [["title"], ["body", "author"]])
+    def test_create_index_is_refused(self, upper, fields):
+        with pytest.raises(ValueError, match="only in case"):
+            upper.create_index("articles", fields)
+        assert upper.list_indexes() == ["Articles"]
+        assert self.found(upper) == ["a1"]
+
+    def test_creating_the_same_name_again_still_works(self, upper):
+        upper.create_index("Articles", ["title"])
+        assert upper.list_indexes() == ["Articles"]
+
+    def test_drop_index_leaves_the_other_index_alone(self, upper):
+        upper.drop_index("articles")
+        assert upper.list_indexes() == ["Articles"]
+        assert self.found(upper) == ["a1"]
+
+    def test_delete_document_leaves_the_other_index_alone(self, upper):
+        with pytest.raises(ValueError, match="does not exist"):
+            upper.delete_document("articles", "a1")
+        assert self.found(upper) == ["a1"]

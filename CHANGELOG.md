@@ -202,6 +202,13 @@
   preflight requests are answered by CORS and are not rate limited at all: an accepted trade-off, as
   they need no authentication and reach no route. `X-Process-Time` and the request log measure
   durations on the monotonic clock too.
+- `FullTextSearch` no longer lets an index name reach another index whose name differs only in case.
+  SQLite table names ignore case, so `Articles` and `articles` shared one table: `drop_index("articles")`
+  deleted the documents of `Articles`, `delete_document("articles", ...)` deleted from it, and
+  `create_index("articles", ...)` was accepted (#307). `create_index()` now refuses such a name with
+  `ValueError`, and `drop_index()` and `delete_document()` act only on an index recorded under exactly
+  the given name. `delete_document()` on an index that does not exist now raises `ValueError`, as
+  `index_document()` does, instead of `sqlite3.OperationalError`.
 
 ### Changed
 

@@ -45,6 +45,20 @@ class FullTextSearch:
             if not isinstance(f, str) or not _FIELD_NAME.fullmatch(f):
                 raise ValueError(f"Invalid field name: {f!r}")
         tbl = self._table(name)
+        # SQLite table names ignore case but index names do not, so "Articles"
+        # and "articles" would share one _fts_ table, and dropping either would
+        # delete the other's documents (eDB#307). Refuse a name that differs
+        # from an existing index only in case.
+        clash = self._e.execute(
+            "SELECT index_name FROM _fts_meta WHERE index_name = ? COLLATE NOCASE"
+            " AND index_name != ?",
+            (name, name),
+        ).fetchone()
+        if clash is not None:
+            raise ValueError(
+                f"Index '{name}' differs from existing index '{clash['index_name']}' "
+                "only in case; index names are not case-sensitive"
+            )
         # CREATE ... IF NOT EXISTS keeps the old columns, so recording new fields
         # here would leave the index unusable; refuse instead of corrupting it.
         meta = self._e.execute(
@@ -65,6 +79,11 @@ class FullTextSearch:
             (name, json.dumps(fields)),
         )
         self._e.commit()
+
+    def _exists(self, name: str) -> bool:
+        """Whether an index is recorded under exactly this name."""
+        row = self._e.execute("SELECT 1 FROM _fts_meta WHERE index_name = ?", (name,)).fetchone()
+        return row is not None
 
     def list_indexes(self) -> list[str]:
         rows = self._e.execute("SELECT index_name FROM _fts_meta").fetchall()
@@ -113,12 +132,20 @@ class FullTextSearch:
 
     def delete_document(self, index: str, doc_id: str) -> bool:
         tbl = self._table(index)
+        # Only an index recorded under exactly this name: "articles" must not
+        # reach the table of an index named "Articles" (eDB#307).
+        if not self._exists(index):
+            raise ValueError(f"Index '{index}' does not exist")
         cur = self._e.execute(f"DELETE FROM {tbl} WHERE doc_id = ?", (doc_id,))
         self._e.commit()
         return cur.rowcount > 0
 
     def drop_index(self, name: str) -> None:
         tbl = self._table(name)
+        # As in delete_document(): dropping "articles" must not drop the table of
+        # an index named "Articles" (eDB#307). A missing index is still a no-op.
+        if not self._exists(name):
+            return
         self._e.execute(f"DROP TABLE IF EXISTS {tbl}")
         self._e.execute("DELETE FROM _fts_meta WHERE index_name = ?", (name,))
         self._e.commit()
