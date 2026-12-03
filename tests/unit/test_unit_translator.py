@@ -273,12 +273,22 @@ class TestNLQueryTranslator:
         import time
 
         def elapsed(n):
+            # Time per call, from enough calls to clear the timer's resolution:
+            # healthy code takes microseconds a call, so one call was too fast
+            # to time and the growth check had to be skipped on fast runners
+            # (eDB#300). A regression takes well over 1 ms on its first call,
+            # so it stops after one call and costs no more than before.
             text = prefix + " " * n + "x\ny"
             best = float("inf")
             for _ in range(3):
-                t0 = time.perf_counter()
-                self.t.translate(text)
-                best = min(best, time.perf_counter() - t0)
+                calls, t0 = 0, time.perf_counter()
+                while True:
+                    self.t.translate(text)
+                    calls += 1
+                    spent = time.perf_counter() - t0
+                    if spent >= 1e-3 or calls >= 500:
+                        break
+                best = min(best, spent / calls)
             return best
 
         small = elapsed(2_000)
@@ -287,18 +297,6 @@ class TestNLQueryTranslator:
         # Absolute ceiling: the old code needed many seconds here.
         assert large < 1.0, f"{prefix!r} took {large:.3f}s on 16k spaces"
         # Growth check: linear-ish, nowhere near the ~64x of a quadratic scan.
-        # Only when the small run is long enough to time: healthy code takes
-        # well under 0.1 ms there on a fast runner, where a ratio against a
-        # floor would be a fixed time budget, not a growth check. A quadratic
-        # regression is not that fast: the old patterns took 7-16 ms there.
-        # When it cannot run, the test reports a skip, after the ceiling above
-        # has passed, so the run shows the growth check was not made.
-        floor = 1e-4
-        if small <= floor:
-            pytest.skip(
-                f"{prefix!r}: growth check not run, {small * 1e6:.1f}us at 2k spaces "
-                f"is below the {floor * 1e6:.0f}us timer floor; the 1 s ceiling passed"
-            )
         assert large <= small * 16, f"{prefix!r} scaled {large / small:.1f}x for 8x input"
 
     def test_kwargs_stored(self):
