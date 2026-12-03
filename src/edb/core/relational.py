@@ -168,6 +168,43 @@ class RelationalStore:
         )
 
     def insert_many(self, table: str, rows: list[dict[str, Any]]) -> QueryResult:
+        """Insert every row, or none of them.
+
+        The rows are written in one transaction: if one fails (a constraint, a
+        bad value), the rows before it are rolled back with it (eDB#324). The
+        engine runs in autocommit mode, so executemany() alone committed each
+        row as it went and left the earlier ones written. Inside
+        Database.transaction() the rows join the caller's transaction instead.
+
+        Args:
+            table: The table to insert into.
+            rows: The rows, each a dict of column to value, all with the same columns.
+
+        Returns:
+            A QueryResult whose affected_rows is the number of rows inserted and
+            whose last_insert_id is the id of the last one.
+
+        Example::
+
+            store.insert_many("t", [{"id": 1}, {"id": 2}])   # both written
+            store.insert_many("t", [{"id": 3}, {"id": 1}])   # IntegrityError
+            [r["id"] for r in store.select("t").rows]        # [1, 2]: no 3
+        """
+        if self._e.conn.in_transaction:
+            return self._insert_many(table, rows)
+        self._e.execute("BEGIN IMMEDIATE")
+        try:
+            result = self._insert_many(table, rows)
+            self._e.execute("COMMIT")
+        except BaseException:
+            # BaseException, so an interrupt does not leave the connection in
+            # the transaction, where every later write would be lost (eDB#267).
+            self._e.rollback()
+            raise
+        return result
+
+    def _insert_many(self, table: str, rows: list[dict[str, Any]]) -> QueryResult:
+        # Inside a transaction, the commit() below does nothing: the caller commits.
         if not rows:
             return QueryResult()
         table = _ident(table)

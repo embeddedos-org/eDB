@@ -485,3 +485,59 @@ class TestIdentifierAllowlist:
         with pytest.raises(ValueError, match="Invalid SQL"):
             users.delete("users", {BAD_NAME: 0})
         assert users.select("users").row_count == 3
+
+
+class TestInsertManyIsOneTransaction:
+    """insert_many() writes every row or none (eDB#324)."""
+
+    @pytest.fixture
+    def ids(self, store):
+        store.create_table(
+            TableSchema("t", [ColumnDefinition("id", ColumnType.INTEGER, primary_key=True)])
+        )
+        store.insert("t", {"id": 3})
+        return store
+
+    def stored(self, store):
+        return [r["id"] for r in store.select("t", order_by="id").rows]
+
+    def test_a_failing_row_rolls_back_the_rows_before_it(self, ids):
+        with pytest.raises(sqlite3.IntegrityError):
+            ids.insert_many("t", [{"id": 1}, {"id": 2}, {"id": 3}])
+        assert self.stored(ids) == [3]
+        assert not ids._e.conn.in_transaction
+
+    def test_a_batch_that_succeeds_is_all_written(self, ids):
+        result = ids.insert_many("t", [{"id": 1}, {"id": 2}])
+        assert self.stored(ids) == [1, 2, 3]
+        assert (result.affected_rows, result.last_insert_id) == (2, 2)
+
+    def test_an_interrupted_batch_writes_nothing_and_leaves_no_transaction(self, ids, monkeypatch):
+        real_executemany = StorageEngine.executemany
+
+        def executemany(self, sql, params_seq):
+            real_executemany(self, sql, params_seq[:1])
+            raise KeyboardInterrupt
+
+        with monkeypatch.context() as m:
+            m.setattr(StorageEngine, "executemany", executemany)
+            with pytest.raises(KeyboardInterrupt):
+                ids.insert_many("t", [{"id": 1}, {"id": 2}])
+        assert self.stored(ids) == [3]
+        assert not ids._e.conn.in_transaction
+
+    def test_inside_a_transaction_it_joins_the_callers(self):
+        from edb.core.database import Database
+
+        db = Database(":memory:")
+        db.sql.create_table(
+            TableSchema("t", [ColumnDefinition("id", ColumnType.INTEGER, primary_key=True)])
+        )
+        with pytest.raises(RuntimeError), db.transaction():
+            db.sql.insert_many("t", [{"id": 1}, {"id": 2}])
+            raise RuntimeError("abort")
+        assert db.sql.select("t").rows == []
+        with db.transaction():
+            db.sql.insert_many("t", [{"id": 1}, {"id": 2}])
+        assert [r["id"] for r in db.sql.select("t", order_by="id").rows] == [1, 2]
+        db.close()

@@ -71,6 +71,10 @@
   key order with the first row's column list, so `[{"a": 1, "b": 2}, {"b": 3, "a": 4}]` stored the
   second row as `a=3, b=4`. A row whose columns differ from the first row's now raises `ValueError`
   instead of binding values to the wrong columns.
+- `RelationalStore.insert_many()` writes every row or none. A row that failed (a constraint, a bad
+  value) left the rows before it written, because the engine commits each statement on its own
+  (#324). The rows now go in one transaction, rolled back on any error, an interrupt included; inside
+  `Database.transaction()` they join the caller's transaction, as before.
 - A KV value or document nested more than 100 levels deep is rejected with 422 instead of being
   stored and then failing every response with 500. Past about 300 levels FastAPI/Pydantic could not
   serialize the response, so the write succeeded and the value could never be read back; the 422
