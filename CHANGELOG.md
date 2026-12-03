@@ -42,6 +42,12 @@
   was added carries a `jti`, so only tokens from before then are affected. The same check also
   rejects a token whose `jti` or `sub` is not a non-empty string, or whose `iat` is not a plain
   integer, rather than passing the claim to the blacklist query.
+- `edb restore` checks the backup before it replaces anything. It copied any file over the database
+  and reported success, so a wrong `--source` (a text file, an empty or truncated download) destroyed
+  the database and its `-wal` (#314). The copy must now open as a SQLite database, pass
+  `PRAGMA quick_check` and contain at least one table; otherwise the command prints why and exits with
+  status 1, leaving the database untouched. A missing `--source` exits the same way instead of with a
+  `FileNotFoundError` traceback.
 - An admin can no longer change their own role: `PUT /admin/users/{user_id}/role` on yourself is
   rejected with 400 `Cannot change your own role`, as deactivating yourself already was. Before, the
   only admin could demote themselves and leave nobody able to manage users through the API.

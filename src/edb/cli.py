@@ -215,15 +215,51 @@ def _cmd_backup(args: argparse.Namespace) -> None:
     print(f"✅ Backup created: {args.dest}")
 
 
+def _restore_problem(path: str) -> str | None:
+    """Why the file at path cannot be restored, or None if it can.
+
+    It must open as a SQLite database, pass PRAGMA quick_check and hold at least
+    one table: an eDB database always does, while an empty file opens as an
+    empty database (eDB#314).
+    """
+    import sqlite3
+    from pathlib import Path
+
+    try:
+        conn = sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True)
+        try:
+            check = [row[0] for row in conn.execute("PRAGMA quick_check")]
+            tables = conn.execute("SELECT COUNT(*) FROM sqlite_master").fetchone()[0]
+        finally:
+            conn.close()
+    except sqlite3.DatabaseError as e:
+        return str(e)
+    if check != ["ok"]:
+        return "; ".join(check)
+    if tables == 0:
+        return "it contains no tables"
+    return None
+
+
 def _cmd_restore(args: argparse.Namespace) -> None:
     import os
     import shutil
 
+    # As in _cmd_backup(): a mistyped path must not end in a traceback.
+    if not os.path.isfile(args.source):
+        print(f"❌ No backup at {args.source}; nothing was restored.")
+        raise SystemExit(1)
     # Copy to a temporary file next to the target first: if the copy fails, the old
-    # database (including writes still in its -wal) is left untouched.
+    # database (including writes still in its -wal) is left untouched. The copy is
+    # checked before it replaces anything, so a file that is not a database (a
+    # wrong path, a truncated download) cannot destroy the current one (eDB#314).
     tmp_path = args.db + ".restore-tmp"
     try:
         shutil.copy2(args.source, tmp_path)
+        problem = _restore_problem(tmp_path)
+        if problem is not None:
+            print(f"❌ {args.source} is not a usable eDB backup ({problem}); nothing was restored.")
+            raise SystemExit(1)
         os.replace(tmp_path, args.db)
     finally:
         if os.path.exists(tmp_path):
