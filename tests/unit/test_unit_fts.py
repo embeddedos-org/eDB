@@ -274,9 +274,9 @@ class TestCreateIndexIsOneTransaction:
             cur = real_execute(self, sql, params)
             if "COLLATE NOCASE" in sql and first_creating.is_set():
                 # The second create's case check has run (and seen no clash).
-                cur = cur.fetchall()
+                rows = cur.fetchall()
                 second_checked.set()
-                return _Rows(cur)
+                return _Rows(rows)
             if sql.startswith("CREATE VIRTUAL TABLE") and not first_creating.is_set():
                 # Let the second create run its case check before this one is
                 # recorded, if it can. With the fix it waits for the write lock.
