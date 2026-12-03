@@ -10,8 +10,11 @@ source; tests_backup/test_fts.py (never collected — pyproject sets
 testpaths = ["tests"]) served as an oracle for intent only.
 """
 
+import threading
+
 import pytest
 
+from edb.core.engine import StorageEngine
 from edb.core.fts import FullTextSearch, SearchResult
 
 
@@ -203,3 +206,106 @@ class TestNamesDifferingOnlyInCase:
         with pytest.raises(ValueError, match="does not exist"):
             upper.delete_document("articles", "a1")
         assert self.found(upper) == ["a1"]
+
+    # A database written before eDB#307 can record both names for one table.
+    # Changing either would change both, so drop and delete refuse.
+    @pytest.fixture
+    def recorded_twice(self, upper):
+        upper._e.execute(
+            "INSERT INTO _fts_meta (index_name, fields) VALUES ('articles', '[\"title\"]')"
+        )
+        upper._e.commit()
+        return upper
+
+    @pytest.mark.parametrize("name", ["Articles", "articles"])
+    def test_drop_and_delete_refuse_names_recorded_for_one_table(self, recorded_twice, name):
+        with pytest.raises(ValueError, match="shares its table"):
+            recorded_twice.drop_index(name)
+        with pytest.raises(ValueError, match="shares its table"):
+            recorded_twice.delete_document(name, "a1")
+        assert recorded_twice.list_indexes() == ["Articles", "articles"]
+        assert self.found(recorded_twice) == ["a1"]
+
+    def test_removing_one_recorded_name_lets_the_other_be_dropped(self, recorded_twice):
+        recorded_twice._e.execute("DELETE FROM _fts_meta WHERE index_name = 'articles'")
+        recorded_twice._e.commit()
+        recorded_twice.drop_index("Articles")
+        assert recorded_twice.list_indexes() == []
+
+
+class _Rows:
+    """Rows already fetched, served like the cursor they came from."""
+
+    def __init__(self, rows):
+        self._rows = rows
+
+    def fetchone(self):
+        return self._rows[0] if self._rows else None
+
+
+# create_index() checks, creates and records in one write transaction (eDB#307).
+class TestCreateIndexIsOneTransaction:
+    def test_a_failed_create_leaves_no_table_behind(self, fts, monkeypatch):
+        real_execute = StorageEngine.execute
+
+        def execute(self, sql, params=()):
+            if sql.startswith("INSERT OR REPLACE INTO _fts_meta"):
+                raise RuntimeError("disk full")
+            return real_execute(self, sql, params)
+
+        with monkeypatch.context() as m:
+            m.setattr(StorageEngine, "execute", execute)
+            with pytest.raises(RuntimeError):
+                fts.create_index("articles", ["title"])
+        tables = fts._e.execute("SELECT name FROM sqlite_master WHERE name = '_fts_articles'")
+        assert tables.fetchall() == []
+        assert not fts._e.conn.in_transaction
+        # So the name is free for a different set of fields.
+        fts.create_index("articles", ["body"])
+        fts.index_document("articles", "1", {"body": "kept"})
+        assert [r.doc_id for r in fts.search("articles", "kept")] == ["1"]
+
+    def test_concurrent_creates_of_names_differing_in_case_record_one(self, tmp_path, monkeypatch):
+        fts = FullTextSearch(StorageEngine(str(tmp_path / "t.db")))
+        first_creating, second_started, second_checked = (threading.Event() for _ in range(3))
+        real_execute = StorageEngine.execute
+
+        def execute(self, sql, params=()):
+            cur = real_execute(self, sql, params)
+            if "COLLATE NOCASE" in sql and first_creating.is_set():
+                # The second create's case check has run (and seen no clash).
+                cur = cur.fetchall()
+                second_checked.set()
+                return _Rows(cur)
+            if sql.startswith("CREATE VIRTUAL TABLE") and not first_creating.is_set():
+                # Let the second create run its case check before this one is
+                # recorded, if it can. With the fix it waits for the write lock.
+                first_creating.set()
+                assert second_started.wait(timeout=5)
+                second_checked.wait(timeout=1)
+            return cur
+
+        monkeypatch.setattr(StorageEngine, "execute", execute)
+        outcome = {}
+
+        def create(name, started=None):
+            if started is not None:
+                started.set()
+            try:
+                fts.create_index(name, ["title"])
+                outcome[name] = "created"
+            except ValueError:
+                outcome[name] = "refused"
+            except Exception as e:
+                outcome[name] = repr(e)
+
+        first = threading.Thread(target=create, args=("Articles",))
+        first.start()
+        assert first_creating.wait(timeout=5)
+        second = threading.Thread(target=create, args=("articles", second_started))
+        second.start()
+        first.join(timeout=10)
+        second.join(timeout=10)
+        monkeypatch.undo()
+        assert outcome == {"Articles": "created", "articles": "refused"}
+        assert fts.list_indexes() == ["Articles"]

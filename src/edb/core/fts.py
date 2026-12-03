@@ -45,18 +45,31 @@ class FullTextSearch:
             if not isinstance(f, str) or not _FIELD_NAME.fullmatch(f):
                 raise ValueError(f"Invalid field name: {f!r}")
         tbl = self._table(name)
+        # The checks below, the CREATE and the metadata row are one write
+        # transaction: two calls at the same time with "Articles" and "articles"
+        # could otherwise both pass the case check, and a failure between the
+        # CREATE and the metadata row would leave a table no index owns
+        # (eDB#307). Inside a caller's transaction, that one is used.
+        if self._e.conn.in_transaction:
+            self._create_index(name, fields, tbl)
+            return
+        self._e.execute("BEGIN IMMEDIATE")
+        try:
+            self._create_index(name, fields, tbl)
+            self._e.execute("COMMIT")
+        except BaseException:
+            self._e.rollback()
+            raise
+
+    def _create_index(self, name: str, fields: list[str], tbl: str) -> None:
         # SQLite table names ignore case but index names do not, so "Articles"
         # and "articles" would share one _fts_ table, and dropping either would
         # delete the other's documents (eDB#307). Refuse a name that differs
         # from an existing index only in case.
-        clash = self._e.execute(
-            "SELECT index_name FROM _fts_meta WHERE index_name = ? COLLATE NOCASE"
-            " AND index_name != ?",
-            (name, name),
-        ).fetchone()
+        clash = self._case_variant(name)
         if clash is not None:
             raise ValueError(
-                f"Index '{name}' differs from existing index '{clash['index_name']}' "
+                f"Index '{name}' differs from existing index '{clash}' "
                 "only in case; index names are not case-sensitive"
             )
         # CREATE ... IF NOT EXISTS keeps the old columns, so recording new fields
@@ -78,7 +91,29 @@ class FullTextSearch:
             "INSERT OR REPLACE INTO _fts_meta (index_name, fields) VALUES (?, ?)",
             (name, json.dumps(fields)),
         )
-        self._e.commit()
+
+    def _case_variant(self, name: str) -> str | None:
+        """Another recorded index whose name differs from this one only in case."""
+        row = self._e.execute(
+            "SELECT index_name FROM _fts_meta WHERE index_name = ? COLLATE NOCASE"
+            " AND index_name != ?",
+            (name, name),
+        ).fetchone()
+        return None if row is None else str(row["index_name"])
+
+    def _check_owns_table(self, name: str) -> None:
+        """Refuse to change an index whose table another index name also maps to.
+
+        create_index() refuses such a name now, but a database written before
+        eDB#307 can record both "Articles" and "articles" for one table.
+        """
+        other = self._case_variant(name)
+        if other is not None:
+            raise ValueError(
+                f"Index '{name}' shares its table with index '{other}': the names "
+                "differ only in case, which eDB accepted before #307. Changing either "
+                "would change both; delete one of them from _fts_meta first"
+            )
 
     def _exists(self, name: str) -> bool:
         """Whether an index is recorded under exactly this name."""
@@ -136,6 +171,7 @@ class FullTextSearch:
         # reach the table of an index named "Articles" (eDB#307).
         if not self._exists(index):
             raise ValueError(f"Index '{index}' does not exist")
+        self._check_owns_table(index)
         cur = self._e.execute(f"DELETE FROM {tbl} WHERE doc_id = ?", (doc_id,))
         self._e.commit()
         return cur.rowcount > 0
@@ -146,6 +182,7 @@ class FullTextSearch:
         # an index named "Articles" (eDB#307). A missing index is still a no-op.
         if not self._exists(name):
             return
+        self._check_owns_table(name)
         self._e.execute(f"DROP TABLE IF EXISTS {tbl}")
         self._e.execute("DELETE FROM _fts_meta WHERE index_name = ?", (name,))
         self._e.commit()

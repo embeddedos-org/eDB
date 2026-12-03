@@ -208,7 +208,10 @@
   `create_index("articles", ...)` was accepted (#307). `create_index()` now refuses such a name with
   `ValueError`, and `drop_index()` and `delete_document()` act only on an index recorded under exactly
   the given name. `delete_document()` on an index that does not exist now raises `ValueError`, as
-  `index_document()` does, instead of `sqlite3.OperationalError`.
+  `index_document()` does, instead of `sqlite3.OperationalError`. Where a database already records
+  two such names for one table, `drop_index()` and `delete_document()` refuse both with `ValueError`
+  until one is removed from `_fts_meta`. `create_index()` runs in one write transaction, so two calls
+  at the same time cannot both pass the check, and a failed call leaves no table behind.
 
 ### Changed
 
