@@ -95,6 +95,24 @@ class TestCreateUser:
         with pytest.raises(ValueError, match="already exists"):
             make_user(manager)
 
+    def test_username_taken_after_the_check_raises_the_same_error(self, monkeypatch):
+        # Another request can create the name between the check and the INSERT
+        # (bcrypt runs in between); the UNIQUE constraint must then give the
+        # same "already exists" error, not sqlite3.IntegrityError (eDB#311).
+        m = make_manager()
+        make_user(m)
+        real_get_by_username = m.get_by_username
+        calls = []
+
+        def misses_the_first_time(username):
+            calls.append(username)
+            return None if len(calls) == 1 else real_get_by_username(username)
+
+        monkeypatch.setattr(m, "get_by_username", misses_the_first_time)
+        with pytest.raises(ValueError, match="already exists"):
+            make_user(m)
+        assert [u.username for u in m.list_users()] == ["alice"]
+
     def test_weak_password_rejected(self):
         manager = make_manager()
         with pytest.raises(ValueError, match="too weak"):
