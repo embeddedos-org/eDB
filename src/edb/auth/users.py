@@ -130,8 +130,10 @@ class UserManager:
             # check, so the route answers 409 either way. Any other constraint
             # failure keeps its own error.
             if self.get_by_username(user_data.username) is not None:
+                # %r: the username is anonymous input and may hold a newline,
+                # which %s would write as a second, forged log line.
                 logger.info(
-                    "Username '%s' was taken between the check and the insert (eDB#311).",
+                    "Username %r was taken between the check and the insert (eDB#311).",
                     user_data.username,
                 )
                 raise ValueError(f"Username '{user_data.username}' already exists") from e

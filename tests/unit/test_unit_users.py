@@ -122,6 +122,31 @@ class TestCreateUser:
         assert "between the check and the insert" in caplog.text
         assert [u.username for u in m.list_users()] == ["alice"]
 
+    def test_a_username_with_a_newline_is_logged_on_one_line(self, monkeypatch, caplog):
+        # Registration needs no login, so the username in the log line is
+        # anonymous input; a newline in it must not start a forged record.
+        name = "bob\nINFO edb.auth.users Admin 'root' created."
+        m = make_manager()
+        make_user(m, username=name)
+        real_get_by_username = m.get_by_username
+        calls = []
+
+        def misses_the_first_time(username):
+            calls.append(username)
+            return None if len(calls) == 1 else real_get_by_username(username)
+
+        monkeypatch.setattr(m, "get_by_username", misses_the_first_time)
+        with (
+            caplog.at_level(logging.INFO, logger="edb.auth.users"),
+            pytest.raises(ValueError, match="already exists"),
+        ):
+            make_user(m, username=name)
+        [message] = [
+            r.getMessage() for r in caplog.records if "between the check" in r.getMessage()
+        ]
+        assert "\n" not in message
+        assert repr(name) in message
+
     def test_another_constraint_failure_keeps_its_own_error(self, monkeypatch):
         # Only a taken username becomes "already exists"; any other
         # IntegrityError from the INSERT is raised as it is.
