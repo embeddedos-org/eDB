@@ -347,7 +347,9 @@ class TestBackupRestore:
 
     # A file that is not an eDB database must not replace the current one
     # (eDB#314): before, each of these was copied over it with "Database restored".
-    @pytest.mark.parametrize("kind", ["text", "empty", "truncated", "other_sqlite"])
+    @pytest.mark.parametrize(
+        "kind", ["text", "empty", "truncated", "other_sqlite", "corrupt_index"]
+    )
     def test_restore_from_a_file_that_is_not_a_database_fails_and_changes_nothing(
         self, monkeypatch, tmp_path, capsys, kind
     ):
@@ -365,6 +367,22 @@ class TestBackupRestore:
             conn.execute("CREATE TABLE places (url TEXT)")
             conn.commit()
             conn.close()
+        elif kind == "corrupt_index":
+            # Opens fine, but quick_check reports a damaged index page.
+            conn = sqlite3.connect(source)
+            conn.execute("CREATE TABLE _kv (key TEXT, value TEXT)")
+            conn.execute("CREATE INDEX kv_value ON _kv (value)")
+            conn.executemany(
+                "INSERT INTO _kv VALUES (?, ?)", [(str(i), "v" * 50) for i in range(500)]
+            )
+            conn.commit()
+            page_size = conn.execute("PRAGMA page_size").fetchone()[0]
+            conn.close()
+            data = bytearray(source.read_bytes())
+            # 0x0a starts an index leaf page; page 1 begins with the file header.
+            page = next(n for n in range(1, len(data) // page_size) if data[n * page_size] == 0x0A)
+            data[page * page_size : (page + 1) * page_size] = bytes(page_size)
+            source.write_bytes(bytes(data))
         else:
             backup = str(tmp_path / "full.db")
             db = Database(backup)
@@ -378,6 +396,8 @@ class TestBackupRestore:
         out = capsys.readouterr().out
         assert "not a usable eDB backup" in out
         assert "Database restored" not in out
+        # quick_check(1): one problem is enough, so the message stays one line.
+        assert out.count("\n") == 1
         self.assert_untouched(tmp_path, target)
 
 
@@ -427,6 +447,38 @@ class TestBackupRestore:
         restored = Database(target)
         assert restored.kv.get("k") == "backup value"
         restored.close()
+
+
+    def test_a_source_with_writes_in_its_wal_fails_and_changes_nothing(
+        self, monkeypatch, tmp_path, capsys
+    ):
+        # Only the main file is copied, so the writes in backup.db-wal would be lost.
+        from edb.core.database import Database
+
+        target = self.live_database_with_a_wal_only_write(tmp_path)
+        backup = str(tmp_path / "backup.db")
+        db = Database(backup)
+        db.kv.set("k", "backup value")
+        db.close()
+        (tmp_path / "backup.db-wal").write_bytes(b"not empty")
+        with pytest.raises(SystemExit) as exc:
+            run_cli(monkeypatch, ["restore", "--source", backup, "--db", target])
+        assert exc.value.code == 1
+        assert "a restore would lose" in capsys.readouterr().out
+        self.assert_untouched(tmp_path, target)
+
+    def test_a_target_folder_that_cannot_be_written_fails_with_a_message(
+        self, monkeypatch, tmp_path, capsys
+    ):
+        from edb.core.database import Database
+
+        backup = str(tmp_path / "backup.db")
+        Database(backup).close()
+        target = str(tmp_path / "missing_folder" / "live.db")
+        with pytest.raises(SystemExit) as exc:
+            run_cli(monkeypatch, ["restore", "--source", backup, "--db", target])
+        assert exc.value.code == 1
+        assert f"Could not write next to {target}" in capsys.readouterr().out
 
 
 class TestAdminCreate:
