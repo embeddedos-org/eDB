@@ -209,8 +209,10 @@
   `drop_index()` and `delete_document()` refuse a name that maps to another index's table, with
   `ValueError`. Where a database already records two such names for one table, `index_document()`,
   `search()`, `delete_document()` and `drop_index()` refuse both until one is removed from
-  `_fts_meta`. `create_index()` and `drop_index()` each run in one write transaction, so two calls at
-  the same time cannot both pass the check and a failed call leaves no table or row behind;
+  `_fts_meta`. `create_index()`, `drop_index()`, `delete_document()` and `index_document()` each run
+  in one write transaction (or in the caller's, inside `Database.transaction()`), so two creates at
+  the same time cannot both pass the check, a failed call leaves no table or row behind, and a failed
+  re-index keeps the previous document;
   `drop_index()` still removes a table that has no `_fts_meta` row. `delete_document()` on an index
   that does not exist now raises `ValueError`, as `index_document()` does, instead of
   `sqlite3.OperationalError`: a caller catching `sqlite3.OperationalError` there should catch

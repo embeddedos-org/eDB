@@ -305,6 +305,22 @@ class TestCreateIndexIsOneTransaction:
         assert articles.list_indexes() == ["articles"]
         assert [r.doc_id for r in articles.search("articles", "intact")] == ["1"]
 
+    def test_a_failed_reindex_keeps_the_previous_document(self, articles, monkeypatch):
+        articles.index_document("articles", "1", {"title": "original", "body": "text"})
+        real_execute = StorageEngine.execute
+
+        def execute(self, sql, params=()):
+            if sql.startswith("INSERT INTO _fts_articles"):
+                raise RuntimeError("disk full")
+            return real_execute(self, sql, params)
+
+        with monkeypatch.context() as m:
+            m.setattr(StorageEngine, "execute", execute)
+            with pytest.raises(RuntimeError):
+                articles.index_document("articles", "1", {"title": "replacement", "body": "text"})
+        assert [r.doc_id for r in articles.search("articles", "original")] == ["1"]
+        assert not articles._e.conn.in_transaction
+
     def test_concurrent_creates_of_names_differing_in_case_record_one(self, tmp_path, monkeypatch):
         fts = FullTextSearch(StorageEngine(str(tmp_path / "t.db")))
         first_creating, second_started, second_checked = (threading.Event() for _ in range(3))
@@ -349,3 +365,38 @@ class TestCreateIndexIsOneTransaction:
         monkeypatch.undo()
         assert outcome == {"Articles": "created", "articles": "refused"}
         assert fts.list_indexes() == ["Articles"]
+
+
+# Inside Database.transaction(), FTS writes run in the caller's transaction:
+# kept when it commits, undone when it rolls back.
+class TestInsideACallersTransaction:
+    @pytest.fixture
+    def db(self):
+        from edb.core.database import Database
+
+        db = Database(":memory:")
+        yield db
+        db.close()
+
+    def test_a_rolled_back_create_leaves_no_index(self, db):
+        with pytest.raises(RuntimeError), db.transaction():
+            db.fts.create_index("articles", ["title"])
+            raise RuntimeError("abort")
+        assert db.fts.list_indexes() == []
+        assert not db.engine.conn.in_transaction
+
+    def test_a_committed_block_keeps_index_and_document(self, db):
+        with db.transaction():
+            db.fts.create_index("articles", ["title"])
+            db.fts.index_document("articles", "1", {"title": "kept"})
+        assert [r.doc_id for r in db.fts.search("articles", "kept")] == ["1"]
+
+    def test_rolled_back_delete_and_drop_keep_the_document(self, db):
+        db.fts.create_index("articles", ["title"])
+        db.fts.index_document("articles", "1", {"title": "kept"})
+        with pytest.raises(RuntimeError), db.transaction():
+            assert db.fts.delete_document("articles", "1") is True
+            db.fts.drop_index("articles")
+            raise RuntimeError("abort")
+        assert [r.doc_id for r in db.fts.search("articles", "kept")] == ["1"]
+        assert not db.engine.conn.in_transaction

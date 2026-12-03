@@ -138,25 +138,27 @@ class FullTextSearch:
         return [r["index_name"] for r in rows]
 
     def index_document(self, index: str, doc_id: str, data: dict[str, Any]) -> None:
-        meta = self._e.execute(
-            "SELECT fields FROM _fts_meta WHERE index_name = ?", (index,)
-        ).fetchone()
-        if meta is None:
-            raise ValueError(f"Index '{index}' does not exist")
-        # Writing through "articles" must not replace a document of "Articles".
-        self._check_owns_table(index)
-        fields = json.loads(meta["fields"])
         tbl = self._table(index)
-        # Delete existing entry for this doc_id
-        self._e.execute(f"DELETE FROM {tbl} WHERE doc_id = ?", (doc_id,))
-        # A field that is missing or None is indexed as empty text. str(None)
-        # would store the word "None", which a search for "none" then matches.
-        vals = [doc_id] + [
-            "" if data.get(f) is None else str(data[f]) for f in fields
-        ]
-        placeholders = ", ".join(["?"] * len(vals))
-        self._e.execute(f"INSERT INTO {tbl} VALUES ({placeholders})", vals)
-        self._e.commit()
+
+        # The DELETE of the old entry and the INSERT of the new one are one
+        # transaction: a failed INSERT used to leave the document gone (eDB#307).
+        def replace() -> None:
+            meta = self._e.execute(
+                "SELECT fields FROM _fts_meta WHERE index_name = ?", (index,)
+            ).fetchone()
+            if meta is None:
+                raise ValueError(f"Index '{index}' does not exist")
+            # Writing through "articles" must not replace a document of "Articles".
+            self._check_owns_table(index)
+            fields = json.loads(meta["fields"])
+            self._e.execute(f"DELETE FROM {tbl} WHERE doc_id = ?", (doc_id,))
+            # A field that is missing or None is indexed as empty text. str(None)
+            # would store the word "None", which a search for "none" then matches.
+            vals = [doc_id] + ["" if data.get(f) is None else str(data[f]) for f in fields]
+            placeholders = ", ".join(["?"] * len(vals))
+            self._e.execute(f"INSERT INTO {tbl} VALUES ({placeholders})", vals)
+
+        self._write(replace)
 
     def search(self, index: str, query: str, limit: int = 20) -> list[SearchResult]:
         meta = self._e.execute(
@@ -184,12 +186,14 @@ class FullTextSearch:
 
     def delete_document(self, index: str, doc_id: str) -> bool:
         tbl = self._table(index)
-        # Only an index recorded under exactly this name: "articles" must not
-        # reach the table of an index named "Articles" (eDB#307).
-        if not self._exists(index):
-            raise ValueError(f"Index '{index}' does not exist")
 
         def delete() -> bool:
+            # Checked inside the transaction, so the index cannot be dropped
+            # between the check and the DELETE. Only an index recorded under
+            # exactly this name: "articles" must not reach the table of an index
+            # named "Articles" (eDB#307).
+            if not self._exists(index):
+                raise ValueError(f"Index '{index}' does not exist")
             self._check_owns_table(index)
             cur = self._e.execute(f"DELETE FROM {tbl} WHERE doc_id = ?", (doc_id,))
             return cur.rowcount > 0
