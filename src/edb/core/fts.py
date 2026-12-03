@@ -58,9 +58,16 @@ class FullTextSearch:
     def _write(self, work: Callable[[], _T]) -> _T:
         """Run work in one write transaction, or in the caller's if there is one.
 
-        BEGIN IMMEDIATE takes the write lock first, so checks made inside work
-        still hold when it writes. Rolled back on any exception, KeyboardInterrupt
-        included, so the connection is never left inside the transaction (eDB#267).
+        On its own transaction, BEGIN IMMEDIATE takes the write lock first, so
+        checks made inside work still hold when it writes. Rolled back on any
+        exception, KeyboardInterrupt included, so the connection is never left
+        inside the transaction (eDB#267).
+
+        Inside Database.transaction(), work runs in the caller's transaction,
+        which is deferred: it holds only what that transaction has taken, and a
+        concurrent conflicting write ends in sqlite3.OperationalError ("database
+        is locked") rather than in the check's ValueError. The caller's
+        transaction rolls the work back.
         """
         if self._e.conn.in_transaction:
             return work()
