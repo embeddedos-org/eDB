@@ -272,13 +272,13 @@ class TestNLQueryTranslator:
         # room for runner noise, still 4x below a quadratic regression.
         import time
 
-        # Each timed batch runs until it has taken BATCH_SECONDS, long enough to
+        # Each timed batch runs until it has taken batch_seconds, long enough to
         # clear the timer's resolution: healthy code takes microseconds a call,
         # so a single call was too fast to time and the growth check had to be
         # skipped on fast runners (eDB#300). A regression takes far longer than
         # that on its first call, so it stops after one call and costs no more
-        # than before. MAX_CALLS only guards against a runaway loop; healthy
-        # code reaches BATCH_SECONDS first (a few hundred calls).
+        # than before. max_calls only guards against a runaway loop; healthy
+        # code reaches batch_seconds first (a few hundred calls).
         batch_seconds = 1e-3
         max_calls = 500
 
