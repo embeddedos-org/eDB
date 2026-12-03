@@ -15,6 +15,7 @@ import sqlite3
 import pytest
 
 from edb.core.engine import StorageEngine
+from edb.core.json_limits import MAX_JSON_DEPTH
 from edb.core.models import ColumnDefinition, ColumnType, TableSchema
 from edb.core.relational import QueryResult, RelationalStore
 
@@ -285,8 +286,26 @@ class TestJsonValues:
         assert self.meta(items, 1) == '{"a": 2}'
 
     def test_a_non_finite_number_inside_is_refused(self, items):
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="NaN and Infinity are not valid JSON numbers"):
             items.insert("items", {"id": 1, "meta": {"x": float("nan")}})
+        assert items.select("items").rows == []
+
+    def test_a_bad_row_in_insert_many_writes_nothing(self, items):
+        # Every row is converted before executemany() runs, so a bad value in
+        # a later row stops the batch before the first one is written.
+        with pytest.raises(ValueError):
+            items.insert_many(
+                "items", [{"id": 1, "meta": {"ok": 1}}, {"id": 2, "meta": [float("inf")]}]
+            )
+        assert items.select("items").rows == []
+
+    def test_a_value_nested_too_deep_is_refused(self, items):
+        # The same limit the API and the query layer apply (MAX_JSON_DEPTH).
+        deep: list = []
+        for _ in range(MAX_JSON_DEPTH + 1):
+            deep = [deep]
+        with pytest.raises(ValueError, match="nested more than"):
+            items.insert("items", {"id": 1, "meta": deep})
         assert items.select("items").rows == []
 
     def test_a_tuple_is_stored_as_a_json_array(self, items):

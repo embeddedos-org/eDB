@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .engine import StorageEngine
+from .json_limits import check_json_value
 from .models import ColumnType, TableSchema
 
 _TYPE_MAP = {
@@ -83,13 +84,15 @@ def _column_value(value: Any) -> Any:
     with the driver's "Error binding parameter" (eDB#318). It is stored as JSON
     text, which is what a JSON column holds (it is created as TEXT) and what a
     caller had to pass before; reads return that text. A tuple is stored as a
-    JSON array, as json.dumps writes one. NaN and infinities are refused, as
-    they are not JSON, and so is a dict key that is not a string, which
-    json.dumps would otherwise turn into one (1 and "1" would then collide).
+    JSON array, as json.dumps writes one. The value gets the same checks as the
+    API and the query layer (check_json_value(): no NaN or infinities, at most
+    MAX_JSON_DEPTH levels deep), and a dict key that is not a string is refused,
+    as json.dumps would otherwise turn it into one (1 and "1" would collide).
     """
     if isinstance(value, (dict, list, tuple)):
+        check_json_value(value)
         _check_json_keys(value)
-        return json.dumps(value, allow_nan=False)
+        return json.dumps(value)
     return value
 
 
