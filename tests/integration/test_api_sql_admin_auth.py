@@ -165,6 +165,11 @@ class TestSQLExecuteInternalTables:
         # Nothing was read or changed: the audit log is all there and verifies.
         after = app_client.get("/admin/audit?limit=1000", headers=h).json()["logs"]
         assert {e["id"] for e in before} <= {e["id"] for e in after}
+        # The refusal itself is recorded.
+        refused = [e for e in after if e["action"] == "sql_execute_refused"]
+        assert [e["details"] for e in refused] == [
+            {"sql": sql, "reason": f"Table '{table}' is internal and cannot be accessed"}
+        ]
         assert app_client.get("/admin/audit/verify", headers=h).json()["valid"] is True
         rows = app_client.get("/sql/tables/items", headers=h).json()["rows"]
         assert [r["id"] for r in rows] == [1, 2]
@@ -181,6 +186,52 @@ class TestSQLExecuteInternalTables:
         resp = app_client.post("/sql/execute", json={"sql": sql}, headers=h)
         assert resp.status_code == 403
         assert resp.json()["detail"] == "Views and triggers cannot be created through /sql/execute"
+
+    def test_attach_is_refused_and_creates_no_file(self, app_client, h, tmp_path):
+        target = tmp_path / "other.db"
+        for sql in (f"ATTACH DATABASE '{target}' AS ext", "DETACH DATABASE main"):
+            resp = app_client.post("/sql/execute", json={"sql": sql}, headers=h)
+            assert resp.status_code == 403, sql
+            assert resp.json()["detail"] == "ATTACH and DETACH are not allowed through /sql/execute"
+        assert not target.exists()
+
+    @pytest.mark.parametrize(
+        "sql",
+        [
+            "PRAGMA foreign_keys = OFF",
+            "PRAGMA ignore_check_constraints = ON",
+            "PRAGMA synchronous = OFF",
+            "PRAGMA user_version = 3",
+            "PRAGMA main.writable_schema = 1",
+        ],
+    )
+    def test_setting_a_pragma_is_refused(self, app_client, h, sql):
+        resp = app_client.post("/sql/execute", json={"sql": sql}, headers=h)
+        assert resp.status_code == 403
+        assert resp.json()["detail"].endswith("cannot be set through /sql/execute")
+        # The connection's settings are unchanged for later requests.
+        resp = app_client.post("/sql/execute", json={"sql": "PRAGMA foreign_keys"}, headers=h)
+        assert resp.json()["rows"] == [{"foreign_keys": 1}]
+
+    @pytest.mark.parametrize(
+        "sql",
+        [
+            "PRAGMA table_info(items)",
+            "SELECT name FROM pragma_table_info('items')",
+            "PRAGMA index_list(items)",
+            "PRAGMA foreign_keys",
+        ],
+    )
+    def test_reading_a_pragma_still_works(self, app_client, h, items_table, sql):
+        assert app_client.post("/sql/execute", json={"sql": sql}, headers=h).status_code == 200
+
+    def test_an_existing_view_or_trigger_can_still_be_dropped(self, app_client, h, items_table):
+        # The way to remove one created before this check, or by the CLI.
+        engine = app_client.app.state.edb.database.engine
+        engine.execute("CREATE VIEW item_names AS SELECT name FROM items")
+        engine.execute("CREATE TRIGGER noop AFTER INSERT ON items BEGIN SELECT 1; END")
+        for sql in ("DROP VIEW item_names", "DROP TRIGGER noop"):
+            assert app_client.post("/sql/execute", json={"sql": sql}, headers=h).status_code == 200
 
     def test_writable_schema_is_refused(self, app_client, h):
         resp = app_client.post(
@@ -218,6 +269,47 @@ class TestSQLExecuteInternalTables:
         logs = app_client.get("/admin/audit?event_type=query", headers=h).json()["logs"]
         executed = [e for e in logs if e["action"] == "sql_execute"]
         assert executed[0]["details"]["sql"] == "SELECT name FROM items"
+
+
+class TestTableRoutesRefuseViews:
+    """A view could serve an internal table through the table routes (#278)."""
+
+    @pytest.fixture
+    def staff_view(self, app_client):
+        # Created as the edb sql CLI or an older release could, not over HTTP.
+        app_client.app.state.edb.database.engine.execute(
+            "CREATE VIEW staff AS SELECT username, password_hash FROM _edb_users"
+        )
+        return "staff"
+
+    @pytest.mark.parametrize(
+        "method, path, body",
+        [
+            ("GET", "/sql/tables/staff", None),
+            ("POST", "/sql/tables/staff/select", {}),
+            ("POST", "/sql/tables/staff/insert", {"data": {"username": "x"}}),
+            (
+                "PUT",
+                "/sql/tables/staff/update",
+                {"data": {"username": "x"}, "where": {"username": "admin"}},
+            ),
+            ("DELETE", "/sql/tables/staff/delete", {"where": {"username": "admin"}}),
+        ],
+    )
+    def test_a_view_is_refused(self, app_client, h, staff_view, method, path, body):
+        resp = app_client.request(method, path, json=body, headers=h)
+        assert resp.status_code == 403
+        assert resp.json()["detail"] == "'staff' is a view; the table routes serve tables only"
+        assert "password_hash" not in resp.text
+
+    def test_a_reader_cannot_read_hashes_through_a_view(self, app_client, reader, staff_view):
+        _, token = reader
+        resp = app_client.get("/sql/tables/staff", headers=_auth(token))
+        assert resp.status_code == 403
+        assert "password_hash" not in resp.text
+
+    def test_a_table_is_still_served(self, app_client, h, items_table):
+        assert app_client.get("/sql/tables/items", headers=h).status_code == 200
 
 
 class TestSQLTables:
