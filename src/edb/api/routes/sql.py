@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import asdict
 from typing import Annotated, Any, cast
 
@@ -67,15 +69,16 @@ _SCHEMA_TABLES = {"sqlite_master", "sqlite_schema", "sqlite_temp_master", "sqlit
 
 
 class _RawSQLGuard:
-    """SQLite authorizer for POST /sql/execute (eDB#278).
+    """SQLite authorizer for POST /sql/execute and the table routes (eDB#278).
 
     Refuses every read or write of an internal table (see
     _reject_internal_table()) however the statement names it: quoted, in
-    another case or in a subquery. Also refuses creating a view or trigger,
-    ATTACH and DETACH, and setting a pragma (see _READ_ONLY_PRAGMAS). Dropping
-    an existing view or trigger is allowed, so an admin can remove one created
-    before this check (eDB#278). SQLite calls it while preparing the
-    statement; ``refused`` keeps the reason for the 403.
+    another case, in a subquery or in the body of a trigger. Also refuses
+    creating a view or trigger, ATTACH, DETACH and VACUUM, and setting a pragma
+    (see _READ_ONLY_PRAGMAS). Dropping an existing view or trigger is allowed,
+    so an admin can remove one created before this check (eDB#278). SQLite
+    calls it while preparing each statement; ``refused`` keeps the reason for
+    the 403.
     """
 
     def __init__(self) -> None:
@@ -95,7 +98,9 @@ class _RawSQLGuard:
             return sqlite3.SQLITE_DENY
         if action in (sqlite3.SQLITE_ATTACH, sqlite3.SQLITE_DETACH):
             # ATTACH would open, or create, any file the server can reach.
-            self.refused = "ATTACH and DETACH are not allowed through /sql/execute"
+            # VACUUM attaches a temporary database and copies every table into
+            # it, eDB's included, so it arrives here too and is refused with it.
+            self.refused = "ATTACH, DETACH and VACUUM are not allowed through /sql/execute"
             return sqlite3.SQLITE_DENY
         if action == sqlite3.SQLITE_PRAGMA:
             name = (arg1 or "").lower()
@@ -120,6 +125,41 @@ class _RawSQLGuard:
             self.refused = f"Table '{table}' is internal and cannot be accessed"
             return sqlite3.SQLITE_DENY
         return sqlite3.SQLITE_OK
+
+
+@contextmanager
+def _guarded(state: AppState, guard: _RawSQLGuard) -> Iterator[None]:
+    """Run the block with ``guard`` as this connection's SQLite authorizer.
+
+    The table routes run their store call under it too (eDB#278): a trigger
+    created outside the API, by the edb sql CLI or an earlier release, runs its
+    statements on an ordinary insert, update or delete, and SQLite checks those
+    with the authorizer, so one that reaches an internal table is refused
+    without any trigger having to be found first. Keep audit writes outside
+    the block: the audit log is an internal table.
+    """
+    conn = state.database.engine.conn
+    conn.set_authorizer(guard)
+    try:
+        yield
+    finally:
+        conn.set_authorizer(None)
+
+
+def _table_route_error(
+    state: AppState, user: dict[str, Any], guard: _RawSQLGuard, table: str, error: Exception
+) -> HTTPException:
+    """The HTTP error for a failed table-route call: 403, audited, if refused."""
+    if guard.refused is None:
+        return HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(error))
+    state.audit.log(
+        event_type="query",
+        action="sql_table_refused",
+        user_id=user.get("sub"),
+        username=user.get("username"),
+        details={"table": table, "reason": guard.refused},
+    )
+    return HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=guard.refused)
 
 
 class SQLExecuteRequest(BaseModel):
@@ -167,12 +207,8 @@ def execute_sql(
     guard = _RawSQLGuard()
     try:
         params = tuple(request.params) if request.params else ()
-        conn = state.database.engine.conn
-        conn.set_authorizer(guard)
-        try:
+        with _guarded(state, guard):
             result = state.database.sql.execute_raw(request.sql, params)
-        finally:
-            conn.set_authorizer(None)
         if state.database.engine.conn.in_transaction:
             # A raw BEGIN/SAVEPOINT would leave this worker's connection in an
             # open transaction, silently swallowing every later commit on it.
@@ -251,12 +287,14 @@ def get_table_data(
     """Get data from a table."""
     _reject_internal_table(table_name)
     _reject_view(state, table_name)
+    guard = _RawSQLGuard()
     try:
-        result = state.database.sql.select(table_name, limit=limit, offset=offset)
+        with _guarded(state, guard):
+            result = state.database.sql.select(table_name, limit=limit, offset=offset)
         # select() always returns QueryResult; no hasattr fallback needed.
         return {"columns": result.columns, "rows": result.rows, "row_count": len(result.rows)}
     except Exception as e:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from e
+        raise _table_route_error(state, user, guard, table_name, e) from e
 
 
 @router.post("/tables/{table_name}/select")
@@ -269,18 +307,20 @@ def select_from_table(
     """Select rows from a table with filtering."""
     _reject_internal_table(table_name)
     _reject_view(state, table_name)
+    guard = _RawSQLGuard()
     try:
-        result = state.database.sql.select(
-            table=table_name,
-            columns=request.columns,
-            where=request.where,
-            order_by=request.order_by,
-            limit=request.limit,
-            offset=request.offset,
-        )
+        with _guarded(state, guard):
+            result = state.database.sql.select(
+                table=table_name,
+                columns=request.columns,
+                where=request.where,
+                order_by=request.order_by,
+                limit=request.limit,
+                offset=request.offset,
+            )
         return {"columns": result.columns, "rows": result.rows, "row_count": len(result.rows)}
     except Exception as e:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from e
+        raise _table_route_error(state, user, guard, table_name, e) from e
 
 
 @router.post("/tables/{table_name}/insert")
@@ -293,8 +333,10 @@ def insert_into_table(
     """Insert a row into a table."""
     _reject_internal_table(table_name)
     _reject_view(state, table_name)
+    guard = _RawSQLGuard()
     try:
-        result = state.database.sql.insert(table_name, request.data)
+        with _guarded(state, guard):
+            result = state.database.sql.insert(table_name, request.data)
         state.audit.log(
             event_type="query",
             action="sql_insert",
@@ -303,7 +345,7 @@ def insert_into_table(
         )
         return {"last_row_id": result.last_row_id, "affected_rows": 1}
     except Exception as e:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from e
+        raise _table_route_error(state, user, guard, table_name, e) from e
 
 
 @router.put("/tables/{table_name}/update")
@@ -316,8 +358,10 @@ def update_table(
     """Update rows in a table."""
     _reject_internal_table(table_name)
     _reject_view(state, table_name)
+    guard = _RawSQLGuard()
     try:
-        result = state.database.sql.update(table_name, request.data, request.where)
+        with _guarded(state, guard):
+            result = state.database.sql.update(table_name, request.data, request.where)
         state.audit.log(
             event_type="query",
             action="sql_update",
@@ -326,7 +370,7 @@ def update_table(
         )
         return {"affected_rows": result.affected_rows}
     except Exception as e:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from e
+        raise _table_route_error(state, user, guard, table_name, e) from e
 
 
 @router.delete("/tables/{table_name}/delete")
@@ -339,8 +383,10 @@ def delete_from_table(
     """Delete rows from a table."""
     _reject_internal_table(table_name)
     _reject_view(state, table_name)
+    guard = _RawSQLGuard()
     try:
-        result = state.database.sql.delete(table_name, request.where)
+        with _guarded(state, guard):
+            result = state.database.sql.delete(table_name, request.where)
         state.audit.log(
             event_type="query",
             action="sql_delete",
@@ -349,7 +395,7 @@ def delete_from_table(
         )
         return {"affected_rows": result.affected_rows}
     except Exception as e:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from e
+        raise _table_route_error(state, user, guard, table_name, e) from e
 
 
 def _reject_internal_table(table_name: str) -> None:

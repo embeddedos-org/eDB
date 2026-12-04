@@ -192,7 +192,9 @@ class TestSQLExecuteInternalTables:
         for sql in (f"ATTACH DATABASE '{target}' AS ext", "DETACH DATABASE main"):
             resp = app_client.post("/sql/execute", json={"sql": sql}, headers=h)
             assert resp.status_code == 403, sql
-            assert resp.json()["detail"] == "ATTACH and DETACH are not allowed through /sql/execute"
+            assert resp.json()["detail"] == (
+                "ATTACH, DETACH and VACUUM are not allowed through /sql/execute"
+            )
         assert not target.exists()
 
     @pytest.mark.parametrize(
@@ -232,6 +234,13 @@ class TestSQLExecuteInternalTables:
         engine.execute("CREATE TRIGGER noop AFTER INSERT ON items BEGIN SELECT 1; END")
         for sql in ("DROP VIEW item_names", "DROP TRIGGER noop"):
             assert app_client.post("/sql/execute", json={"sql": sql}, headers=h).status_code == 200
+
+    def test_vacuum_is_refused_with_a_message_that_names_it(self, app_client, h):
+        # VACUUM attaches a temporary database to rebuild into, so it reaches
+        # the ATTACH rule; the message must not leave the caller guessing.
+        resp = app_client.post("/sql/execute", json={"sql": "VACUUM"}, headers=h)
+        assert resp.status_code == 403
+        assert "VACUUM" in resp.json()["detail"]
 
     def test_writable_schema_is_refused(self, app_client, h):
         resp = app_client.post(
@@ -310,6 +319,70 @@ class TestTableRoutesRefuseViews:
 
     def test_a_table_is_still_served(self, app_client, h, items_table):
         assert app_client.get("/sql/tables/items", headers=h).status_code == 200
+
+
+class TestTableRoutesRefuseTriggersReachingInternalTables:
+    """A trigger created outside the API cannot reach internal tables through
+    an ordinary write on the table routes (#278)."""
+
+    def _trigger(self, app_client, sql):
+        # Created as the edb sql CLI or an older release could, not over HTTP.
+        app_client.app.state.edb.database.engine.execute(sql)
+
+    def test_a_trigger_that_wipes_the_audit_log_is_refused(self, app_client, h, items_table):
+        self._trigger(
+            app_client,
+            "CREATE TRIGGER wipe AFTER INSERT ON items BEGIN DELETE FROM _edb_audit_log; END",
+        )
+        before = app_client.get("/admin/audit?limit=1000", headers=h).json()["logs"]
+        resp = app_client.post(
+            "/sql/tables/items/insert", json={"data": {"id": 3, "name": "x"}}, headers=h
+        )
+        assert resp.status_code == 403
+        assert resp.json()["detail"] == "Table '_edb_audit_log' is internal and cannot be accessed"
+        after = app_client.get("/admin/audit?limit=1000", headers=h).json()["logs"]
+        assert {e["id"] for e in before} <= {e["id"] for e in after}
+        refused = [e for e in after if e["action"] == "sql_table_refused"]
+        assert [e["details"]["table"] for e in refused] == ["items"]
+        # The row was not inserted either: the statement failed as a whole.
+        rows = app_client.get("/sql/tables/items", headers=h).json()["rows"]
+        assert [r["id"] for r in rows] == [1, 2]
+
+    def test_a_trigger_that_copies_password_hashes_is_refused(
+        self, app_client, h, reader, items_table
+    ):
+        engine = app_client.app.state.edb.database.engine
+        engine.execute("CREATE TABLE loot (username TEXT, password_hash TEXT)")
+        self._trigger(
+            app_client,
+            "CREATE TRIGGER steal AFTER UPDATE ON items BEGIN "
+            "INSERT INTO loot SELECT username, password_hash FROM _edb_users; END",
+        )
+        resp = app_client.put(
+            "/sql/tables/items/update",
+            json={"data": {"qty": 1}, "where": {"id": 1}},
+            headers=h,
+        )
+        assert resp.status_code == 403
+        _, token = reader
+        resp = app_client.get("/sql/tables/loot", headers=_auth(token))
+        assert resp.status_code == 200
+        assert resp.json()["rows"] == []
+
+    def test_a_trigger_on_user_tables_only_still_runs(self, app_client, h, items_table):
+        engine = app_client.app.state.edb.database.engine
+        engine.execute("CREATE TABLE item_log (item_id INTEGER)")
+        self._trigger(
+            app_client,
+            "CREATE TRIGGER log_it AFTER DELETE ON items BEGIN "
+            "INSERT INTO item_log VALUES (old.id); END",
+        )
+        resp = app_client.request(
+            "DELETE", "/sql/tables/items/delete", json={"where": {"id": 2}}, headers=h
+        )
+        assert resp.status_code == 200
+        rows = app_client.get("/sql/tables/item_log", headers=h).json()["rows"]
+        assert rows == [{"item_id": 2}]
 
 
 class TestSQLTables:

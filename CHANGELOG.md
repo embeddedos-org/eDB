@@ -210,13 +210,16 @@
   do (#278): an admin token could read every password hash (`SELECT password_hash FROM _edb_users`)
   or delete the audit log. A SQLite authorizer checks each table a statement reaches, however it is
   named. The route also refuses creating views and triggers (they would run later without the
-  check), `ATTACH` and `DETACH`, and setting pragmas (schema lookups such as `table_info` still
-  work); dropping an existing view or trigger is allowed. Each refusal is written to the audit log
-  as `sql_execute_refused`, and `sql_execute` entries log the statement with surrounding whitespace
-  removed. The table routes (`GET /sql/tables/{table_name}` and the `select`, `insert`, `update` and
-  `delete` routes) refuse a view with 403, so a view over an internal table created by the `edb sql`
-  CLI or an earlier release cannot serve it. Views created that way can no longer be read through
-  them.
+  check), `ATTACH` and `DETACH`, `VACUUM` (which attaches a database to rebuild into; it returned 200
+  before), and setting pragmas (schema lookups such as `table_info` still work); dropping an existing
+  view or trigger is allowed. Each refusal is written to the audit log as `sql_execute_refused`, and
+  `sql_execute` entries log the statement with surrounding whitespace removed. The table routes
+  (`GET /sql/tables/{table_name}` and the `select`, `insert`, `update` and `delete` routes) refuse a
+  view with 403, so a view over an internal table created by the `edb sql` CLI or an earlier release
+  cannot serve it; views created that way can no longer be read through them. The table routes also
+  run under the same check, so a trigger created that way that reaches an internal table (deleting
+  audit entries, copying password hashes) makes the write fail with 403, audited as
+  `sql_table_refused`, instead of running.
 - `StorageEngine.close()` (and `Database.close()`) closes the connections of every thread, not only
   the calling thread's. A thread that uses the engine afterwards opens a new connection; for
   `:memory:` that is a new, empty database.
