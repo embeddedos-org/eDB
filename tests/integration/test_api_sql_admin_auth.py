@@ -136,6 +136,90 @@ class TestSQLExecute:
         assert resp.status_code == 200
 
 
+class TestSQLExecuteInternalTables:
+    """POST /sql/execute refuses eDB's and SQLite's own tables, as the other SQL routes do (#278)."""
+
+    @pytest.mark.parametrize(
+        "sql, table",
+        [
+            ("SELECT username, password_hash FROM _edb_users", "_edb_users"),
+            ('SELECT * FROM "_EDB_USERS"', "_edb_users"),
+            ("SELECT * FROM main._edb_users", "_edb_users"),
+            (
+                "SELECT name FROM items WHERE name IN (SELECT username FROM _edb_users)",
+                "_edb_users",
+            ),
+            ("WITH u AS (SELECT * FROM _edb_users) SELECT count(*) FROM u", "_edb_users"),
+            ("INSERT INTO items (id, name) SELECT 99, password_hash FROM _edb_users", "_edb_users"),
+            ("DELETE FROM _edb_audit_log", "_edb_audit_log"),
+            ("UPDATE sqlite_sequence SET seq = 0 WHERE name = '_edb_audit_log'", "sqlite_sequence"),
+            ("SELECT * FROM sqlite_sequence", "sqlite_sequence"),
+            ("ALTER TABLE _edb_audit_log RENAME TO old_log", "_edb_audit_log"),
+        ],
+    )
+    def test_an_internal_table_is_refused(self, app_client, h, items_table, sql, table):
+        before = app_client.get("/admin/audit?limit=1000", headers=h).json()["logs"]
+        resp = app_client.post("/sql/execute", json={"sql": sql}, headers=h)
+        assert resp.status_code == 403
+        assert resp.json()["detail"] == f"Table '{table}' is internal and cannot be accessed"
+        # Nothing was read or changed: the audit log is all there and verifies.
+        after = app_client.get("/admin/audit?limit=1000", headers=h).json()["logs"]
+        assert {e["id"] for e in before} <= {e["id"] for e in after}
+        assert app_client.get("/admin/audit/verify", headers=h).json()["valid"] is True
+        rows = app_client.get("/sql/tables/items", headers=h).json()["rows"]
+        assert [r["id"] for r in rows] == [1, 2]
+
+    @pytest.mark.parametrize(
+        "sql",
+        [
+            "CREATE VIEW leak AS SELECT * FROM _edb_users",
+            "CREATE VIEW item_names AS SELECT name FROM items",
+            "CREATE TRIGGER wipe AFTER INSERT ON items BEGIN DELETE FROM _edb_audit_log; END",
+        ],
+    )
+    def test_creating_a_view_or_trigger_is_refused(self, app_client, h, items_table, sql):
+        resp = app_client.post("/sql/execute", json={"sql": sql}, headers=h)
+        assert resp.status_code == 403
+        assert resp.json()["detail"] == "Views and triggers cannot be created through /sql/execute"
+
+    def test_writable_schema_is_refused(self, app_client, h):
+        resp = app_client.post(
+            "/sql/execute", json={"sql": "PRAGMA writable_schema = ON"}, headers=h
+        )
+        assert resp.status_code == 403
+
+    @pytest.mark.parametrize(
+        "sql",
+        [
+            "CREATE TABLE notes (id INTEGER PRIMARY KEY AUTOINCREMENT, body TEXT)",
+            "SELECT name FROM sqlite_master WHERE type = 'table'",
+            "SELECT * FROM items",
+        ],
+    )
+    def test_user_tables_and_the_schema_are_still_reachable(self, app_client, h, items_table, sql):
+        assert app_client.post("/sql/execute", json={"sql": sql}, headers=h).status_code == 200
+
+    def test_a_table_of_ones_own_keeps_working(self, app_client, h):
+        for sql in (
+            "CREATE TABLE notes (id INTEGER PRIMARY KEY AUTOINCREMENT, body TEXT)",
+            "INSERT INTO notes (body) VALUES ('a')",
+            "CREATE INDEX notes_body ON notes (body)",
+            "UPDATE notes SET body = 'b'",
+            "DROP TABLE notes",
+        ):
+            resp = app_client.post("/sql/execute", json={"sql": sql}, headers=h)
+            assert resp.status_code == 200, (sql, resp.json())
+
+    def test_the_audit_entry_holds_the_statement_after_leading_spaces(
+        self, app_client, h, items_table
+    ):
+        sql = " " * 220 + "SELECT name FROM items"
+        assert app_client.post("/sql/execute", json={"sql": sql}, headers=h).status_code == 200
+        logs = app_client.get("/admin/audit?event_type=query", headers=h).json()["logs"]
+        executed = [e for e in logs if e["action"] == "sql_execute"]
+        assert executed[0]["details"]["sql"] == "SELECT name FROM items"
+
+
 class TestSQLTables:
     def test_create_table_invalid_column_returns_400(self, app_client, h):
         resp = app_client.post(

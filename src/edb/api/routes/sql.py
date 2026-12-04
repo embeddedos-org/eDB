@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sqlite3
 from dataclasses import asdict
 from typing import Annotated, Any, cast
 
@@ -17,6 +18,79 @@ from edb.api.validation import FiniteJSONObject, PageLimit, PageOffset
 from edb.auth.models import Permission
 
 router = APIRouter()
+
+# For each SQLite authorizer action that names a table, which of its two
+# arguments holds the table's name.
+_TABLE_ARGUMENT = {
+    sqlite3.SQLITE_READ: 0,
+    sqlite3.SQLITE_INSERT: 0,
+    sqlite3.SQLITE_UPDATE: 0,
+    sqlite3.SQLITE_DELETE: 0,
+    sqlite3.SQLITE_CREATE_TABLE: 0,
+    sqlite3.SQLITE_CREATE_TEMP_TABLE: 0,
+    sqlite3.SQLITE_DROP_TABLE: 0,
+    sqlite3.SQLITE_DROP_TEMP_TABLE: 0,
+    sqlite3.SQLITE_ANALYZE: 0,
+    sqlite3.SQLITE_CREATE_INDEX: 1,
+    sqlite3.SQLITE_CREATE_TEMP_INDEX: 1,
+    sqlite3.SQLITE_DROP_INDEX: 1,
+    sqlite3.SQLITE_DROP_TEMP_INDEX: 1,
+    sqlite3.SQLITE_ALTER_TABLE: 1,
+}
+# A view or trigger runs later, through routes that do not check what it reads
+# or writes, so it could reach an internal table this check refuses.
+_VIEW_OR_TRIGGER = {
+    sqlite3.SQLITE_CREATE_VIEW,
+    sqlite3.SQLITE_CREATE_TEMP_VIEW,
+    sqlite3.SQLITE_CREATE_TRIGGER,
+    sqlite3.SQLITE_CREATE_TEMP_TRIGGER,
+}
+# SQLite writes its schema table itself for every CREATE, DROP and ALTER, and
+# reading it shows names and definitions only, never rows.
+_SCHEMA_TABLES = {"sqlite_master", "sqlite_schema", "sqlite_temp_master", "sqlite_temp_schema"}
+
+
+class _RawSQLGuard:
+    """SQLite authorizer for POST /sql/execute (eDB#278).
+
+    Refuses every read or write of an internal table (see
+    _reject_internal_table()) however the statement names it: quoted, in
+    another case or in a subquery. Also refuses creating a view or trigger and
+    turning on writable_schema. SQLite calls it while preparing the statement;
+    ``refused`` keeps the reason for the 403.
+    """
+
+    def __init__(self) -> None:
+        self.refused: str | None = None
+        self._dropping_a_user_table = False
+
+    def __call__(
+        self, action: int, arg1: str | None, arg2: str | None, db: str | None, trigger: str | None
+    ) -> int:
+        if action in _VIEW_OR_TRIGGER:
+            self.refused = "Views and triggers cannot be created through /sql/execute"
+            return sqlite3.SQLITE_DENY
+        if action == sqlite3.SQLITE_PRAGMA and (arg1 or "").lower() == "writable_schema":
+            self.refused = "PRAGMA writable_schema is not allowed through /sql/execute"
+            return sqlite3.SQLITE_DENY
+        index = _TABLE_ARGUMENT.get(action)
+        table = None if index is None else (arg1, arg2)[index]
+        if table is None or table.lower() in _SCHEMA_TABLES:
+            return sqlite3.SQLITE_OK
+        if action == sqlite3.SQLITE_DROP_TABLE and not _is_internal_table(table):
+            self._dropping_a_user_table = True
+        if (
+            action in (sqlite3.SQLITE_READ, sqlite3.SQLITE_DELETE)
+            and table.lower() == "sqlite_sequence"
+            and self._dropping_a_user_table
+        ):
+            # Dropping an AUTOINCREMENT table makes SQLite find and delete its
+            # counter there.
+            return sqlite3.SQLITE_OK
+        if _is_internal_table(table):
+            self.refused = f"Table '{table}' is internal and cannot be accessed"
+            return sqlite3.SQLITE_DENY
+        return sqlite3.SQLITE_OK
 
 
 class SQLExecuteRequest(BaseModel):
@@ -61,9 +135,15 @@ def execute_sql(
     if warnings:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=warnings)
 
+    guard = _RawSQLGuard()
     try:
         params = tuple(request.params) if request.params else ()
-        result = state.database.sql.execute_raw(request.sql, params)
+        conn = state.database.engine.conn
+        conn.set_authorizer(guard)
+        try:
+            result = state.database.sql.execute_raw(request.sql, params)
+        finally:
+            conn.set_authorizer(None)
         if state.database.engine.conn.in_transaction:
             # A raw BEGIN/SAVEPOINT would leave this worker's connection in an
             # open transaction, silently swallowing every later commit on it.
@@ -74,12 +154,16 @@ def execute_sql(
             action="sql_execute",
             user_id=user.get("sub"),
             username=user.get("username"),
-            details={"sql": request.sql[:200]},
+            # Stripped first, so leading spaces cannot push the statement out
+            # of the 200 characters kept (eDB#278).
+            details={"sql": request.sql.strip()[:200]},
         )
         # QueryResult is a plain dataclass (not pydantic), so serialize
         # with dataclasses.asdict.
         return cast(dict[str, Any], asdict(result))
     except Exception as e:
+        if guard.refused is not None:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=guard.refused) from e
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from e
 
 
@@ -234,8 +318,13 @@ def _reject_internal_table(table_name: str) -> None:
     the audit log's AUTOINCREMENT) are internal too. Called before each route's
     try block, whose blanket except would otherwise turn this 403 into a 400.
     """
-    if table_name.startswith("_") or table_name.lower().startswith("sqlite_"):
+    if _is_internal_table(table_name):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=f"Table '{table_name}' is internal and cannot be accessed",
         )
+
+
+def _is_internal_table(table_name: str) -> bool:
+    """True for eDB's tables (a leading "_") and SQLite's ("sqlite_...")."""
+    return table_name.startswith("_") or table_name.lower().startswith("sqlite_")
