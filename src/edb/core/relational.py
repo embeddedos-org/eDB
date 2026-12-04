@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import math
 import re
+import sqlite3
 import uuid
+from contextlib import suppress
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -221,8 +223,8 @@ class RelationalStore:
         # is locked" when another writer holds the lock.
         if not rows:
             return QueryResult()
-        _ident(table)
-        _check_insert_many_rows(rows)
+        table = _ident(table)
+        keys = _check_insert_many_rows(rows)
         if self._e.conn.in_transaction:
             # The savepoint name is a fixed prefix and a fresh UUID, never
             # input, so the raw-query rule is suppressed on these statements,
@@ -232,14 +234,17 @@ class RelationalStore:
                 f"SAVEPOINT {savepoint}"
             )
             try:
-                result = self._insert_many(table, rows)
+                result = self._insert_many(table, rows, keys)
             except BaseException:
-                self._e.execute(  # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query
-                    f"ROLLBACK TO SAVEPOINT {savepoint}"
-                )
-                self._e.execute(  # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query
-                    f"RELEASE SAVEPOINT {savepoint}"
-                )
+                # Best effort: if undoing the batch fails too, the caller still
+                # gets the error that failed it, not this one.
+                with suppress(sqlite3.Error):
+                    self._e.execute(  # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query
+                        f"ROLLBACK TO SAVEPOINT {savepoint}"
+                    )
+                    self._e.execute(  # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query
+                        f"RELEASE SAVEPOINT {savepoint}"
+                    )
                 raise
             self._e.execute(  # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query
                 f"RELEASE SAVEPOINT {savepoint}"
@@ -249,7 +254,7 @@ class RelationalStore:
             # Inside the try, so an interrupt that lands just after BEGIN
             # still rolls back.
             self._e.execute("BEGIN IMMEDIATE")
-            result = self._insert_many(table, rows)
+            result = self._insert_many(table, rows, keys)
             self._e.execute("COMMIT")
         except BaseException:
             # BaseException, so an interrupt does not leave the connection in
@@ -259,13 +264,12 @@ class RelationalStore:
             raise
         return result
 
-    def _insert_many(self, table: str, rows: list[dict[str, Any]]) -> QueryResult:
-        # Inside a transaction, the commit() below does nothing: the caller commits.
+    def _insert_many(self, table: str, rows: list[dict[str, Any]], keys: list[str]) -> QueryResult:
+        # insert_many() has checked table, rows and keys. Inside a transaction,
+        # the commit() below does nothing: the caller commits.
         if not rows:
             return QueryResult()
-        table = _ident(table)
-        keys = _check_insert_many_rows(rows)
-        cols = ", ".join(_ident(k) for k in keys)
+        cols = ", ".join(keys)
         placeholders = ", ".join(["?"] * len(keys))
         # Bind each row's values in the column order of the first row, not
         # in the row's own dict order, so {"b": .., "a": ..} lands in a and b.

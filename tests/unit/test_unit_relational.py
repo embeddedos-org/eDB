@@ -544,6 +544,58 @@ class TestInsertManyIsOneTransaction:
         assert [r["id"] for r in db.sql.select("t", order_by="id").rows] == [3, 10, 11]
         db.close()
 
+    def test_an_interrupted_batch_is_undone_inside_the_callers_transaction(self, monkeypatch):
+        from edb.core.database import Database
+
+        db = Database(":memory:")
+        db.sql.create_table(
+            TableSchema("t", [ColumnDefinition("id", ColumnType.INTEGER, primary_key=True)])
+        )
+        db.sql.insert("t", {"id": 3})
+        real_executemany = StorageEngine.executemany
+
+        def executemany(self, sql, params_seq):
+            real_executemany(self, sql, params_seq[:1])
+            raise KeyboardInterrupt
+
+        with db.transaction():
+            db.sql.insert("t", {"id": 10})
+            with monkeypatch.context() as m:
+                m.setattr(StorageEngine, "executemany", executemany)
+                with pytest.raises(KeyboardInterrupt):
+                    db.sql.insert_many("t", [{"id": 1}, {"id": 2}])
+            db.sql.insert("t", {"id": 11})
+        assert [r["id"] for r in db.sql.select("t", order_by="id").rows] == [3, 10, 11]
+        assert not db.engine.conn.in_transaction
+        db.close()
+
+    def test_a_failure_while_undoing_the_batch_does_not_hide_its_error(self, monkeypatch):
+        from edb.core.database import Database
+
+        db = Database(":memory:")
+        db.sql.create_table(
+            TableSchema("t", [ColumnDefinition("id", ColumnType.INTEGER, primary_key=True)])
+        )
+        db.sql.insert("t", {"id": 3})
+        real_execute = StorageEngine.execute
+
+        def execute(self, sql, params=()):
+            if sql.startswith("ROLLBACK TO SAVEPOINT"):
+                raise sqlite3.OperationalError("simulated: cannot roll back")
+            return real_execute(self, sql, params)
+
+        # The caller sees the IntegrityError that failed the batch, and its
+        # transaction is rolled back as usual.
+        with (
+            pytest.raises(sqlite3.IntegrityError),
+            db.transaction(),
+            monkeypatch.context() as m,
+        ):
+            m.setattr(StorageEngine, "execute", execute)
+            db.sql.insert_many("t", [{"id": 1}, {"id": 3}])
+        assert [r["id"] for r in db.sql.select("t").rows] == [3]
+        db.close()
+
     def test_an_empty_batch_does_not_wait_for_the_write_lock(self, tmp_path):
         path = str(tmp_path / "t.db")
         store = RelationalStore(StorageEngine(path))
