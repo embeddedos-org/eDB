@@ -103,6 +103,29 @@ class TestNLQueryTranslator:
         r = self.t.translate("insert name=Ada into users")
         assert r.translated_query["data"] == {"name": "Ada"}
 
+    @pytest.mark.parametrize(
+        ("query", "expected"),
+        [
+            ("insert name='Ada Lovelace' into users", {"name": "Ada Lovelace"}),
+            ('insert name="Ada Lovelace" into users', {"name": "Ada Lovelace"}),
+            ("add name='Ada Lovelace', age=36 into users", {"name": "Ada Lovelace", "age": "36"}),
+            ('add note="a, b",tag=x into notes', {"note": "a, b", "tag": "x"}),
+            ("insert city = 'New  York' into places", {"city": "New  York"}),
+            ("insert name='' into users", {"name": ""}),
+            # Unquoted and half-quoted values parse as before.
+            ("insert name=ada into users", {"name": "ada"}),
+            ("insert name='ada into users", {"name": "ada"}),
+            ("insert name=ada' into users", {"name": "ada"}),
+        ],
+    )
+    def test_insert_keeps_whole_quoted_value(self, query, expected):
+        # A quoted value used to stop at its first space or comma, so
+        # name='Ada Lovelace' inserted just "Ada" with no error.
+        r = self.t.translate(query)
+        assert r.error is None
+        assert r.translated_query["action"] == "insert"
+        assert r.translated_query["data"] == expected
+
     def test_delete_where_keeps_case_of_value(self):
         r = self.t.translate("Delete from users where name='Ada'")
         assert r.translated_query["where"] == {"name": "Ada"}

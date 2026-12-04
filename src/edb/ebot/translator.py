@@ -79,6 +79,16 @@ def _insert_table(text: str, pos: int) -> str | None:
         if table is not None:
             return table.group(0)
     return None
+
+
+# One key=value pair of insert data. The value is either wrapped in matching
+# quotes, taken whole (spaces and commas included), or a bare run that stops at
+# a space, comma or quote. Each alternative starts with a different character
+# class, and none of them can overlap the `\s*` in front of it, so a pair is
+# matched in one way only and the scan stays linear.
+_DATA_PAIR = re.compile(r"(\w+)\s*=\s*(?:'([^'\n]*)'|\"([^\"\n]*)\"|['\"]?([^,'\"\s]+)['\"]?)")
+
+
 _DELETE_HEAD = re.compile(
     r"(?:delete|remove)\s+(?:from\s+)?(\w+)\s+where\s+(\w+)\s*=", re.IGNORECASE
 )
@@ -323,8 +333,14 @@ class NLQueryTranslator:
         )
 
     def _parse_simple_data(self, data_str: str) -> dict[str, str] | None:
-        """Parse simple key=value pairs from a string."""
-        pairs = re.findall(r"(\w+)\s*=\s*['\"]?([^,'\"\s]+)['\"]?", data_str)
-        if pairs:
-            return dict(pairs)
-        return None
+        """Parse simple key=value pairs from a string.
+
+        A value wrapped in matching quotes is taken whole, so
+        ``name='Ada Lovelace'`` keeps its space and ``note="a, b"`` its comma.
+        An unquoted value ends at the first space, comma or quote.
+        """
+        data: dict[str, str] = {}
+        for m in _DATA_PAIR.finditer(data_str):
+            value = next(v for v in m.group(2, 3, 4) if v is not None)
+            data[m.group(1)] = value
+        return data or None
