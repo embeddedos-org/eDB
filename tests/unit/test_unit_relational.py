@@ -569,7 +569,11 @@ class TestInsertManyIsOneTransaction:
         assert not db.engine.conn.in_transaction
         db.close()
 
-    def test_a_failure_while_undoing_the_batch_does_not_hide_its_error(self, monkeypatch):
+    @pytest.mark.parametrize(
+        "failure",
+        [sqlite3.OperationalError("simulated: cannot roll back"), RuntimeError("simulated: bug")],
+    )
+    def test_a_failure_while_undoing_the_batch_does_not_hide_its_error(self, monkeypatch, failure):
         from edb.core.database import Database
 
         db = Database(":memory:")
@@ -578,10 +582,12 @@ class TestInsertManyIsOneTransaction:
         )
         db.sql.insert("t", {"id": 3})
         real_execute = StorageEngine.execute
+        statements = []
 
         def execute(self, sql, params=()):
+            statements.append(sql.split(" insert_many_")[0])
             if sql.startswith("ROLLBACK TO SAVEPOINT"):
-                raise sqlite3.OperationalError("simulated: cannot roll back")
+                raise failure
             return real_execute(self, sql, params)
 
         # The caller sees the IntegrityError that failed the batch, and its
@@ -594,6 +600,8 @@ class TestInsertManyIsOneTransaction:
             m.setattr(StorageEngine, "execute", execute)
             db.sql.insert_many("t", [{"id": 1}, {"id": 3}])
         assert [r["id"] for r in db.sql.select("t").rows] == [3]
+        # The savepoint is still released after the failed rollback.
+        assert statements[-1] == "RELEASE SAVEPOINT"
         db.close()
 
     def test_an_empty_batch_does_not_wait_for_the_write_lock(self, tmp_path):

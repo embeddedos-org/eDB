@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import math
 import re
-import sqlite3
 import uuid
 from contextlib import suppress
 from dataclasses import dataclass, field
@@ -236,12 +235,14 @@ class RelationalStore:
             try:
                 result = self._insert_many(table, rows, keys)
             except BaseException:
-                # Best effort: if undoing the batch fails too, the caller still
-                # gets the error that failed it, not this one.
-                with suppress(sqlite3.Error):
+                # Best effort: if undoing the batch fails too, whatever the
+                # error, the caller still gets the one that failed the batch.
+                # Separate blocks, so a failed rollback does not skip the release.
+                with suppress(Exception):
                     self._e.execute(  # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query
                         f"ROLLBACK TO SAVEPOINT {savepoint}"
                     )
+                with suppress(Exception):
                     self._e.execute(  # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query
                         f"RELEASE SAVEPOINT {savepoint}"
                     )
