@@ -5,7 +5,12 @@ SPDX-License-Identifier: MIT  Copyright (c) 2026 EmbeddedOS Foundation
 Exercises src/edb/core/graph.py (the least-covered core module, eDB#88)
 against an in-memory StorageEngine.
 """
+import os
+import tempfile
+import threading
+import time
 import unittest
+from unittest import mock
 
 from edb.core.engine import StorageEngine
 from edb.core.graph import GraphStore
@@ -181,6 +186,25 @@ class TestGraphEdges(unittest.TestCase):
         self.assertEqual(self.g.edge_count(), 0)
         self.assertEqual(self.g.get_edges("a", direction="both"), [])
 
+    def test_add_edge_names_both_ends_if_they_exist_again_by_the_check(self):
+        # The insert wrote nothing, but both nodes exist when the message is
+        # built: they were created in between.
+        with (
+            mock.patch.object(GraphStore, "_node_exists", return_value=True),
+            self.assertRaises(ValueError) as ctx,
+        ):
+            self.g.add_edge("g1", "g2", "KNOWS")
+        self.assertEqual(str(ctx.exception), "source node 'g1' or target node 'g2' does not exist")
+
+    def test_add_edge_rejects_an_id_that_is_not_a_str(self):
+        for src, dst in ((None, "a"), ("a", 1), (["a"], "b")):
+            with (
+                self.subTest(src=src, dst=dst),
+                self.assertRaisesRegex(TypeError, "must be a str"),
+            ):
+                self.g.add_edge(src, dst, "KNOWS")  # type: ignore[arg-type]
+        self.assertEqual(self.g.edge_count(), 0)
+
     def test_a_node_created_after_a_refused_edge_has_no_edges(self):
         with self.assertRaises(ValueError):
             self.g.add_edge("a", "later", "KNOWS")
@@ -288,3 +312,69 @@ class TestGraphNodeLabelIndex(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestDeleteNodeIsOneTransaction(unittest.TestCase):
+    """delete_node() deletes the edges and the node together (eDB#312)."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.engine = StorageEngine(os.path.join(self.dir.name, "g.db"))
+        self.g = GraphStore(self.engine)
+        self.g.add_node("N", node_id="a")
+        self.g.add_node("N", node_id="b")
+
+    def tearDown(self):
+        self.engine.close()
+        self.dir.cleanup()
+
+    def test_an_edge_added_while_its_node_is_deleted_is_refused(self):
+        # Pause delete_node() between its two deletes, and add an edge to the
+        # node from another thread in that window. Before, the edge was written
+        # and then left pointing at a deleted node.
+        edges_deleted = threading.Event()
+        deleter = threading.current_thread()
+        real_execute = StorageEngine.execute
+
+        def execute(engine, sql, params=()):
+            cur = real_execute(engine, sql, params)
+            if threading.current_thread() is deleter and sql.startswith("DELETE FROM _graph_edges"):
+                edges_deleted.set()
+                time.sleep(0.3)  # the other thread's add_edge() runs now
+            return cur
+
+        outcome = []
+
+        def add_edge():
+            edges_deleted.wait(5)
+            try:
+                self.g.add_edge("a", "b", "KNOWS")
+                outcome.append("added")
+            except ValueError as e:
+                outcome.append(str(e))
+
+        other = threading.Thread(target=add_edge)
+        other.start()
+        with mock.patch.object(StorageEngine, "execute", execute):
+            self.assertTrue(self.g.delete_node("b"))
+        other.join(10)
+        self.assertEqual(outcome, ["target node 'b' does not exist"])
+        self.assertEqual(self.g.edge_count(), 0)
+
+    def test_inside_a_transaction_it_is_part_of_the_callers(self):
+        from edb.core.database import Database
+
+        db = Database(os.path.join(self.dir.name, "d.db"))
+        db.graph.add_node("N", node_id="a")
+        db.graph.add_node("N", node_id="b")
+        db.graph.add_edge("a", "b", "KNOWS")
+        with self.assertRaises(RuntimeError), db.transaction():
+            self.assertTrue(db.graph.delete_node("b"))
+            raise RuntimeError("abort")
+        self.assertIsNotNone(db.graph.get_node("b"))
+        self.assertEqual(db.graph.edge_count(), 1)
+        with db.transaction():
+            db.graph.delete_node("b")
+        self.assertIsNone(db.graph.get_node("b"))
+        self.assertEqual(db.graph.edge_count(), 0)
+        db.close()

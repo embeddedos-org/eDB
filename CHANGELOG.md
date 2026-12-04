@@ -164,7 +164,10 @@
   not exist (#312): `add_edge()` raises `ValueError` naming the missing node and the route returns
   404 with that message. Before, the edge was stored with no node owning it, and a node created
   later under that id inherited it. `GraphStore.shortest_path()` returns `None` when either end does
-  not exist; it returned `[x]` for `shortest_path(x, x)` with no node `x`.
+  not exist; it returned `[x]` for `shortest_path(x, x)` with no node `x`. `GraphStore.delete_node()`
+  deletes the node and its edges in one transaction, so an edge added from another connection at the
+  same moment cannot be left pointing at the deleted node, and `add_edge()` raises `TypeError` for a
+  source or target id that is not a `str`.
 - `GraphStore.find_nodes()` and `GraphStore.get_edges()` check their own arguments, as the
   `/graph/*` routes already did, so Python callers get an error instead of a wrong answer.
   `find_nodes()` takes an `int` `limit` from 1 to 2^63 - 1 and `offset` from 0 to 2^63 - 1, and

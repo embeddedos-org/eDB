@@ -128,14 +128,39 @@ class GraphStore:
         return [{"id": r["node_id"], "label": r["label"],
                  "properties": json.loads(r["properties"])} for r in rows]
 
+    def _node_exists(self, node_id: str) -> bool:
+        row = self._e.fetchone("SELECT 1 FROM _graph_nodes WHERE node_id = ?", (node_id,))
+        return row is not None
+
     def delete_node(self, node_id: str) -> bool:
+        """Delete a node and every edge that starts or ends at it.
+
+        Both deletes are one transaction, so an add_edge() on another
+        connection cannot land between them and leave an edge to the deleted
+        node (eDB#312). Inside Database.transaction() they are part of the
+        caller's transaction. Returns True if the node existed.
+        """
+        if self._e.conn.in_transaction:
+            return self._delete_node(node_id)
+        try:
+            # Inside the try, so an interrupt just after BEGIN still rolls back.
+            self._e.execute("BEGIN IMMEDIATE")
+            deleted = self._delete_node(node_id)
+            self._e.execute("COMMIT")
+        except BaseException:
+            # BaseException, so an interrupt does not leave the connection in
+            # the transaction (eDB#267).
+            self._e.rollback()
+            raise
+        return deleted
+
+    def _delete_node(self, node_id: str) -> bool:
         self._e.execute(
             "DELETE FROM _graph_edges WHERE src = ? OR dst = ?", (node_id, node_id)
         )
         cur = self._e.execute(
             "DELETE FROM _graph_nodes WHERE node_id = ?", (node_id,)
         )
-        self._e.commit()
         return cur.rowcount > 0
 
     # ── Edges ────────────────────────────────────────────────────────────────
@@ -144,7 +169,8 @@ class GraphStore:
         """Add a directed edge from node ``src`` to node ``dst`` and return it.
 
         Both nodes must exist (eDB#312). The check and the insert are one
-        statement, so a node deleted at the same time cannot be left with an
+        statement, and delete_node() deletes a node and its edges in one
+        transaction, so a node deleted at the same time cannot be left with an
         edge.
 
         Args:
@@ -159,6 +185,7 @@ class GraphStore:
             ``relationship``, ``properties`` and ``weight``.
 
         Raises:
+            TypeError: ``src`` or ``dst`` is not a str.
             ValueError: ``src`` or ``dst`` is not an existing node. Nothing is
                 written.
 
@@ -169,6 +196,9 @@ class GraphStore:
             g.add_edge(a, b, "KNOWS")          # {"id": ..., "source_id": a, ...}
             g.add_edge(a, "nobody", "KNOWS")   # ValueError: target node 'nobody' does not exist
         """
+        for name, value in (("src", src), ("dst", dst)):
+            if not isinstance(value, str):
+                raise TypeError(f"{name} must be a str, not {type(value).__name__}")
         eid = str(uuid.uuid4())
         props = properties or {}
         cur = self._e.execute(
@@ -182,7 +212,7 @@ class GraphStore:
             missing = [
                 f"{end} node {node_id!r}"
                 for end, node_id in (("source", src), ("target", dst))
-                if self.get_node(node_id) is None
+                if not self._node_exists(node_id)
             ]
             if not missing:  # created between the insert and this check
                 missing = [f"source node {src!r} or target node {dst!r}"]
@@ -278,7 +308,7 @@ class GraphStore:
         Also None if ``src`` or ``dst`` is not an existing node, even when they
         are the same id (eDB#312).
         """
-        if self.get_node(src) is None or self.get_node(dst) is None:
+        if not (self._node_exists(src) and self._node_exists(dst)):
             return None
         if src == dst:
             return [src]

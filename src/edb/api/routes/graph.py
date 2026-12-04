@@ -94,7 +94,10 @@ def add_edge(
             request.relationship,
             request.properties,
         )
-    except ValueError as exc:  # a node that does not exist (eDB#312)
+    except ValueError as exc:
+        # add_edge() raises ValueError only for a node that does not exist
+        # (eDB#312), so 404 is right; its TypeError cannot happen here, since
+        # the request model makes both ids a str.
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     return cast(dict[str, Any], edge)
 
