@@ -74,6 +74,35 @@ def test_in_range_or_absent_limit_in_a_body_is_accepted(app_client, h, numbers, 
     assert app_client.post(path, json=body, headers=h).status_code == 200
 
 
+# A body's limit and offset must be JSON integers (eDB#299): true, 1.0 and "2"
+# were converted, so {"limit": true} returned one row and {"offset": "1"}
+# skipped one.
+NOT_AN_INT = [
+    {"limit": True},
+    {"limit": False},
+    {"limit": 1.0},
+    {"limit": "2"},
+    {"offset": True},
+    {"offset": False},
+    {"offset": 0.0},
+    {"offset": "1"},
+]
+
+
+@pytest.mark.parametrize("path", BODY_PATHS)
+@pytest.mark.parametrize("body", NOT_AN_INT)
+def test_a_body_limit_or_offset_that_is_not_an_int_returns_422(app_client, h, numbers, path, body):
+    assert app_client.post(path, json=body, headers=h).status_code == 422
+
+
+# Only the bodies are strict: a query string is always text, so the GET routes
+# still take ?limit=2.
+def test_get_routes_still_take_a_limit_from_the_query_string(app_client, h, numbers):
+    resp = app_client.get("/sql/tables/numbers", params={"limit": "2"}, headers=h)
+    assert resp.status_code == 200
+    assert len(resp.json()["rows"]) == 2
+
+
 def test_select_body_can_still_be_paged(app_client, h, numbers):
     body = {"limit": 2, "offset": 1, "order_by": "id"}
     resp = app_client.post("/sql/tables/numbers/select", json=body, headers=h)
