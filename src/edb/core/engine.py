@@ -1,10 +1,20 @@
 """EoS eDB StorageEngine — SQLite-backed low-level storage layer."""
 from __future__ import annotations
 
+import contextlib
+import logging
 import sqlite3
 import threading
+import uuid
+import weakref
 from pathlib import Path
 from typing import Any, cast
+
+logger = logging.getLogger("edb.core.engine")
+
+
+class _Connection(sqlite3.Connection):
+    """A plain sqlite3 connection that, unlike the base class, can be weakly referenced."""
 
 
 class StorageEngine:
@@ -13,27 +23,96 @@ class StorageEngine:
     def __init__(self, path: str = ":memory:") -> None:
         self._path = path
         self._local = threading.local()
+        # Every open connection, so close() can close the ones other threads opened.
+        # Weak references, so a connection is still freed when its thread exits.
+        self._conns: weakref.WeakSet[_Connection] = weakref.WeakSet()
+        self._conns_lock = threading.Lock()
+        # close() bumps this; a thread whose connection is older opens a new one.
+        self._generation = 0
+        # sqlite3.connect(":memory:") gives every connection its own empty
+        # database, so ":memory:" is opened as a named in-memory database
+        # (SQLite's memdb VFS, SQLite 3.36+) that all of this engine's connections
+        # share; each thread keeps its own connection and transactions. Unlike a
+        # file, memdb has no WAL: while one connection has a write transaction
+        # open, the others wait for it (up to the busy timeout), even to read.
+        # It lives in this process's memory: a child made by os.fork() gets a
+        # copy, not a shared database, so it must open its own Database.
+        # The database exists while a connection is open; _keeper holds one until close().
+        self._uri = f"file:/edb-{uuid.uuid4().hex}?vfs=memdb" if path == ":memory:" else None
+        self._keeper: sqlite3.Connection | None = None
         # Ensure the file exists
         if path != ":memory:":
             Path(path).parent.mkdir(parents=True, exist_ok=True)
         # Open a connection on the calling thread
         self._get_conn()
 
+    def _connect(self) -> sqlite3.Connection:
+        try:
+            conn = sqlite3.connect(
+                self._uri or self._path,
+                uri=self._uri is not None,
+                check_same_thread=False,
+                isolation_level=None,
+                factory=_Connection,
+                # Seconds a connection waits for another one's lock before
+                # "database is locked"; Python's default, stated here.
+                timeout=5.0,
+            )
+        except sqlite3.OperationalError as e:
+            if self._uri is not None and "no such vfs" in str(e):
+                raise RuntimeError(
+                    'A ":memory:" database needs SQLite 3.36 or newer with the memdb '
+                    f"VFS; this Python uses SQLite {sqlite3.sqlite_version}"
+                ) from e
+            raise
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA foreign_keys=ON")
+        with self._conns_lock:
+            self._conns.add(conn)
+            if self._uri is not None and self._keeper is None:
+                self._keeper = conn
+        return conn
+
     def _get_conn(self) -> sqlite3.Connection:
         # threading.local() attributes are untyped (Any); keep the
         # connection in a typed local so this never returns Any.
         conn: sqlite3.Connection | None = getattr(self._local, "conn", None)
-        if conn is None:
-            conn = sqlite3.connect(self._path, check_same_thread=False, isolation_level=None)
-            conn.row_factory = sqlite3.Row
-            conn.execute("PRAGMA journal_mode=WAL")
-            conn.execute("PRAGMA foreign_keys=ON")
+        if conn is None or getattr(self._local, "generation", None) != self._generation:
+            # Read the generation first: if close() runs while this connection is
+            # being opened, the next call sees the stale generation and reopens.
+            generation = self._generation
+            conn = self._connect()
             self._local.conn = conn
+            self._local.generation = generation
         return conn
 
     @property
     def conn(self) -> sqlite3.Connection:
         return self._get_conn()
+
+    @property
+    def current_conn(self) -> sqlite3.Connection | None:
+        """The calling thread's connection, or None if it has none; never opens one.
+
+        Unlike `conn`, reading it has no side effect, so it can be compared with a
+        connection held earlier to tell whether discard_connection() or close()
+        has replaced it. A connection close() has closed counts as none.
+
+        Returns the connection, or None.
+
+        Example::
+
+            engine = StorageEngine("app.db")
+            conn = engine.conn
+            assert engine.current_conn is conn
+            engine.discard_connection()
+            assert engine.current_conn is None  # engine.conn would open a new one
+        """
+        conn: sqlite3.Connection | None = getattr(self._local, "conn", None)
+        if getattr(self._local, "generation", None) != self._generation:
+            return None
+        return conn
 
     def execute(self, sql: str, params: tuple[Any, ...] | list[Any] = ()) -> sqlite3.Cursor:
         return self.conn.execute(sql, params)
@@ -48,12 +127,76 @@ class StorageEngine:
         self.conn.commit()
 
     def rollback(self) -> None:
-        self.conn.rollback()
+        """Roll back the calling thread's transaction.
+
+        If the rollback itself fails, the connection can be left inside the
+        transaction, where commit() does nothing, so every later write on it
+        would look saved and never be (eDB#267). The connection is then
+        discarded (see discard_connection()) before the error is raised, and this
+        thread's next call opens a new one.
+        """
+        try:
+            self.conn.rollback()
+        except sqlite3.Error:
+            self.discard_connection()
+            raise
+
+    def discard_connection(self) -> None:
+        """Replace the calling thread's connection with a new one.
+
+        For a connection that may be stuck in a transaction a ROLLBACK could not
+        end. It is closed first, which makes SQLite roll that transaction back and
+        releases its locks, and this thread's next call opens a new connection.
+        Other threads' connections are not touched. A ":memory:" database lives
+        only while a connection is open, so its last open connection is kept, with
+        a warning, and the caller gets the error it is handling, as without this
+        method.
+
+        Takes no arguments and returns None.
+
+        Example::
+
+            engine = StorageEngine("app.db")
+            engine.execute("BEGIN")
+            stuck = engine.conn
+            engine.discard_connection()  # closes stuck, rolling its BEGIN back
+            assert engine.conn is not stuck
+            assert not engine.conn.in_transaction
+        """
+        old: sqlite3.Connection | None = getattr(self._local, "conn", None)
+        if old is None:
+            return
+        with self._conns_lock:
+            others = [c for c in self._conns if c is not old]
+            if self._uri is not None and not others:
+                logger.warning(
+                    'Kept the last connection to a ":memory:" database: closing it '
+                    "would free the database. It may still be in its transaction, "
+                    "so later writes on this thread may not be saved."
+                )
+                return
+            self._conns.discard(cast(_Connection, old))
+            if self._keeper is old:
+                self._keeper = others[0] if others else None
+        self._local.conn = None
+        with contextlib.suppress(sqlite3.Error):
+            old.close()
 
     def close(self) -> None:
-        if hasattr(self._local, "conn") and self._local.conn:
-            self._local.conn.close()
-            self._local.conn = None
+        """Close every connection the engine has open, in all threads.
+
+        Call it once no other thread is using the engine: a thread in the middle
+        of a call gets an error, and its open transaction is rolled back. The
+        engine stays usable afterwards; the next call in any thread opens a new
+        connection. For ":memory:" that is a new, empty database with no tables,
+        so a Database built on it must be created again rather than reused.
+        """
+        with self._conns_lock:
+            for conn in list(self._conns):
+                conn.close()
+            self._conns.clear()
+            self._keeper = None
+            self._generation += 1
 
     def backup(self, dest: str) -> None:
         """Back up the database file to *dest* via SQLite's online backup API.
@@ -69,6 +212,75 @@ class StorageEngine:
         finally:
             dest_conn.close()
 
+    @staticmethod
+    def backup_problem(path: str) -> str | None:
+        """Why the file at *path* is not a usable eDB backup, or None if it is.
+
+        The file must have no live -wal beside it, open as a SQLite database,
+        pass PRAGMA quick_check and hold at least one of eDB's own tables
+        (edb.core.tables.EDB_TABLES): an empty file opens as an empty database,
+        and another program's SQLite file passes the check too (eDB#314). The
+        file is opened read-only and creates no -wal or -shm beside it. `edb
+        restore` calls this on its copy before replacing the database (eDB#317).
+
+        A copy of a database file made while eDB had it open, without its -wal,
+        is a valid older snapshot and passes: nothing in the file shows the
+        writes it is missing. StorageEngine.backup() makes a complete one.
+
+        Args:
+            path: The file to check.
+
+        Returns:
+            None if the file can be restored, otherwise a one-line reason.
+
+        Example::
+
+            db = Database("app.db")  # edb.core.database; creates eDB's tables
+            db.engine.backup("backup.db")
+            db.close()
+            assert StorageEngine.backup_problem("backup.db") is None
+            assert StorageEngine.backup_problem("notes.txt") == "file is not a database"
+        """
+        from .tables import EDB_TABLES
+
+        # Checked first: the open below is immutable, which ignores a -wal, so a
+        # database with writes still in its -wal would be judged on its older
+        # main file alone, and could even be refused for the wrong reason. A
+        # -wal can also be non-empty with nothing pending (SQLite resets it
+        # after a checkpoint without truncating it), and this check cannot
+        # tell the two apart, so it refuses without claiming writes are missing.
+        wal = Path(str(Path(path).resolve()) + "-wal")
+        if wal.is_file() and wal.stat().st_size > 0:
+            return (
+                f"it has a live {wal.name} beside it, which this check cannot read; "
+                "check a copy made by edb backup instead"
+            )
+        try:
+            # immutable=1: a WAL-mode file opened only read-only still gets a -wal
+            # and -shm beside it, which `edb restore` left behind next to every
+            # temporary copy it checked. Immutable opens take no locks and create
+            # neither; the file is not written while it is checked.
+            uri = Path(path).resolve().as_uri() + "?mode=ro&immutable=1"
+            conn = sqlite3.connect(uri, uri=True)
+            try:
+                # One error is enough to refuse, and keeps the message to one line.
+                check = [row[0] for row in conn.execute("PRAGMA quick_check(1)")]
+                placeholders = ", ".join("?" * len(EDB_TABLES))
+                found = conn.execute(
+                    "SELECT COUNT(*) FROM sqlite_master"
+                    f" WHERE type = 'table' AND name IN ({placeholders})",
+                    EDB_TABLES,
+                ).fetchone()[0]
+            finally:
+                conn.close()
+        except sqlite3.DatabaseError as e:
+            return str(e)
+        if check != ["ok"]:
+            # SQLite's report spans lines ("*** in database main ***" first).
+            return " ".join(" ".join(check).split())
+        if found == 0:
+            return "it holds none of eDB's tables"
+        return None
 
     def table_exists(self, name: str) -> bool:
         row = self.conn.execute(
@@ -91,4 +303,3 @@ class StorageEngine:
     def engine(self) -> StorageEngine:
         """Self-reference for compatibility with code that calls .engine on StorageEngine."""
         return self
-

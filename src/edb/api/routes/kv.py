@@ -12,13 +12,14 @@ from edb.api.dependencies import (
     get_app_state,
     require_permission,
 )
+from edb.api.validation import FiniteJSON, PageLimit, PageOffset
 from edb.auth.models import Permission
 
 router = APIRouter()
 
 
 class KVSetRequest(BaseModel):
-    value: Any
+    value: FiniteJSON
     # Seconds, with the same rule as the query DSL (KVQuery.ttl): a zero or
     # negative TTL would store a key that is already expired, so it must be
     # positive and finite.
@@ -30,9 +31,14 @@ def list_keys(
     state: Annotated[AppState, Depends(get_app_state)],
     user: Annotated[dict[str, Any], Depends(require_permission(Permission.DB_READ))],
     prefix: str | None = None,
+    limit: PageLimit = 100,
+    # With limit capped at MAX_PAGE_LIMIT, offset is how a client pages through
+    # every key (eDB#260), in key order. Each page reads the store as it is then,
+    # so keys written or expired between pages can shift the later ones.
+    offset: PageOffset = 0,
 ) -> dict[str, list[str]]:
-    """List all keys, optionally filtered by prefix."""
-    keys = state.database.kv.list_keys(prefix or "")
+    """List keys in key order, optionally filtered by prefix, one page at a time."""
+    keys = state.database.kv.list_keys(prefix or "", limit, offset)
     return {"keys": keys}
 
 

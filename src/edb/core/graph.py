@@ -3,9 +3,23 @@ from __future__ import annotations
 
 import json
 import uuid
-from typing import Any
+from typing import Any, Literal
 
 from .engine import StorageEngine
+
+# The largest value SQLite can bind as an INTEGER.
+_MAX_SQLITE_INT = 2**63 - 1
+
+
+def _check_page_arg(name: str, value: object, minimum: int) -> None:
+    """Raise unless `value` is an int SQLite can take as LIMIT or OFFSET."""
+    # bool is an int subclass, and SQLite would convert a str or float, so only a
+    # real int is accepted.
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise TypeError(f"{name} must be an int, not {type(value).__name__}")
+    if not minimum <= value <= _MAX_SQLITE_INT:
+        raise ValueError(f"{name} must be between {minimum} and {_MAX_SQLITE_INT}, not {value}")
+
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS _graph_nodes (
@@ -23,6 +37,10 @@ CREATE TABLE IF NOT EXISTS _graph_edges (
 );
 CREATE INDEX IF NOT EXISTS idx_edge_src ON _graph_edges(src);
 CREATE INDEX IF NOT EXISTS idx_edge_dst ON _graph_edges(dst);
+-- SQLite index names are schema-wide, not per-table, so IF NOT EXISTS would
+-- silently skip this one if a user table already owned the name. Namespaced
+-- after the table it indexes to keep that unlikely.
+CREATE INDEX IF NOT EXISTS idx_graph_nodes_label ON _graph_nodes(label);
 """
 
 
@@ -33,7 +51,7 @@ class GraphStore:
     API (matches test expectations):
         add_node(label, properties={}, node_id=None) -> dict
         get_node(node_id) -> dict | None
-        find_nodes(label=None, limit=100) -> list[dict]
+        find_nodes(label=None, limit=100, offset=0) -> list[dict]
         delete_node(node_id) -> bool
         add_edge(src, dst, relationship, properties={}) -> dict
         get_edges(node_id, direction='out', relationship=None) -> list[dict]
@@ -42,6 +60,9 @@ class GraphStore:
         shortest_path(src, dst) -> list[str] | None
         node_count() -> int
         edge_count() -> int
+
+    find_nodes() and get_edges() check their arguments and raise ValueError or
+    TypeError instead of answering a different question (see their docstrings).
     """
 
     def __init__(self, engine: StorageEngine) -> None:
@@ -58,7 +79,11 @@ class GraphStore:
         nid = node_id or str(uuid.uuid4())
         props = properties or {}
         self._e.execute(
-            "INSERT OR REPLACE INTO _graph_nodes (node_id, label, properties) VALUES (?, ?, ?)",
+            # An upsert keeps the rowid; INSERT OR REPLACE gave an updated node a new
+            # one, moving it to the end of find_nodes() and breaking paging.
+            "INSERT INTO _graph_nodes (node_id, label, properties) VALUES (?, ?, ?) "
+            "ON CONFLICT(node_id) DO UPDATE SET label = excluded.label, "
+            "properties = excluded.properties",
             (nid, label, json.dumps(props)),
         )
         self._e.commit()
@@ -73,13 +98,32 @@ class GraphStore:
         return {"id": row["node_id"], "label": row["label"],
                 "properties": json.loads(row["properties"])}
 
-    def find_nodes(self, label: str | None = None, limit: int = 100) -> list[dict[str, Any]]:
+    def find_nodes(
+        self, label: str | None = None, limit: int = 100, offset: int = 0
+    ) -> list[dict[str, Any]]:
+        """Return up to `limit` nodes, skipping the first `offset`, in insertion order.
+
+        With a `label`, only nodes with that label. Raises ValueError unless
+        `limit` is 1 to 2**63 - 1 and `offset` 0 to 2**63 - 1, and TypeError if
+        either is not an int or is a bool.
+        """
+        # Checked here, not only by the route (eDB#206): SQLite reads a negative
+        # LIMIT as "no limit", ignores a negative OFFSET, and cannot bind a value
+        # past its 64-bit range.
+        _check_page_arg("limit", limit, 1)
+        _check_page_arg("offset", offset, 0)
+        # ORDER BY rowid is insertion order (add_node keeps the rowid on update),
+        # so consecutive pages neither overlap nor skip nodes unless a node is
+        # deleted between requests.
         if label:
             rows = self._e.fetchall(
-                "SELECT * FROM _graph_nodes WHERE label = ? LIMIT ?", (label, limit)
+                "SELECT * FROM _graph_nodes WHERE label = ? ORDER BY rowid LIMIT ? OFFSET ?",
+                (label, limit, offset),
             )
         else:
-            rows = self._e.fetchall("SELECT * FROM _graph_nodes LIMIT ?", (limit,))
+            rows = self._e.fetchall(
+                "SELECT * FROM _graph_nodes ORDER BY rowid LIMIT ? OFFSET ?", (limit, offset)
+            )
         return [{"id": r["node_id"], "label": r["label"],
                  "properties": json.loads(r["properties"])} for r in rows]
 
@@ -107,17 +151,30 @@ class GraphStore:
         return {"id": eid, "source_id": src, "target_id": dst,
                 "relationship": relationship, "properties": props, "weight": weight}
 
-    def get_edges(self, node_id: str, direction: str = "out",
-                  relationship: str | None = None) -> list[dict[str, Any]]:
+    def get_edges(
+        self,
+        node_id: str,
+        direction: Literal["out", "in", "both"] = "out",
+        relationship: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """Return the edges leaving ("out"), entering ("in") or touching ("both") a node.
+
+        With a `relationship`, only edges of that type. Raises ValueError for any
+        other `direction`.
+        """
         if direction == "out":
             query = "SELECT * FROM _graph_edges WHERE src = ?"
             params: tuple[Any, ...] = (node_id,)
         elif direction == "in":
             query = "SELECT * FROM _graph_edges WHERE dst = ?"
             params = (node_id,)
-        else:  # both
+        elif direction == "both":
             query = "SELECT * FROM _graph_edges WHERE (src = ? OR dst = ?)"
             params = (node_id, node_id)
+        else:
+            # Any other value used to fall through to "both" and answer a
+            # different question than the caller asked (eDB#206).
+            raise ValueError(f"direction must be 'out', 'in' or 'both', not {direction!r}")
         if relationship is not None:
             query += " AND relationship = ?"
             params = (*params, relationship)

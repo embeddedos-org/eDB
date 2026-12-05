@@ -1,6 +1,7 @@
 """EoS eDB Database — unified facade over all storage subsystems."""
 from __future__ import annotations
 
+import sqlite3
 from collections.abc import Generator
 from contextlib import contextmanager
 from types import TracebackType
@@ -57,16 +58,72 @@ class Database:
     # ── Transaction ──────────────────────────────────────────────────────────
     @contextmanager
     def transaction(self) -> Generator[None, None, None]:
+        """Run the block in a transaction, or in a savepoint of an enclosing one.
+
+        If the block raises, its work is rolled back and the error re-raised. If
+        it ends normally, its work is kept, and committed when this transaction
+        is the outermost one.
+
+        If the rollback itself fails, the savepoint stays open. The outermost
+        transaction then discards the thread's connection (closing it rolls
+        everything back) before re-raising; a nested one leaves the connection to
+        the enclosing transaction (eDB#267).
+
+        If the connection is discarded inside the block (by a failed
+        StorageEngine.rollback(), or by close()), the work done on it before that
+        went with it: an error already on its way out is re-raised unchanged,
+        and a block that ends normally raises sqlite3.OperationalError. A write
+        made after the discard used a new connection, so it is not part of this
+        transaction and was saved.
+
+        On a ":memory:" database whose last connection is kept rather than
+        discarded (see StorageEngine.discard_connection()), none of this
+        applies: the connection stays in its transaction, and a block that ends
+        normally commits whatever the failed rollback left.
+
+        Takes no arguments and yields None.
+
+        Example::
+
+            db = Database("app.db")
+            with db.transaction():
+                db.engine.execute("CREATE TABLE t (v INTEGER)")
+                db.engine.execute("INSERT INTO t VALUES (1)")
+        """
         import uuid as _uuid
         conn = self._engine.conn
+        outermost = not conn.in_transaction
         sp = 'sp_' + _uuid.uuid4().hex[:8]
         conn.execute(f'SAVEPOINT {sp}')
         try:
             yield
+            if self._engine.current_conn is not conn:
+                raise sqlite3.OperationalError(
+                    "the transaction's connection was discarded inside the block: "
+                    "the work done on it before that was rolled back with it, and "
+                    "any write made after that is outside this transaction and was saved"
+                )
             conn.execute(f'RELEASE SAVEPOINT {sp}')
         except Exception:
-            conn.execute(f'ROLLBACK TO SAVEPOINT {sp}')
-            conn.execute(f'RELEASE SAVEPOINT {sp}')
+            # current_conn, not conn: reading conn would open a new connection,
+            # and an error from that would replace the one on its way out.
+            if self._engine.current_conn is not conn:
+                # A failed StorageEngine.rollback() inside the block discarded
+                # the connection; closing it rolled back the transaction and
+                # this savepoint with it, so there is nothing left to roll back.
+                raise
+            try:
+                conn.execute(f'ROLLBACK TO SAVEPOINT {sp}')
+                conn.execute(f'RELEASE SAVEPOINT {sp}')
+            except sqlite3.Error:
+                # The savepoint is still open, so the connection is inside a
+                # transaction where commit() does nothing (eDB#267): replace it.
+                # Closing it rolls back whatever it had open. Inside an
+                # enclosing transaction the connection is left to that one, as
+                # closing it would roll back the enclosing work too.
+                if outermost:
+                    self._engine.discard_connection()
+                raise
             raise
 
     # ── Repr ─────────────────────────────────────────────────────────────────

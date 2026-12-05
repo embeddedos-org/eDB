@@ -51,6 +51,30 @@ def _unmatchable_password_hash() -> str:
     return bcrypt.hashpw(secrets.token_bytes(32), bcrypt.gensalt()).decode("utf-8")
 
 
+class LastAdminError(Exception):
+    """Raised when a role change or deactivation would leave no active admin."""
+
+
+# Appended to the WHERE clause of a write that can take away a user's admin
+# rights: the row is left alone if it is the last active admin. Decided inside
+# the UPDATE itself, which holds SQLite's write lock while the subquery counts,
+# so two admins demoting each other at the same moment cannot both succeed
+# (the routes' "not yourself" checks run before the write and cannot see that).
+_KEEPS_AN_ACTIVE_ADMIN = (
+    " AND (role <> ? OR is_active = 0"
+    f' OR (SELECT COUNT(*) FROM "{USERS_TABLE}" WHERE role = ? AND is_active = 1) > 1)'
+)
+
+# The complete statements, fixed at import time: only constants go into the SQL
+# text, and every value is bound through "?".
+_SET_ROLE = f'UPDATE "{USERS_TABLE}" SET role = ?, updated_at = ? WHERE id = ?'
+_SET_ROLE_KEEPING_AN_ADMIN = _SET_ROLE + _KEEPS_AN_ACTIVE_ADMIN
+_DEACTIVATE_KEEPING_AN_ADMIN = (
+    f'UPDATE "{USERS_TABLE}" SET is_active = 0, updated_at = ? WHERE id = ?'
+    + _KEEPS_AN_ACTIVE_ADMIN
+)
+
+
 class UserManager:
     """Manages eDB users: creation, authentication, password hashing."""
 
@@ -141,33 +165,61 @@ class UserManager:
         ]
 
     def update_role(self, user_id: str, role: Role) -> bool:
-        """Update a user's role."""
+        """Update a user's role.
+
+        Returns False if the user does not exist. Raises LastAdminError if the
+        user is the last active admin and `role` is not admin.
+        """
         now = datetime.now(UTC).isoformat()
-        cursor = self._engine.execute(
-            f'UPDATE "{USERS_TABLE}" SET role = ?, updated_at = ? WHERE id = ?',
-            (role.value, now, user_id),
-        )
+        # Sourcery's raw-query rule flags any execute() whose SQL is not a literal.
+        # These statements are module constants built only from constants, and every
+        # value is bound through "?", so the rule is suppressed on these calls.
+        if role is Role.ADMIN:
+            cursor = self._engine.execute(  # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query
+                _SET_ROLE, (role.value, now, user_id)
+            )
+        else:
+            cursor = self._engine.execute(  # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query
+                _SET_ROLE_KEEPING_AN_ADMIN,
+                (role.value, now, user_id, Role.ADMIN.value, Role.ADMIN.value),
+            )
         self._engine.commit()
-        return bool(cursor.rowcount > 0)
+        return self._updated_or_refused(cursor.rowcount, user_id)
 
     def deactivate_user(self, user_id: str) -> bool:
-        """Deactivate a user account."""
+        """Deactivate a user account.
+
+        Returns False if the user does not exist. Raises LastAdminError if the
+        user is the last active admin.
+        """
         now = datetime.now(UTC).isoformat()
-        cursor = self._engine.execute(
-            f'UPDATE "{USERS_TABLE}" SET is_active = 0, updated_at = ? WHERE id = ?',
-            (now, user_id),
+        # A module constant statement, every value bound through "?": see update_role().
+        cursor = self._engine.execute(  # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query
+            _DEACTIVATE_KEEPING_AN_ADMIN, (now, user_id, Role.ADMIN.value, Role.ADMIN.value)
         )
         self._engine.commit()
-        return bool(cursor.rowcount > 0)
+        return self._updated_or_refused(cursor.rowcount, user_id)
+
+    def _updated_or_refused(self, rowcount: int, user_id: str) -> bool:
+        """Turn an UPDATE's row count into the result: no row means either no such
+        user (False) or the last-admin condition left it alone (LastAdminError)."""
+        if rowcount > 0:
+            return True
+        if self.get_by_id(user_id) is None:
+            return False
+        raise LastAdminError("Cannot remove the last active admin")
 
     def ensure_admin_exists(self, username: str, password: str) -> bool:
-        """Create an admin user with the provided credentials if no admins exist.
+        """Create an admin user with the provided credentials if no active admin exists.
 
-        Returns True if the admin was created, False if an admin already existed.
+        Returns True if the admin was created, False if an active admin already existed.
+        A deactivated admin does not count: it cannot log in, so with only such admins
+        left this is the way back to an admin (`edb admin create`).
         """
         validate_password_strength(password)
         row = self._engine.fetchone(
-            f'SELECT id FROM "{USERS_TABLE}" WHERE role = ?', (Role.ADMIN.value,)
+            f'SELECT id FROM "{USERS_TABLE}" WHERE role = ? AND is_active = 1',
+            (Role.ADMIN.value,),
         )
         if row is None:
             self.create_user(

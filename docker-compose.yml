@@ -13,6 +13,7 @@ services:
       - EDB_API_PORT=8000
       - EDB_JWT_SECRET=${EDB_JWT_SECRET:-change-me-in-production}
       - EDB_ENCRYPTION_KEY=${EDB_ENCRYPTION_KEY:-change-me-in-production}
+      - EDB_AUDIT_KEY=${EDB_AUDIT_KEY:-}
       - EDB_LOG_LEVEL=INFO
     restart: unless-stopped
 

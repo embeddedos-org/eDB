@@ -269,6 +269,35 @@ class TestBackupRestore:
         assert db2.kv.get("k") == "v"
         db2.close()
 
+    def test_restore_leaves_no_files_beside_the_database(self, monkeypatch, tmp_path):
+        # Checking the temporary copy used to leave its -wal and -shm behind
+        # (live.db.<random>.restore-tmp-wal / -shm) after every restore.
+        from edb.core.database import Database
+
+        backup = str(tmp_path / "backup.db")
+        db = Database(backup)
+        db.kv.set("k", "backup value")
+        db.close()
+        target = str(tmp_path / "live.db")
+        Database(target).close()
+        run_cli(monkeypatch, ["restore", "--source", backup, "--db", target])
+        assert sorted(p.name for p in tmp_path.iterdir()) == ["backup.db", "live.db"]
+
+    def test_backup_of_a_missing_database_fails_and_creates_nothing(
+        self, monkeypatch, tmp_path, capsys
+    ):
+        missing = tmp_path / "typo.db"
+        dest = tmp_path / "backup.db"
+        with pytest.raises(SystemExit) as exc:
+            run_cli(monkeypatch, ["backup", "--db", str(missing), "--dest", str(dest)])
+        assert exc.value.code == 1
+        out = capsys.readouterr().out
+        assert "Backup created" not in out
+        assert f"No database at {missing}" in out
+        # Neither an empty database at the mistyped path nor an empty backup.
+        assert not missing.exists()
+        assert not dest.exists()
+
     def test_restore_ignores_a_stale_wal_of_the_old_database(self, monkeypatch, tmp_path):
         from edb.core.database import Database
 
@@ -291,7 +320,9 @@ class TestBackupRestore:
         assert restored.kv.get("k") == "backup value"
         restored.close()
 
-    def test_failed_restore_leaves_the_old_database_intact(self, monkeypatch, tmp_path):
+    @staticmethod
+    def live_database_with_a_wal_only_write(tmp_path):
+        """live.db whose value for "k" is only in live.db-wal, not yet in live.db."""
         from edb.core.database import Database
 
         target = str(tmp_path / "live.db")
@@ -306,15 +337,186 @@ class TestBackupRestore:
         db.close()
         (tmp_path / "live.db").write_bytes(main_bytes)
         (tmp_path / "live.db-wal").write_bytes(wal_bytes)
+        return target
 
-        missing = str(tmp_path / "missing.db")
-        with pytest.raises(FileNotFoundError):
-            run_cli(monkeypatch, ["restore", "--source", missing, "--db", target])
+    @staticmethod
+    def assert_untouched(tmp_path, target):
+        from edb.core.database import Database
 
         db = Database(target)
         assert db.kv.get("k") == "only in the wal"
         db.close()
         assert list(tmp_path.glob("*.restore-tmp")) == []
+
+    def test_restore_from_a_missing_source_fails_and_changes_nothing(
+        self, monkeypatch, tmp_path, capsys
+    ):
+        target = self.live_database_with_a_wal_only_write(tmp_path)
+        missing = str(tmp_path / "missing.db")
+        with pytest.raises(SystemExit) as exc:
+            run_cli(monkeypatch, ["restore", "--source", missing, "--db", target])
+        assert exc.value.code == 1
+        assert f"No backup at {missing}" in capsys.readouterr().out
+        self.assert_untouched(tmp_path, target)
+
+    # A file that is not an eDB database must not replace the current one
+    # (eDB#314): before, each of these was copied over it with "Database restored".
+    @pytest.mark.parametrize(
+        "kind", ["text", "empty", "truncated", "other_sqlite", "corrupt_index"]
+    )
+    def test_restore_from_a_file_that_is_not_a_database_fails_and_changes_nothing(
+        self, monkeypatch, tmp_path, capsys, kind
+    ):
+        from edb.core.database import Database
+
+        target = self.live_database_with_a_wal_only_write(tmp_path)
+        source = tmp_path / f"{kind}.db"
+        if kind == "text":
+            source.write_text("hello\n")
+        elif kind == "empty":
+            source.write_bytes(b"")
+        elif kind == "other_sqlite":
+            # A healthy SQLite file from another program: passes quick_check.
+            conn = sqlite3.connect(source)
+            conn.execute("CREATE TABLE places (url TEXT)")
+            conn.commit()
+            conn.close()
+        elif kind == "corrupt_index":
+            # Opens fine, but quick_check reports a damaged index page.
+            conn = sqlite3.connect(source)
+            conn.execute("CREATE TABLE _kv (key TEXT, value TEXT)")
+            conn.execute("CREATE INDEX kv_value ON _kv (value)")
+            conn.executemany(
+                "INSERT INTO _kv VALUES (?, ?)", [(str(i), "v" * 50) for i in range(500)]
+            )
+            conn.commit()
+            page_size = conn.execute("PRAGMA page_size").fetchone()[0]
+            conn.close()
+            data = bytearray(source.read_bytes())
+            # 0x0a starts an index leaf page; page 1 begins with the file header.
+            page = next(n for n in range(1, len(data) // page_size) if data[n * page_size] == 0x0A)
+            data[page * page_size : (page + 1) * page_size] = bytes(page_size)
+            source.write_bytes(bytes(data))
+        else:
+            backup = str(tmp_path / "full.db")
+            db = Database(backup)
+            db.kv.set_many({f"key{i}": "x" * 200 for i in range(200)})
+            db.close()
+            data = (tmp_path / "full.db").read_bytes()
+            source.write_bytes(data[: len(data) // 2])
+        with pytest.raises(SystemExit) as exc:
+            run_cli(monkeypatch, ["restore", "--source", str(source), "--db", target])
+        assert exc.value.code == 1
+        out = capsys.readouterr().out
+        assert "not a usable eDB backup" in out
+        assert "Database restored" not in out
+        # quick_check(1): one problem is enough, so the message stays one line.
+        assert out.count("\n") == 1
+        self.assert_untouched(tmp_path, target)
+
+
+    def test_restore_onto_the_database_itself_fails_and_keeps_its_wal(
+        self, monkeypatch, tmp_path, capsys
+    ):
+        # Copying only live.db and then deleting live.db-wal would lose the write
+        # that is only in the -wal.
+        target = self.live_database_with_a_wal_only_write(tmp_path)
+        with pytest.raises(SystemExit) as exc:
+            run_cli(monkeypatch, ["restore", "--source", target, "--db", target])
+        assert exc.value.code == 1
+        assert "is the database itself" in capsys.readouterr().out
+        self.assert_untouched(tmp_path, target)
+
+    def test_a_source_that_cannot_be_read_fails_with_a_message(self, monkeypatch, tmp_path, capsys):
+        # For example removed between the existence check and the copy.
+        target = self.live_database_with_a_wal_only_write(tmp_path)
+        source = tmp_path / "backup.db"
+        source.write_bytes(b"")
+
+        def copy2(src, dst):
+            raise FileNotFoundError(2, "No such file or directory")
+
+        monkeypatch.setattr("shutil.copy2", copy2)
+        with pytest.raises(SystemExit) as exc:
+            run_cli(monkeypatch, ["restore", "--source", str(source), "--db", target])
+        assert exc.value.code == 1
+        assert f"Could not read {source}" in capsys.readouterr().out
+        self.assert_untouched(tmp_path, target)
+
+    def test_each_restore_uses_its_own_temporary_file(self, monkeypatch, tmp_path):
+        # Another restore of the same database may be using live.db.restore-tmp;
+        # this one must neither overwrite nor remove it.
+        from edb.core.database import Database
+
+        backup = str(tmp_path / "backup.db")
+        db = Database(backup)
+        db.kv.set("k", "backup value")
+        db.close()
+        target = str(tmp_path / "live.db")
+        others = tmp_path / "live.db.restore-tmp"
+        others.write_bytes(b"another restore's copy")
+        run_cli(monkeypatch, ["restore", "--source", backup, "--db", target])
+        assert others.read_bytes() == b"another restore's copy"
+        assert sorted(p.name for p in tmp_path.glob("*.restore-tmp")) == ["live.db.restore-tmp"]
+        restored = Database(target)
+        assert restored.kv.get("k") == "backup value"
+        restored.close()
+
+
+    def test_a_source_with_writes_in_its_wal_fails_and_changes_nothing(
+        self, monkeypatch, tmp_path, capsys
+    ):
+        # Only the main file is copied, so the writes in backup.db-wal would be lost.
+        from edb.core.database import Database
+
+        target = self.live_database_with_a_wal_only_write(tmp_path)
+        backup = str(tmp_path / "backup.db")
+        db = Database(backup)
+        db.kv.set("k", "backup value")
+        db.close()
+        (tmp_path / "backup.db-wal").write_bytes(b"not empty")
+        with pytest.raises(SystemExit) as exc:
+            run_cli(monkeypatch, ["restore", "--source", backup, "--db", target])
+        assert exc.value.code == 1
+        assert "a restore would lose" in capsys.readouterr().out
+        self.assert_untouched(tmp_path, target)
+
+    def test_a_symlink_to_a_source_with_writes_in_its_wal_fails_too(
+        self, monkeypatch, tmp_path, capsys
+    ):
+        # The -wal is beside the real file, not beside the link.
+        from edb.core.database import Database
+
+        target = self.live_database_with_a_wal_only_write(tmp_path)
+        real = tmp_path / "real"
+        real.mkdir()
+        backup = real / "backup.db"
+        db = Database(str(backup))
+        db.kv.set("k", "backup value")
+        db.close()
+        (real / "backup.db-wal").write_bytes(b"not empty")
+        staging = tmp_path / "staging"
+        staging.mkdir()
+        link = staging / "backup.db"
+        link.symlink_to(backup)
+        with pytest.raises(SystemExit) as exc:
+            run_cli(monkeypatch, ["restore", "--source", str(link), "--db", target])
+        assert exc.value.code == 1
+        assert "a restore would lose" in capsys.readouterr().out
+        self.assert_untouched(tmp_path, target)
+
+    def test_a_target_folder_that_cannot_be_written_fails_with_a_message(
+        self, monkeypatch, tmp_path, capsys
+    ):
+        from edb.core.database import Database
+
+        backup = str(tmp_path / "backup.db")
+        Database(backup).close()
+        target = str(tmp_path / "missing_folder" / "live.db")
+        with pytest.raises(SystemExit) as exc:
+            run_cli(monkeypatch, ["restore", "--source", backup, "--db", target])
+        assert exc.value.code == 1
+        assert f"Could not write next to {target}" in capsys.readouterr().out
 
 
 class TestAdminCreate:

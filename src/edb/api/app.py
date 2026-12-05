@@ -66,9 +66,26 @@ def create_app(config: EDBConfig | None = None) -> FastAPI:
         # FastAPI's default handler echoes each rejected input back in the 422
         # body. Python's JSON parser accepts NaN and Infinity, but JSONResponse
         # refuses to encode them, so a rejected NaN would turn the 422 into a 500.
-        detail = _json_safe(jsonable_encoder(exc.errors()))
+        # The same failure shows up for a deeply nested rejected input (~500+
+        # levels): encoding the echoed input recurses past the limit, so the
+        # 422 itself becomes a 500 (eDB#220). Then the failure is reported
+        # without the input.
+        try:
+            detail = _json_safe(jsonable_encoder(exc.errors()))
+        except Exception:
+            logger.warning("could not encode validation errors; returning a generic 422")
+            detail = [{"type": "value_error", "msg": "Request validation failed"}]
         return JSONResponse(status_code=422, content={"detail": detail})
 
+    # The last middleware added runs first. CORS goes outside the rate limiter, so a
+    # 429 still carries the CORS headers a browser needs to read it, and preflight
+    # requests are answered by CORS without counting against the limit.
+    if config.rate_limit_enabled:
+        app.add_middleware(
+            RateLimitMiddleware,
+            max_requests=config.rate_limit_requests,
+            window_seconds=config.rate_limit_window_seconds,
+        )
     origins = [o.strip() for o in config.cors_origins.split(",") if o.strip()]
     app.add_middleware(
         CORSMiddleware,
@@ -77,13 +94,6 @@ def create_app(config: EDBConfig | None = None) -> FastAPI:
         allow_methods=["GET", "POST", "PUT", "DELETE", "PATCH"],
         allow_headers=["Authorization", "Content-Type"],
     )
-
-    if config.rate_limit_enabled:
-        app.add_middleware(
-            RateLimitMiddleware,
-            max_requests=config.rate_limit_requests,
-            window_seconds=config.rate_limit_window_seconds,
-        )
     app.add_middleware(RequestLoggingMiddleware)
 
     app.include_router(auth.router, prefix="/auth", tags=["Authentication"])

@@ -5,32 +5,33 @@ from __future__ import annotations
 from typing import Annotated, Any, cast
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
 from edb.api.dependencies import (
     AppState,
     get_app_state,
     require_permission,
 )
+from edb.api.validation import FiniteJSONObject, PageLimit, PageOffset
 from edb.auth.models import Permission
 
 router = APIRouter()
 
 
 class DocumentInsertRequest(BaseModel):
-    data: dict[str, Any]
+    data: FiniteJSONObject
     doc_id: str | None = None
 
 
 class DocumentUpdateRequest(BaseModel):
-    data: dict[str, Any]
+    data: FiniteJSONObject
     merge: bool = True
 
 
 class DocumentFilterRequest(BaseModel):
     filter: dict[str, Any] | None = None
-    limit: int | None = Field(default=None, ge=0)
-    offset: int | None = Field(default=None, ge=0)
+    limit: PageLimit | None = None
+    offset: PageOffset | None = None
 
 
 @router.get("/collections")

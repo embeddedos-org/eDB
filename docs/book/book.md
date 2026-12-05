@@ -24,7 +24,7 @@ eDB is a unified multi-model database that combines SQL, Document/NoSQL, and Key
 
 This reference book is intended for backend developers, embedded systems engineers, database administrators, and full-stack developers who need to understand, deploy, and manage eDB in their applications. Whether you are embedding eDB as a Python library in a microservice, running it as a standalone server with the React frontend, or using the browser-based standalone version for client-side storage, this book provides comprehensive technical coverage.
 
-eDB is built on SQLite [@hipp2020] for zero-dependency operation while providing a rich feature set: JWT authentication with role-based access control, AES-256-GCM field-level encryption at rest, tamper-resistant audit logging with hash chain verification, a natural language query [@graefe1993] interface (eBot), and a full REST API via FastAPI with auto-generated OpenAPI documentation.
+eDB is built on SQLite [@hipp2020] for zero-dependency operation while providing a rich feature set: JWT authentication with role-based access control, AES-256-GCM field-level encryption at rest, audit logging with hash chain verification, a natural language query [@graefe1993] interface (eBot), and a full REST API via FastAPI with auto-generated OpenAPI documentation.
 
 The frontend is a React/TypeScript application with a SQL query editor, inline data editing, table management, and an AI assistant sidebar. A standalone browser version with localStorage persistence provides a zero-install experience.
 
@@ -251,9 +251,9 @@ eDB/
         ▼              ▼             │ (self-contained)
 ┌───────────────────────────┐        │
 │     FastAPI REST API       │        │
-│  /api/sql  /api/docs       │        │
-│  /api/kv   /api/admin      │        │
-│  /api/ebot /api/auth       │        │
+│  /sql  /docs       │        │
+│  /kv   /admin      │        │
+│  /ebot /auth       │        │
 └───────────┬───────────────┘        │
             │                        │
 ┌───────────▼───────────────┐        │
@@ -715,14 +715,17 @@ eDB provides a full REST API via FastAPI with auto-generated OpenAPI documentati
 
 | Method | Endpoint | Description |
 |---|---|---|
-| POST | `/api/auth/login` | Login and get JWT tokens |
-| POST | `/api/auth/refresh` | Refresh access token |
-| POST | `/api/auth/logout` | Invalidate refresh token |
+| POST | `/auth/login` | Login and get JWT tokens |
+| POST | `/auth/refresh` | Refresh access token |
+| POST | `/auth/register` | Register a new user |
+| GET | `/auth/me` | Current user profile |
+| POST | `/auth/password` | Change password; signs out every session — tokens issued earlier are rejected, log in again |
+| POST | `/auth/logout` | Revoke the access token used for the call and, if given in the body, that refresh token |
 
 ### Login
 
 ```bash
-curl -X POST http://localhost:8000/api/auth/login \
+curl -X POST http://localhost:8000/auth/login \
   -H "Content-Type: application/json" \
   -d '{"username": "admin", "password": "your-password"}'
 ```
@@ -742,65 +745,71 @@ Response:
 
 | Method | Endpoint | Description |
 |---|---|---|
-| GET | `/api/sql/tables` | List tables |
-| POST | `/api/sql/tables` | Create table |
-| DELETE | `/api/sql/tables/{name}` | Drop table |
-| GET | `/api/sql/tables/{name}` | Get table data |
-| POST | `/api/sql/tables/{name}/rows` | Insert row |
-| PUT | `/api/sql/tables/{name}/rows/{id}` | Update row |
-| DELETE | `/api/sql/tables/{name}/rows/{id}` | Delete row |
-| POST | `/api/sql/query` | Execute SQL query |
+| GET | `/sql/tables` | List tables |
+| POST | `/sql/tables` | Create table |
+| GET | `/sql/tables/{name}` | Get table data |
+| POST | `/sql/tables/{name}/select` | Query with filters |
+| POST | `/sql/tables/{name}/insert` | Insert row |
+| PUT | `/sql/tables/{name}/update` | Update rows matching `where` |
+| DELETE | `/sql/tables/{name}/delete` | Delete rows matching `where` |
+| POST | `/sql/execute` | Execute raw SQL |
 
 ### Execute Query
 
 ```bash
-curl -X POST http://localhost:8000/api/sql/query \
+curl -X POST http://localhost:8000/sql/execute \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
-  -d '{"query": "SELECT * FROM users WHERE age > 21"}'
+  -d '{"sql": "SELECT * FROM users WHERE age > 21"}'
 ```
 
 ## 10.4 Document Endpoints
 
 | Method | Endpoint | Description |
 |---|---|---|
-| GET | `/api/docs/collections` | List collections |
-| POST | `/api/docs/{collection}` | Insert document |
-| GET | `/api/docs/{collection}` | Find documents |
-| GET | `/api/docs/{collection}/{id}` | Get document by ID |
-| PUT | `/api/docs/{collection}/{id}` | Update document |
-| DELETE | `/api/docs/{collection}/{id}` | Delete document |
+| GET | `/docs/collections` | List collections |
+| POST | `/docs/{collection}` | Insert document |
+| POST | `/docs/{collection}/find` | Find documents |
+| GET | `/docs/{collection}/{id}` | Get document by ID |
+| PUT | `/docs/{collection}/{id}` | Update document |
+| DELETE | `/docs/{collection}/{id}` | Delete document |
 
 ## 10.5 Key-Value Endpoints
 
 | Method | Endpoint | Description |
 |---|---|---|
-| GET | `/api/kv/{key}` | Get value |
-| PUT | `/api/kv/{key}` | Set value |
-| DELETE | `/api/kv/{key}` | Delete key |
-| GET | `/api/kv?prefix=session:` | List keys by prefix |
+| GET | `/kv/keys` | List keys (optional `?prefix=session:`) |
+| GET | `/kv/{key}` | Get value — except `keys`, see below |
+| PUT | `/kv/{key}` | Set value |
+| DELETE | `/kv/{key}` | Delete key |
+
+`keys` is a reserved path segment. `GET /kv/keys` is matched by the list route
+above, which is registered first, so a value stored under the key `keys` can be
+written by `PUT /kv/keys` and deleted by `DELETE /kv/keys` but cannot be read
+back through `GET`. Avoid `keys` as a key name.
 
 ## 10.6 Admin Endpoints
 
 | Method | Endpoint | Description |
 |---|---|---|
 | GET | `/admin/audit` | View audit logs |
+| GET | `/admin/audit/verify` | Verify audit hash chain |
 | GET | `/admin/users` | List users |
-| POST | `/admin/users` | Create user |
-| DELETE | `/admin/users/{id}` | Delete user |
+| PUT | `/admin/users/{id}/role` | Update user role |
+| DELETE | `/admin/users/{id}` | Deactivate user |
 | GET | `/admin/stats` | Database statistics |
 
 ## 10.7 eBot Endpoint
 
 | Method | Endpoint | Description |
 |---|---|---|
-| POST | `/api/ebot/query` | Natural language query |
+| POST | `/ebot/query` | Natural language query |
 
 ```bash
-curl -X POST http://localhost:8000/api/ebot/query \
+curl -X POST http://localhost:8000/ebot/query \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
-  -d '{"question": "Show me all users who signed up last month"}'
+  -d '{"text": "Show me all users who signed up last month"}'
 ```
 
 ---
@@ -823,27 +832,32 @@ eDB uses JSON Web Tokens for authentication with access and refresh token pairs.
 ```
 Client                              Server
   │                                    │
-  │  POST /api/auth/login              │
+  │  POST /auth/login              │
   │  {username, password}              │
   │ ──────────────────────────────────►│
   │                                    │  Verify credentials
   │  {access_token, refresh_token}     │  Generate JWT pair
   │ ◄──────────────────────────────────│
   │                                    │
-  │  GET /api/sql/tables               │
+  │  GET /sql/tables               │
   │  Authorization: Bearer <access>    │
   │ ──────────────────────────────────►│
   │                                    │  Validate JWT
   │  {tables: [...]}                   │  Check permissions
   │ ◄──────────────────────────────────│
   │                                    │
-  │  POST /api/auth/refresh            │
+  │  POST /auth/refresh            │
   │  {refresh_token}                   │
   │ ──────────────────────────────────►│
   │                                    │  Validate refresh
-  │  {access_token (new)}              │  Issue new access
+  │  {access_token, refresh_token}     │  Issue a new pair,
+  │          (both new)                │  revoke the old refresh
   │ ◄──────────────────────────────────│
 ```
+
+`/auth/refresh` rotates the refresh token: it returns a new `access_token` and a
+new `refresh_token`, and the refresh token sent in is revoked, so each one is
+good for a single use. Store the new refresh token in place of the old one.
 
 ## 11.2 Role-Based Access Control (RBAC)
 
@@ -927,6 +941,7 @@ is_safe, reason = sanitizer.check_nosql({"$where": "this.password == ''"})
 ## 12.3 Security Best Practices
 
 - Always set `EDB_JWT_SECRET` and `EDB_ENCRYPTION_KEY` in production
+- Set `EDB_AUDIT_KEY` (at least 32 characters) if audit entries must carry keyed hashes; without it, a writer with database access can recompute the chain
 - Use strong, unique values: `openssl rand -base64 48`
 - Never commit `.env` files to version control
 - Restrict CORS origins to actual frontend domains
@@ -940,6 +955,7 @@ is_safe, reason = sanitizer.check_nosql({"$where": "this.password == ''"})
 |---|---|
 | `EDB_JWT_SECRET` | **Required.** JWT signing secret. Random key per session if not set. |
 | `EDB_ENCRYPTION_KEY` | **Required.** AES-256-GCM encryption key. Random key per session if not set. |
+| `EDB_AUDIT_KEY` | Secret key for the audit log's keyed hash. At least 32 characters if set; without it, entries are hashed without a secret. |
 | `EDB_CORS_ORIGINS` | Allowed CORS origins. Default: `http://localhost:3000`. |
 
 ---
@@ -948,7 +964,9 @@ is_safe, reason = sanitizer.check_nosql({"$where": "this.password == ''"})
 
 ## 13.1 Overview
 
-eDB maintains tamper-resistant audit logs with hash chain verification. Every data-modifying operation is logged with user, action, timestamp, and a cryptographic hash linking it to the previous log entry.
+eDB maintains audit logs with hash chain verification. Every data-modifying operation is logged with user, action, timestamp, and a cryptographic hash linking it to the previous log entry.
+
+The chain detects modification of a stored entry, not a chain recomputed by a writer with database access: without an audit key the hashes carry no secret, so anyone who can write the database can recompute them. Setting `EDB_AUDIT_KEY` switches new entries to keyed hashes (version 3), so a changed entry cannot be given a valid hash without the key. Deleting the newest entries is only detected against a checkpoint recorded outside the database (see §13.4).
 
 ## 13.2 Audit Log Structure
 
@@ -956,45 +974,46 @@ eDB maintains tamper-resistant audit logs with hash chain verification. Every da
 {
     "id": 42,
     "timestamp": "2026-04-25T10:30:00Z",
-    "user": "admin",
-    "action": "INSERT",
-    "resource": "users",
-    "details": {"id": 1, "name": "Alice"},
+    "event_type": "auth",
+    "user_id": "admin",
+    "username": "admin",
+    "action": "login",
+    "details": {"method": "password"},
     "ip_address": "192.168.1.100",
-    "hash": "sha256:abc123...",
-    "prev_hash": "sha256:def456..."
+    "entry_hash": "abc123...",
+    "hash_version": 2
 }
 ```
 
+This is one entry as returned by `GET /admin/audit` (`AuditLogger.get_logs()`). There is no `resource` or `hash` field, and `prev_hash` is used to compute the hash but is not part of the returned entry. `details` is the stored JSON object, or `null` when the entry has none.
+
 ## 13.3 Hash Chain Verification
 
-Each audit log entry includes a SHA-256 hash of the current entry concatenated with the previous entry's hash, forming a tamper-resistant chain:
+Each audit log entry carries an `entry_hash` computed from the entry and the previous entry's hash, forming a hash chain. The formula depends on the entry's `hash_version`:
 
-```
-hash[n] = SHA256(timestamp + user + action + resource + details + hash[n-1])
-```
+- **Version 1** (entries written before version 2): SHA-256 of the `"|"`-joined `timestamp`, `event_type`, `user_id`, `action`, `details` and `prev_hash`.
+- **Version 2** (the default without an audit key): SHA-256 of a JSON array of `timestamp`, `event_type`, `user_id`, `username`, `action`, `details`, `ip_address` and `prev_hash`.
+- **Version 3** (entries written with `EDB_AUDIT_KEY` set): HMAC-SHA256 of the same JSON array, keyed with `EDB_AUDIT_KEY`.
+
+After a version 3 entry, version 1 and 2 entries are rejected: otherwise relabelling a keyed entry as unkeyed would skip the key. With a key configured, a log whose entries are all unkeyed is rejected as well.
 
 ### Verification
 
 ```python
-from edb.security.audit import AuditLog
+from edb.security.audit import AuditLogger
 
-audit = AuditLog(db)
+audit = AuditLogger(engine)  # key=... for keyed hashes; the server reads it from EDB_AUDIT_KEY
 
 # Verify chain integrity
-is_valid, broken_at = audit.verify_chain()
+is_valid, message = audit.verify_chain()
 if not is_valid:
-    print(f"Chain broken at entry {broken_at}")
+    print(f"Audit log failed verification: {message}")
 
-# Query audit logs
-logs = audit.query(
-    user="admin",
-    action="INSERT",
-    start_time="2026-04-01",
-    end_time="2026-04-30",
-    limit=100,
-)
+# Read entries, newest first
+logs = audit.get_logs(event_type="auth", user_id="admin", limit=100, offset=0)
 ```
+
+`verify_chain()` returns `(is_valid, message)`; there is no `query()` method and no time filter on `get_logs()`.
 
 ## 13.4 Audit API
 
@@ -1002,8 +1021,22 @@ logs = audit.query(
 # View audit logs via REST API
 curl -X GET http://localhost:8000/admin/audit \
   -H "Authorization: Bearer $ADMIN_TOKEN" \
-  -G -d "user=admin" -d "limit=50"
+  -G -d "event_type=auth" -d "limit=50"
 ```
+
+```bash
+# Verify the hash chain, and record the checkpoint it returns outside the database
+curl -X GET http://localhost:8000/admin/audit/verify \
+  -H "Authorization: Bearer $ADMIN_TOKEN"
+# -> {"valid": true, "message": "Audit chain verified: 42 entries intact",
+#     "checkpoint": {"last_id": 42, "head": "..."}}
+
+# Later, check that nothing up to that checkpoint was deleted
+curl -X GET "http://localhost:8000/admin/audit/verify?last_id=42&head=..." \
+  -H "Authorization: Bearer $ADMIN_TOKEN"
+```
+
+`GET /admin/audit/verify` returns `{"valid", "message", "checkpoint"}`. The `checkpoint` is the newest entry's `last_id` and `head` hash; it is `null` when verification fails, so never record a checkpoint from a failed check — deleting the newest entries leaves a valid, shorter chain, and only a checkpoint recorded outside the database detects that. `last_id` and `head` must be given together, and `last_id` must be 1 to 9223372036854775807 (2^63 - 1); anything else returns 422.
 
 ---
 
@@ -1272,46 +1305,54 @@ class EDBClient {
         this.token = token;
     }
 
+    // Admin only: /sql/execute requires the db:raw_sql permission, which only
+    // the admin role holds, so a read_only or read_write token gets 403 here.
+    // Those roles have db:read and can use the table routes instead:
+    // GET /sql/tables/{table} or POST /sql/tables/{table}/select.
     async query(sql) {
-        const response = await fetch(`${this.baseUrl}/api/sql/query`, {
+        const response = await fetch(`${this.baseUrl}/sql/execute`, {
             method: 'POST',
             headers: {
                 'Authorization': `Bearer ${this.token}`,
                 'Content-Type': 'application/json',
             },
-            body: JSON.stringify({ query: sql }),
+            body: JSON.stringify({ sql }),
         });
         return response.json();
     }
 
     async getTables() {
-        const response = await fetch(`${this.baseUrl}/api/sql/tables`, {
+        const response = await fetch(`${this.baseUrl}/sql/tables`, {
             headers: { 'Authorization': `Bearer ${this.token}` },
         });
         return response.json();
     }
 
     async insertDoc(collection, document) {
-        const response = await fetch(`${this.baseUrl}/api/docs/${collection}`, {
+        const response = await fetch(`${this.baseUrl}/docs/${collection}`, {
             method: 'POST',
             headers: {
                 'Authorization': `Bearer ${this.token}`,
                 'Content-Type': 'application/json',
             },
-            body: JSON.stringify(document),
+            // POST /docs/{collection} takes {"data": {...}}; sending the
+            // document bare is rejected with 422.
+            body: JSON.stringify({ data: document }),
         });
         return response.json();
     }
 
+    // Keys go in the path, so encode them: an unencoded "a?b" would be sent
+    // as /kv/a?b and act on the key "a" instead.
     async kvGet(key) {
-        const response = await fetch(`${this.baseUrl}/api/kv/${key}`, {
+        const response = await fetch(`${this.baseUrl}/kv/${encodeURIComponent(key)}`, {
             headers: { 'Authorization': `Bearer ${this.token}` },
         });
         return response.json();
     }
 
     async kvSet(key, value, ttl = null) {
-        const response = await fetch(`${this.baseUrl}/api/kv/${key}`, {
+        const response = await fetch(`${this.baseUrl}/kv/${encodeURIComponent(key)}`, {
             method: 'PUT',
             headers: {
                 'Authorization': `Bearer ${this.token}`,
@@ -1393,6 +1434,7 @@ db.restore("backup.db")
 | `EDB_JWT_ACCESS_EXPIRY` | `3600` | Access token expiry (seconds) |
 | `EDB_JWT_REFRESH_EXPIRY` | `604800` | Refresh token expiry (seconds) |
 | `EDB_ENCRYPTION_KEY` | (random) | AES-256-GCM encryption key |
+| `EDB_AUDIT_KEY` | (unset) | Secret key for the audit log's keyed hash; at least 32 characters if set. Without it, entries are hashed without a secret. |
 | `EDB_CORS_ORIGINS` | `http://localhost:3000` | Allowed CORS origins |
 | `EDB_LOG_LEVEL` | `INFO` | Logging level |
 | `EDB_AUDIT_ENABLED` | `true` | Enable audit logging |

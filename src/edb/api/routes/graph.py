@@ -4,10 +4,11 @@ from __future__ import annotations
 
 from typing import Annotated, Any, Literal, cast
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 
 from edb.api.dependencies import AppState, get_app_state, require_permission
+from edb.api.validation import FiniteJSONObject, PageLimit, PageOffset
 from edb.auth.models import Permission
 
 router = APIRouter()
@@ -15,7 +16,7 @@ router = APIRouter()
 
 class AddNodeRequest(BaseModel):
     label: str
-    properties: dict[str, Any] | None = None
+    properties: FiniteJSONObject | None = None
     node_id: str | None = None
 
 
@@ -23,7 +24,7 @@ class AddEdgeRequest(BaseModel):
     source_id: str
     target_id: str
     relationship: str
-    properties: dict[str, Any] | None = None
+    properties: FiniteJSONObject | None = None
 
 
 class TraverseRequest(BaseModel):
@@ -59,11 +60,12 @@ def find_nodes(
     state: Annotated[AppState, Depends(get_app_state)],
     user: Annotated[dict[str, Any], Depends(require_permission(Permission.DB_READ))],
     label: str | None = None,
-    # SQLite treats a negative LIMIT as "no limit", so limit=-1 returned every node,
-    # and a value past SQLite's 64-bit range raised OverflowError (500).
-    limit: Annotated[int, Query(ge=1, le=1000)] = 100,
+    limit: PageLimit = 100,
+    # With limit capped at MAX_PAGE_LIMIT, offset is how a client pages through a
+    # larger graph.
+    offset: PageOffset = 0,
 ) -> dict[str, Any]:
-    nodes = state.database.graph.find_nodes(label, limit)
+    nodes = state.database.graph.find_nodes(label, limit, offset)
     return cast(dict[str, Any], {"nodes": nodes, "count": len(nodes)})
 
 

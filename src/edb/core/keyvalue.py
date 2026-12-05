@@ -2,11 +2,15 @@
 from __future__ import annotations
 
 import json
+import logging
+import sqlite3
 import time
 from dataclasses import dataclass
 from typing import Any
 
 from .engine import StorageEngine
+
+logger = logging.getLogger("edb.core.keyvalue")
 
 _CREATE = """
 CREATE TABLE IF NOT EXISTS _kv (
@@ -24,6 +28,27 @@ _EXPIRE_INDEX = "CREATE INDEX IF NOT EXISTS _kv_expires_at_idx ON _kv(expires_at
 # it starts one that RELEASE commits. BEGIN raised "cannot start a transaction
 # within a transaction" there.
 _BATCH_SAVEPOINT = "_kv_batch"
+
+# Fallback for keys per cleanup DELETE when the connection will not report its
+# own bind-variable limit. SQLITE_MAX_VARIABLE_NUMBER is 999 on SQLite builds
+# before 3.32 and 32766 from 3.32 on, so this is valid on either.
+_DELETE_BATCH_FALLBACK = 900
+
+# The largest value SQLite can bind as an INTEGER; a larger limit or offset would
+# raise OverflowError while binding.
+_MAX_SQLITE_INT = 2**63 - 1
+
+
+def _check_page_arg(name: str, value: object) -> None:
+    """Raise unless `value` is an int SQLite can take as LIMIT or OFFSET."""
+    # Only a real int is accepted: a float or a bool (an int subclass) in range
+    # used to pass the range check, and SQLite read 2.0 as 2 and True as 1, or
+    # failed on 1.5 with "datatype mismatch".
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise TypeError(f"{name} must be an int, not {type(value).__name__}")
+    if not 0 <= value <= _MAX_SQLITE_INT:
+        raise ValueError(f"{name} must be between 0 and {_MAX_SQLITE_INT}, not {value}")
+
 
 def _prefix_upper_bound(prefix: str) -> str | None:
     """Smallest string greater than every string that starts with `prefix`.
@@ -68,8 +93,32 @@ class KeyValueStore:
         return json.loads(s)
 
     def _rollback_batch(self) -> None:
-        self._e.execute(f"ROLLBACK TO SAVEPOINT {_BATCH_SAVEPOINT}")
-        self._e.execute(f"RELEASE SAVEPOINT {_BATCH_SAVEPOINT}")
+        """Undo the current batch's writes, keeping any outer transaction.
+
+        ROLLBACK TO SAVEPOINT undoes the batch without ending a transaction the
+        caller opened (eDB#142). If it fails, the connection can be left inside
+        a transaction where commit() does nothing and every later write would
+        look saved and never be, so this falls back to the engine's rollback,
+        which discards the connection when that fails too (eDB#267).
+        """
+        try:
+            self._e.execute(f"ROLLBACK TO SAVEPOINT {_BATCH_SAVEPOINT}")
+            self._e.execute(f"RELEASE SAVEPOINT {_BATCH_SAVEPOINT}")
+        except sqlite3.Error:
+            self._e.rollback()
+
+    def _delete_batch_size(self) -> int:
+        """Keys to name in one cleanup DELETE.
+
+        The DELETE binds one variable per key plus one for `now`, so it has one
+        less to spend than the SELECT that produced those keys. Ask the
+        connection what its limit actually is rather than assuming a build.
+        """
+        try:
+            limit = self._e.conn.getlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER)
+        except (AttributeError, sqlite3.Error):
+            return _DELETE_BATCH_FALLBACK
+        return max(1, limit - 1)
 
     def _is_expired(self, expires_at: float | None) -> bool:
         return expires_at is not None and time.time() > expires_at
@@ -90,8 +139,24 @@ class KeyValueStore:
         if row is None:
             return None
         if self._is_expired(row["expires_at"]):
-            self.delete(key)
-            return None
+            # Delete the key only while it is still expired: another request may
+            # have written a new value since the SELECT above.
+            cur = self._e.execute(
+                "DELETE FROM _kv WHERE key = ? AND expires_at < ?", (key, time.time())
+            )
+            self._e.commit()
+            if cur.rowcount:
+                return None
+            # Nothing was deleted, so the expired row we read is not there any
+            # more: either someone else removed it, or a concurrent write
+            # replaced it with a live value. Returning None off the stale read
+            # would report the key as holding null while exists() says it is
+            # there, so read it again and answer from the current row.
+            row = self._e.execute(
+                "SELECT value, expires_at FROM _kv WHERE key = ?", (key,)
+            ).fetchone()
+            if row is None or self._is_expired(row["expires_at"]):
+                return None
         return self._decode(row["value"])
 
     def delete(self, key: str) -> bool:
@@ -104,7 +169,21 @@ class KeyValueStore:
         row = self._e.execute("SELECT expires_at FROM _kv WHERE key = ?", (key,)).fetchone()
         return row is not None and not self._is_expired(row["expires_at"])
 
-    def list_keys(self, prefix: str = "") -> list[str]:
+    def list_keys(self, prefix: str = "", limit: int | None = None, offset: int = 0) -> list[str]:
+        """Return the live keys that start with `prefix`, in key order.
+
+        `limit` caps how many are returned (None returns all of them) and `offset`
+        skips that many first, so a caller can page through a large store. Each
+        call reads the store as it is then: a key written, deleted or expired
+        between two calls shifts the later pages, so a walk can skip or repeat a
+        key. SQLite still reads the `offset` keys it skips, so a deep page costs
+        more than the first one.
+        """
+        if limit is not None:
+            _check_page_arg("limit", limit)
+        _check_page_arg("offset", offset)
+        # SQLite reads LIMIT -1 as "no limit".
+        page = (-1 if limit is None else limit, offset)
         now = time.time()
         if prefix:
             # Keys that start with `prefix` are exactly the keys in
@@ -115,19 +194,22 @@ class KeyValueStore:
             if upper is None:
                 rows = self._e.execute(
                     "SELECT key FROM _kv WHERE key >= ?"
-                    " AND (expires_at IS NULL OR expires_at >= ?)",
-                    (prefix, now),
+                    " AND (expires_at IS NULL OR expires_at >= ?)"
+                    " ORDER BY key LIMIT ? OFFSET ?",
+                    (prefix, now, *page),
                 ).fetchall()
             else:
                 rows = self._e.execute(
                     "SELECT key FROM _kv WHERE key >= ? AND key < ?"
-                    " AND (expires_at IS NULL OR expires_at >= ?)",
-                    (prefix, upper, now),
+                    " AND (expires_at IS NULL OR expires_at >= ?)"
+                    " ORDER BY key LIMIT ? OFFSET ?",
+                    (prefix, upper, now, *page),
                 ).fetchall()
         else:
             rows = self._e.execute(
-                "SELECT key FROM _kv WHERE expires_at IS NULL OR expires_at >= ?",
-                (now,)
+                "SELECT key FROM _kv WHERE expires_at IS NULL OR expires_at >= ?"
+                " ORDER BY key LIMIT ? OFFSET ?",
+                (now, *page),
             ).fetchall()
         return [r["key"] for r in rows]
 
@@ -145,6 +227,14 @@ class KeyValueStore:
         return cur.rowcount
 
     def get_many(self, keys: list[str]) -> dict[str, Any]:
+        """Return the values of the keys in ``keys`` that exist and have not expired.
+
+        Expired keys found here are deleted as a best-effort cleanup. If that
+        fails, the failure is logged and rolled back, not raised: the call still
+        returns the values it read, and the expired rows stay stored until a
+        later get() or prune_expired(). If the rollback fails as well, its error
+        is raised, because the connection may still be inside the transaction.
+        """
         if not keys:
             return {}
 
@@ -165,12 +255,36 @@ class KeyValueStore:
                 result[r["key"]] = self._decode(r["value"])
 
         if keys_to_delete:
-            del_placeholders = ",".join(["?"] * len(keys_to_delete))
+            # Savepoint, not BEGIN/COMMIT, so this cleanup nests inside a
+            # caller's transaction (eDB#142); RELEASE commits it when none is open.
             self._e.execute(f"SAVEPOINT {_BATCH_SAVEPOINT}")
             try:
-                self._e.execute(f"DELETE FROM _kv WHERE key IN ({del_placeholders})", tuple(keys_to_delete))
+                # Only rows still expired: a value written since the SELECT stays.
+                # Batched because this DELETE binds one parameter per key plus
+                # one for `now`: the SELECT above can legally bind every
+                # variable SQLite allows, and the extra one would push this
+                # statement one over the limit, so a get_many() of exactly that
+                # many expired keys would raise and leave them all stored.
+                size = self._delete_batch_size()
+                for i in range(0, len(keys_to_delete), size):
+                    batch = keys_to_delete[i : i + size]
+                    del_placeholders = ",".join(["?"] * len(batch))
+                    self._e.execute(
+                        f"DELETE FROM _kv WHERE key IN ({del_placeholders})"
+                        " AND expires_at < ?",
+                        (*batch, now),
+                    )
                 self._e.execute(f"RELEASE SAVEPOINT {_BATCH_SAVEPOINT}")
             except Exception:
+                # The values are already read, so the caller still gets them; the
+                # expired rows stay stored until a later get or prune_expired().
+                # Logged before the rollback, which can fail as well, so the
+                # cleanup failure is never lost.
+                logger.warning(
+                    "get_many() could not delete %d expired key(s); rolling back",
+                    len(keys_to_delete),
+                    exc_info=True,
+                )
                 self._rollback_batch()
 
         return result

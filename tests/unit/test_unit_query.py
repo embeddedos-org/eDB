@@ -7,10 +7,12 @@ layer, eDB#88): every type alias and action the parser accepts or refuses,
 and every planner route against a real in-memory Database, including the
 validation errors each action returns instead of raising.
 """
+import json
 import unittest
 from typing import Any
 
 from edb.core.database import Database
+from edb.core.json_limits import MAX_JSON_DEPTH
 from edb.query.models import (
     DocumentQuery,
     KVQuery,
@@ -147,6 +149,99 @@ class TestParserDocumentAndKV(unittest.TestCase):
     def test_unknown_kv_action_is_refused(self):
         with self.assertRaises(QueryParseError):
             self.p.parse({"type": "kv", "action": "incr", "key": "k"})
+
+    def test_kv_list_pages_by_default_and_takes_limit_and_offset(self):
+        q = self.p.parse({"type": "kv", "action": "list"})
+        self.assertEqual((q.kv.limit, q.kv.offset), (100, 0))
+        q_null = self.p.parse({"type": "kv", "action": "list", "limit": None, "offset": None})
+        self.assertEqual((q_null.kv.limit, q_null.kv.offset), (100, 0))
+        q2 = self.p.parse({"type": "kv", "action": "list", "limit": 1000, "offset": 2**63 - 1})
+        self.assertEqual((q2.kv.limit, q2.kv.offset), (1000, 2**63 - 1))
+
+    def test_kv_limit_and_offset_out_of_range_or_not_int_are_refused(self):
+        # The same range as GET /kv/keys (eDB#280), and an int only: a bool, a
+        # float or a string is refused rather than converted, as
+        # KeyValueStore.list_keys() would refuse it.
+        for field, value in (
+            ("limit", 0),
+            ("limit", -1),
+            ("limit", 1001),
+            ("offset", -1),
+            ("offset", 2**63),
+            ("limit", True),
+            ("limit", 1.0),
+            ("limit", "50"),
+            ("offset", False),
+            ("offset", 2.0),
+        ):
+            with self.subTest(**{field: value}):
+                with self.assertRaises(QueryParseError) as ctx:
+                    self.p.parse({"type": "kv", "action": "list", field: value})
+                self.assertIn(field, str(ctx.exception))
+
+
+class TestParserRejectsUnstorableValues(unittest.TestCase):
+    # eDB#241: the values a query writes get the same checks as the API bodies.
+    # Without them a NaN, or a value nested past MAX_JSON_DEPTH, was stored
+    # and then failed every response that tried to return it.
+    def setUp(self):
+        self.p = QueryParser()
+
+    def writes(self, value):
+        """One write per store, each storing `value` inside an object {"x": value}."""
+        return {
+            "kv value": {"type": "kv", "action": "set", "key": "k", "value": {"x": value}},
+            "document data": {
+                "type": "document", "action": "insert", "collection": "c",
+                "data": {"x": value},
+            },
+            "sql data": {"type": "sql", "action": "insert", "table": "t", "data": {"x": value}},
+        }
+
+    def test_non_finite_numbers_are_refused(self):
+        for bad in (float("nan"), float("inf"), float("-inf")):
+            for name, body in self.writes([{"a": bad}]).items():
+                with self.subTest(bad=bad, write=name):
+                    with self.assertRaises(QueryParseError) as ctx:
+                        self.p.parse(body)
+                    self.assertIn("not valid JSON numbers", str(ctx.exception))
+
+    def test_a_dict_key_that_is_not_a_string_is_refused(self):
+        # json.dumps would store it as a string key (eDB#318).
+        for name, body in self.writes({1: "a"}).items():
+            with self.subTest(write=name):
+                with self.assertRaises(QueryParseError) as ctx:
+                    self.p.parse(body)
+                self.assertIn("keys must be strings", str(ctx.exception))
+
+    def test_values_nested_past_the_limit_are_refused(self):
+        # MAX_JSON_DEPTH lists inside the {"x": ...} object nest one level too deep.
+        too_deep = json.loads("[" * MAX_JSON_DEPTH + "1" + "]" * MAX_JSON_DEPTH)
+        for name, body in self.writes(too_deep).items():
+            with self.subTest(write=name):
+                with self.assertRaises(QueryParseError) as ctx:
+                    self.p.parse(body)
+                self.assertIn("nested more than", str(ctx.exception))
+
+    def test_values_at_the_limit_are_accepted(self):
+        deepest = json.loads("[" * (MAX_JSON_DEPTH - 1) + "1.5" + "]" * (MAX_JSON_DEPTH - 1))
+        for name, body in self.writes(deepest).items():
+            with self.subTest(write=name):
+                self.p.parse(body)
+
+    def test_tuples_are_refused_like_lists(self):
+        # A Python caller can pass a tuple; json.dumps() would store it as an array.
+        for name, body in self.writes((1.0, float("nan"))).items():
+            with self.subTest(write=name), self.assertRaises(QueryParseError):
+                self.p.parse(body)
+
+    def test_kv_value_nested_past_the_limit_on_its_own_is_refused(self):
+        # A KV value is checked from its own root, like PUT /kv/{key}'s body.
+        ok = json.loads("[" * MAX_JSON_DEPTH + "1" + "]" * MAX_JSON_DEPTH)
+        q = self.p.parse({"type": "kv", "action": "set", "key": "k", "value": ok})
+        self.assertEqual(q.kv.value, ok)
+        with self.assertRaises(QueryParseError):
+            self.p.parse({"type": "kv", "action": "set", "key": "k", "value": [ok]})
 
 
 class _PlannerCase(unittest.TestCase):
@@ -334,6 +429,30 @@ class TestPlannerKV(_PlannerCase):
                             ("delete", "Delete requires 'key'"), ("exists", "Exists requires 'key'")):
             r = self.run_q({"type": "kv", "action": action})
             self.assertEqual((r.success, r.error), (False, msg))
+
+    def test_list_returns_one_page_in_key_order(self):
+        # "list" returned every key in one response (eDB#280); it now returns a
+        # page, 100 keys by default, like GET /kv/keys.
+        keys = [f"k{i:03d}" for i in range(250)]
+        self.db.kv.set_many({k: 1 for k in reversed(keys)})
+        first = self.run_q({"type": "kv", "action": "list"})
+        self.assertEqual((first.data, first.row_count), (keys[:100], 100))
+        self.assertEqual(first.metadata, {"limit": 100, "offset": 0, "truncated": True})
+        last = self.run_q({"type": "kv", "action": "list", "offset": 200})
+        self.assertEqual(last.data, keys[200:])
+        self.assertEqual(last.metadata, {"limit": 100, "offset": 200, "truncated": False})
+        # A page that ends exactly at the last key is not reported as truncated.
+        exact = self.run_q({"type": "kv", "action": "list", "limit": 50, "offset": 200})
+        self.assertEqual((exact.row_count, exact.metadata["truncated"]), (50, False))
+        seen = []
+        for offset in range(0, 300, 100):
+            page = self.run_q({"type": "kv", "action": "list", "limit": 100, "offset": offset})
+            seen.extend(page.data)
+        self.assertEqual(seen, keys)
+        within = self.run_q(
+            {"type": "kv", "action": "list", "prefix": "k1", "limit": 3, "offset": 98}
+        )
+        self.assertEqual(within.data, ["k198", "k199"])
 
     def test_unknown_kv_action_reaching_planner(self):
         q = UnifiedQuery(type=QueryType.KV, kv=KVQuery(action="incr", key="k"))
