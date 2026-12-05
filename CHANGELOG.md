@@ -292,6 +292,22 @@
   preflight requests are answered by CORS and are not rate limited at all: an accepted trade-off, as
   they need no authentication and reach no route. `X-Process-Time` and the request log measure
   durations on the monotonic clock too.
+- `FullTextSearch` no longer lets an index name reach another index whose name differs only in case.
+  SQLite table names ignore case, so `Articles` and `articles` shared one table: `drop_index("articles")`
+  deleted the documents of `Articles`, `delete_document("articles", ...)` deleted from it, and
+  `create_index("articles", ...)` was accepted (#307). `create_index()` now refuses such a name, and
+  `drop_index()` and `delete_document()` refuse a name that maps to another index's table, with
+  `ValueError`. Where a database already records two such names for one table, `index_document()`,
+  `search()`, `delete_document()` and `drop_index()` refuse both until one is removed from
+  `_fts_meta`. `create_index()`, `drop_index()`, `delete_document()` and `index_document()` each run
+  in one write transaction (or in the caller's, inside `Database.transaction()`), so a failed call
+  leaves no table or row behind and a failed re-index keeps the previous document. Two creates at the
+  same time cannot both pass the check; inside `Database.transaction()` the second one gets
+  `sqlite3.OperationalError: database is locked` rather than the `ValueError`;
+  `drop_index()` still removes a table that has no `_fts_meta` row. `delete_document()` on an index
+  that does not exist now raises `ValueError`, as `index_document()` does, instead of
+  `sqlite3.OperationalError`: a caller catching `sqlite3.OperationalError` there should catch
+  `ValueError` instead.
 
 ### Changed
 
