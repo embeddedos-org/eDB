@@ -93,3 +93,22 @@ def test_traverse_follows_relationship_up_to_depth(graph, h):
     resp = graph.post("/graph/traverse", json=body, headers=h)
     assert _ids(resp.json()["nodes"]) == ["a", "b", "c"]
     assert resp.json()["count"] == 3
+
+
+@pytest.mark.parametrize(
+    "source_id, target_id, detail",
+    [
+        ("nope", "a", "source node 'nope' does not exist"),
+        ("a", "nope", "target node 'nope' does not exist"),
+    ],
+)
+def test_add_edge_with_a_missing_node_returns_404(graph, h, source_id, target_id, detail):
+    # eDB#312: this was 201, storing an edge no node owns.
+    resp = graph.post(
+        "/graph/edges",
+        json={"source_id": source_id, "target_id": target_id, "relationship": "KNOWS"},
+        headers=h,
+    )
+    assert resp.status_code == 404
+    assert resp.json()["detail"] == detail
+    assert graph.get("/graph/stats", headers=h).json()["edge_count"] == 3
