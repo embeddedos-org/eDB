@@ -226,6 +226,10 @@
 - `StorageEngine.close()` (and `Database.close()`) closes the connections of every thread, not only
   the calling thread's. A thread that uses the engine afterwards opens a new connection; for
   `:memory:` that is a new, empty database.
+- `PUT /kv/keys` returns 422 instead of storing an entry that could never be read over HTTP:
+  `GET /kv/keys` lists keys, so an entry under the key `keys` could be written and deleted but not
+  read back (#316). The key is reserved for writes over HTTP; `DELETE /kv/keys` still removes an
+  entry stored before, and `keys/...` keys are unaffected. The store and eBot queries are unchanged.
 - The API rate limiter: a 429 now carries the CORS headers, so a browser app on an allowed origin can
   read it instead of seeing a CORS error; browser preflight (`OPTIONS`) requests no longer count
   against the limit; and setting the system clock back no longer keeps clients locked out, since the
