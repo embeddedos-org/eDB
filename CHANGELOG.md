@@ -30,6 +30,13 @@
   when `--db`, `--host` or `--port` is not given, and a flag that is given wins. Before, `--host` and
   `--port` always fell back to `127.0.0.1:8000`, a `.env` database path was replaced by `edb_data.db`,
   and an exported `EDB_DB_PATH` silently overrode `--db` while the startup banner showed the `--db` path.
+- `POST /auth/register` answers `409 Username '...' already exists` when two requests register the
+  same username at the same time; the second one ended in an unhandled `sqlite3.IntegrityError`, a
+  500 (#311). `UserManager.create_user()` checks the name before hashing the password, which takes a
+  while, so another request could take it in between; the database's `UNIQUE` constraint now decides,
+  and `create_user()` raises the same `ValueError` either way, with the constraint error as its cause.
+  This holds for `create_user()` called outside `Database.transaction()`, as the route calls it: inside
+  one, the second writer gets `sqlite3.OperationalError: database is locked` instead.
 - `POST /auth/password` signs out every session of the user: access and refresh tokens issued before
   the change are rejected, including the one used to make it, and the response says to log in again.
   Before, tokens issued with the old password stayed valid until they expired, because the marker
