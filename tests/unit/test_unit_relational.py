@@ -565,3 +565,176 @@ class TestIdentifierAllowlist:
         with pytest.raises(ValueError, match="Invalid SQL"):
             users.delete("users", {BAD_NAME: 0})
         assert users.select("users").row_count == 3
+
+
+class TestInsertManyIsOneTransaction:
+    """insert_many() writes every row or none (eDB#324)."""
+
+    @pytest.fixture
+    def ids(self, store):
+        store.create_table(
+            TableSchema("t", [ColumnDefinition("id", ColumnType.INTEGER, primary_key=True)])
+        )
+        store.insert("t", {"id": 3})
+        return store
+
+    def stored(self, store):
+        return [r["id"] for r in store.select("t", order_by="id").rows]
+
+    def test_a_failing_row_rolls_back_the_rows_before_it(self, ids):
+        with pytest.raises(sqlite3.IntegrityError):
+            ids.insert_many("t", [{"id": 1}, {"id": 2}, {"id": 3}])
+        assert self.stored(ids) == [3]
+        assert not ids._e.conn.in_transaction
+
+    def test_a_batch_that_succeeds_is_all_written(self, ids):
+        result = ids.insert_many("t", [{"id": 1}, {"id": 2}])
+        assert self.stored(ids) == [1, 2, 3]
+        assert (result.affected_rows, result.last_insert_id) == (2, 2)
+
+    def test_an_interrupted_batch_writes_nothing_and_leaves_no_transaction(self, ids, monkeypatch):
+        real_executemany = StorageEngine.executemany
+
+        def executemany(self, sql, params_seq):
+            real_executemany(self, sql, params_seq[:1])
+            raise KeyboardInterrupt
+
+        with monkeypatch.context() as m:
+            m.setattr(StorageEngine, "executemany", executemany)
+            with pytest.raises(KeyboardInterrupt):
+                ids.insert_many("t", [{"id": 1}, {"id": 2}])
+        assert self.stored(ids) == [3]
+        assert not ids._e.conn.in_transaction
+
+    def test_a_failed_batch_is_undone_inside_the_callers_transaction(self):
+        # The caller catches the error and commits: the batch's earlier rows
+        # must not be committed with the rest of the transaction.
+        from edb.core.database import Database
+
+        db = Database(":memory:")
+        db.sql.create_table(
+            TableSchema("t", [ColumnDefinition("id", ColumnType.INTEGER, primary_key=True)])
+        )
+        db.sql.insert("t", {"id": 3})
+        with db.transaction():
+            db.sql.insert("t", {"id": 10})
+            with pytest.raises(sqlite3.IntegrityError):
+                db.sql.insert_many("t", [{"id": 1}, {"id": 2}, {"id": 3}])
+            db.sql.insert("t", {"id": 11})
+        assert [r["id"] for r in db.sql.select("t", order_by="id").rows] == [3, 10, 11]
+        db.close()
+
+    def test_an_interrupted_batch_is_undone_inside_the_callers_transaction(self, monkeypatch):
+        from edb.core.database import Database
+
+        db = Database(":memory:")
+        db.sql.create_table(
+            TableSchema("t", [ColumnDefinition("id", ColumnType.INTEGER, primary_key=True)])
+        )
+        db.sql.insert("t", {"id": 3})
+        real_executemany = StorageEngine.executemany
+
+        def executemany(self, sql, params_seq):
+            real_executemany(self, sql, params_seq[:1])
+            raise KeyboardInterrupt
+
+        with db.transaction():
+            db.sql.insert("t", {"id": 10})
+            with monkeypatch.context() as m:
+                m.setattr(StorageEngine, "executemany", executemany)
+                with pytest.raises(KeyboardInterrupt):
+                    db.sql.insert_many("t", [{"id": 1}, {"id": 2}])
+            db.sql.insert("t", {"id": 11})
+        assert [r["id"] for r in db.sql.select("t", order_by="id").rows] == [3, 10, 11]
+        assert not db.engine.conn.in_transaction
+        db.close()
+
+    @pytest.mark.parametrize(
+        "failure",
+        [sqlite3.OperationalError("simulated: cannot roll back"), RuntimeError("simulated: bug")],
+    )
+    def test_a_failure_while_undoing_the_batch_does_not_hide_its_error(self, monkeypatch, failure):
+        from edb.core.database import Database
+
+        db = Database(":memory:")
+        db.sql.create_table(
+            TableSchema("t", [ColumnDefinition("id", ColumnType.INTEGER, primary_key=True)])
+        )
+        db.sql.insert("t", {"id": 3})
+        real_execute = StorageEngine.execute
+        statements = []
+
+        def execute(self, sql, params=()):
+            statements.append(sql.split(" insert_many_")[0])
+            if sql.startswith("ROLLBACK TO SAVEPOINT"):
+                raise failure
+            return real_execute(self, sql, params)
+
+        # The caller sees the IntegrityError that failed the batch, and its
+        # transaction is rolled back as usual.
+        with (
+            pytest.raises(sqlite3.IntegrityError),
+            db.transaction(),
+            monkeypatch.context() as m,
+        ):
+            m.setattr(StorageEngine, "execute", execute)
+            db.sql.insert_many("t", [{"id": 1}, {"id": 3}])
+        assert [r["id"] for r in db.sql.select("t").rows] == [3]
+        # The savepoint is still released after the failed rollback.
+        assert statements[-1] == "RELEASE SAVEPOINT"
+        db.close()
+
+    def test_an_empty_batch_does_not_wait_for_the_write_lock(self, tmp_path):
+        path = str(tmp_path / "t.db")
+        store = RelationalStore(StorageEngine(path))
+        store.create_table(
+            TableSchema("t", [ColumnDefinition("id", ColumnType.INTEGER, primary_key=True)])
+        )
+        other = sqlite3.connect(path, isolation_level=None)
+        other.execute("BEGIN IMMEDIATE")  # another writer holds the lock
+        try:
+            assert store.insert_many("t", []).affected_rows == 0
+        finally:
+            other.execute("ROLLBACK")
+            other.close()
+
+    @pytest.mark.parametrize(
+        "table, rows, message",
+        [
+            ("t", [{"id": 1}, {"nope": 2}], "row 1 has columns"),
+            ("t; DROP TABLE t", [{"id": 1}], "Invalid SQL identifier"),
+        ],
+    )
+    def test_a_bad_batch_is_refused_without_waiting_for_the_write_lock(
+        self, tmp_path, table, rows, message
+    ):
+        path = str(tmp_path / "t.db")
+        store = RelationalStore(StorageEngine(path))
+        store.create_table(
+            TableSchema("t", [ColumnDefinition("id", ColumnType.INTEGER, primary_key=True)])
+        )
+        other = sqlite3.connect(path, isolation_level=None)
+        other.execute("BEGIN IMMEDIATE")  # another writer holds the lock
+        try:
+            # Its own error, not "database is locked" after the busy timeout.
+            with pytest.raises(ValueError, match=message):
+                store.insert_many(table, rows)
+        finally:
+            other.execute("ROLLBACK")
+            other.close()
+
+    def test_inside_a_transaction_it_joins_the_callers(self):
+        from edb.core.database import Database
+
+        db = Database(":memory:")
+        db.sql.create_table(
+            TableSchema("t", [ColumnDefinition("id", ColumnType.INTEGER, primary_key=True)])
+        )
+        with pytest.raises(RuntimeError), db.transaction():
+            db.sql.insert_many("t", [{"id": 1}, {"id": 2}])
+            raise RuntimeError("abort")
+        assert db.sql.select("t").rows == []
+        with db.transaction():
+            db.sql.insert_many("t", [{"id": 1}, {"id": 2}])
+        assert [r["id"] for r in db.sql.select("t", order_by="id").rows] == [1, 2]
+        db.close()
