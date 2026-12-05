@@ -162,6 +162,25 @@ def test_kv_ttl_rejects_zero_and_negative(app_client, admin_token):
     assert app_client.get("/kv/kept", headers=h).json()["value"] == "old"
 
 
+def test_kv_ttl_rejects_a_value_that_is_not_a_number(app_client, admin_token):
+    # true and "5" were converted to 1.0 and 5.0 (eDB#303). A rejected write
+    # must leave the existing value alone.
+    h = {"Authorization": f"Bearer {admin_token}"}
+    assert app_client.put("/kv/kept", json={"value": "old"}, headers=h).status_code == 200
+    for ttl in (True, False, "5"):
+        resp = app_client.put("/kv/kept", json={"value": "new", "ttl": ttl}, headers=h)
+        assert resp.status_code == 422, ttl
+    assert app_client.get("/kv/kept", headers=h).json()["value"] == "old"
+
+
+def test_kv_ttl_accepts_a_whole_number(app_client, admin_token):
+    # Strict still takes a JSON integer as a float.
+    h = {"Authorization": f"Bearer {admin_token}"}
+    resp = app_client.put("/kv/session", json={"value": "s", "ttl": 60}, headers=h)
+    assert resp.status_code == 200
+    assert app_client.get("/kv/session", headers=h).json()["value"] == "s"
+
+
 def test_admin_stats(app_client, admin_token):
     h = {"Authorization": f"Bearer {admin_token}"}
     resp = app_client.get("/admin/stats", headers=h)

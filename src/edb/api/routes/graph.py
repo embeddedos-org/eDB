@@ -30,7 +30,9 @@ class AddEdgeRequest(BaseModel):
 class TraverseRequest(BaseModel):
     start_id: str
     relationship: str | None = None
-    depth: int = Field(default=1, ge=1)
+    # Strict: a JSON integer only. Without it true, 3.0 and "3" were converted
+    # and passed the range check (eDB#303).
+    depth: int = Field(default=1, ge=1, strict=True)
 
 
 @router.post("/nodes", status_code=status.HTTP_201_CREATED)

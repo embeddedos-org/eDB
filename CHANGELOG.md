@@ -298,6 +298,11 @@
   `GET /kv/keys?prefix=` and the `kv list` query, like `get()` and `delete()`. `prefix=user` no longer returns
   `User_2`, and `_` and `%` match only themselves. Callers that relied on ASCII case folding must
   pass the exact case.
+- **Behavior change: `depth` on `POST /graph/traverse` and `ttl` on `PUT /kv/{key}` must be JSON
+  numbers.** The first refuses a `depth` of `true`, `false`, `3.0` or `"3"`, and the second a `ttl` of
+  `true`, `false` or `"5"`, with 422; they were converted, so `"depth": true` traversed one level and
+  `"ttl": "5"` set a 5-second TTL (#303). A `ttl` of `5` or `1.5` is still accepted. A `kv set` query
+  run through `QueryParser` and `QueryPlanner` (as `POST /ebot/query` does) still converts `ttl` (#305).
 - **Behavior change: one paging range on every route.** `limit` must be 1 to 1000 and `offset` 0 or
   more (at most 2^63 - 1) in the bodies of `POST /sql/tables/{table_name}/select` and
   `POST /docs/{collection}/find` too, as on `GET /sql/tables/{table_name}`, `GET /admin/audit` and
