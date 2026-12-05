@@ -23,6 +23,20 @@
   entries, like deleting the newest ones, is detected only against a checkpoint recorded outside the
   database. eDB versions before this one report a keyed log as tampered, so enable the key only once
   rolling back to them is ruled out.
+- `PUT /admin/users/{user_id}/activate` and `UserManager.reactivate_user()` reactivate a deactivated
+  user; before, nothing could, short of editing `_edb_users` by hand. Reactivation revokes the tokens
+  the user was issued before it, so they log in again: deactivation does not revoke tokens (they stop
+  working because each request checks `is_active`), and without this an unexpired token from before
+  the deactivation would work again. As for a password change, a token issued in the same second as
+  the revocation is kept (token times are whole seconds). The revocation is written before the account
+  is reactivated, and requests now check the account before token revocation, so no request sees the
+  account active without the revocation. Every refusal is still a 401, but the `detail` changes for a
+  token that fails two checks: a revoked token of an inactive or unknown user now reports
+  `User not found or inactive` (before: `Invalid or expired token`, or `Invalid refresh token` on
+  `/auth/refresh`), and on `/auth/me` and other routes a revoked token of the wrong type reports
+  `Invalid token type` (before: `Invalid or expired token`); `/auth/refresh` still answers
+  `Invalid refresh token` for a token of the wrong type. An unknown id returns 404; an already active
+  user is left as it is, with its sessions, and the response says so.
 
 ### Fixed
 

@@ -205,6 +205,23 @@ class TestUpdateRoleAndDeactivate:
     def test_deactivate_missing_returns_false(self):
         assert make_manager().deactivate_user("no-such-id") is False
 
+    def test_reactivate_a_deactivated_user(self):
+        manager = make_manager()
+        make_user(manager, "root", role=Role.ADMIN)
+        bob = make_user(manager, "bob")
+        assert manager.deactivate_user(bob.id) is True
+        assert manager.reactivate_user(bob.id) is True
+        stored = manager.get_by_id(bob.id)
+        assert stored is not None
+        assert stored.is_active
+        assert manager.authenticate("bob", STRONG) is not None
+
+    def test_reactivate_an_active_or_missing_user_returns_false(self):
+        manager = make_manager()
+        bob = make_user(manager, "bob")
+        assert manager.reactivate_user(bob.id) is False
+        assert manager.reactivate_user("no-such-id") is False
+
 
 class TestLastActiveAdmin:
     # Two admins demoting (or deactivating) each other at the same moment both
