@@ -121,6 +121,10 @@ def test_get_many_delete_failure_rolls_back(kv_store):
     fetched = kv_store.get_many(["alive", "dead"])
     assert fetched == {"alive": "yes"}
     assert "ROLLBACK TO SAVEPOINT _kv_batch" in failing.seen
+    # And released: rolling back to a savepoint without releasing it leaves
+    # the savepoint on the stack and the standalone operation's transaction
+    # open, which these tests would otherwise not notice.
+    assert "RELEASE SAVEPOINT _kv_batch" in failing.seen
 
 
 def test_get_many_logs_a_failed_cleanup(kv_store, caplog):
@@ -178,6 +182,10 @@ def test_set_many_insert_failure_rolls_back_and_raises(kv_store):
     with pytest.raises(RuntimeError, match="injected failure"):
         kv_store.set_many({"a": 1})
     assert "ROLLBACK TO SAVEPOINT _kv_batch" in failing.seen
+    # And released: rolling back to a savepoint without releasing it leaves
+    # the savepoint on the stack and the standalone operation's transaction
+    # open, which these tests would otherwise not notice.
+    assert "RELEASE SAVEPOINT _kv_batch" in failing.seen
 
 
 def test_set_many_inside_database_transaction():
