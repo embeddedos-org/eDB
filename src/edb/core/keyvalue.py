@@ -29,14 +29,14 @@ _EXPIRE_INDEX = "CREATE INDEX IF NOT EXISTS _kv_expires_at_idx ON _kv(expires_at
 # within a transaction" there.
 _BATCH_SAVEPOINT = "_kv_batch"
 
-# Written out as whole statements rather than f-strings. The interpolated value
-# was only the module constant above, never caller input, but building SQL with
-# an f-string trips every raw-query scanner that reads this file, so the string
-# the scanner sees is now the string that runs. test_batch_savepoint_sql_matches
-# keeps these in step with _BATCH_SAVEPOINT.
-_SAVEPOINT_SQL = "SAVEPOINT _kv_batch"
-_ROLLBACK_TO_SAVEPOINT_SQL = "ROLLBACK TO SAVEPOINT _kv_batch"
-_RELEASE_SAVEPOINT_SQL = "RELEASE SAVEPOINT _kv_batch"
+# Built from the name above by concatenation, not with an f-string at the
+# execute() call. The interpolated value was only ever this module constant and
+# never caller input, but an f-string building SQL trips every raw-query scanner
+# that reads this file. Concatenating once here keeps _BATCH_SAVEPOINT the
+# single source of truth while each execute() is handed a finished string.
+_SAVEPOINT_SQL = "SAVEPOINT " + _BATCH_SAVEPOINT
+_ROLLBACK_TO_SAVEPOINT_SQL = "ROLLBACK TO SAVEPOINT " + _BATCH_SAVEPOINT
+_RELEASE_SAVEPOINT_SQL = "RELEASE SAVEPOINT " + _BATCH_SAVEPOINT
 
 # Fallback for keys per cleanup DELETE when the connection will not report its
 # own bind-variable limit. SQLITE_MAX_VARIABLE_NUMBER is 999 on SQLite builds

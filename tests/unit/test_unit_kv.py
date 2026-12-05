@@ -228,11 +228,13 @@ def test_set_many_inside_transaction_is_undone_by_outer_rollback():
 
 
 def test_batch_savepoint_sql_matches_the_savepoint_name():
-    # The statements are plain strings so no scanner sees SQL built by an
-    # f-string. That only holds if they keep naming the same savepoint.
+    # The statements reach execute() already built, so no scanner sees SQL
+    # assembled at the call. That only holds if they keep naming the savepoint
+    # the failure-path tests below assert on.
     assert f"SAVEPOINT {_BATCH_SAVEPOINT}" == _SAVEPOINT_SQL
     assert f"ROLLBACK TO SAVEPOINT {_BATCH_SAVEPOINT}" == _ROLLBACK_TO_SAVEPOINT_SQL
     assert f"RELEASE SAVEPOINT {_BATCH_SAVEPOINT}" == _RELEASE_SAVEPOINT_SQL
+    assert _BATCH_SAVEPOINT == "_kv_batch"
 
 
 def test_get_many_raises_when_cleanup_aborts_the_callers_transaction(kv_store, caplog):
