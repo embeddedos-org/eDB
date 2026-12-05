@@ -17,6 +17,10 @@ from edb.auth.models import Permission
 
 router = APIRouter()
 
+# GET /kv/keys lists keys, so an entry with this key could be written and
+# deleted over HTTP but never read back (eDB#316).
+RESERVED_KEY = "keys"
+
 
 class KVSetRequest(BaseModel):
     value: FiniteJSON
@@ -62,7 +66,12 @@ def set_value(
     state: Annotated[AppState, Depends(get_app_state)],
     user: Annotated[dict[str, Any], Depends(require_permission(Permission.DB_WRITE))],
 ) -> dict[str, Any]:
-    """Set a key-value pair."""
+    """Set a key-value pair. The key ``keys`` is reserved (see RESERVED_KEY)."""
+    if key == RESERVED_KEY:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"The key '{RESERVED_KEY}' is reserved: GET /kv/{RESERVED_KEY} lists keys",
+        )
     entry = state.database.kv.set(key, request.value, request.ttl)
     state.audit.log(
         event_type="query",
