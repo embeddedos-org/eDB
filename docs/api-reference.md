@@ -275,5 +275,7 @@ Get audit logs. `limit`: integer, 1 to 1000 (default 100); `offset`: integer, 0 
 ### `GET /admin/audit/verify`
 Verify audit log hash chain integrity.
 
+Returns `{"valid": true, "message": "...", "checkpoint": {"last_id": 42, "head": "..."}}`. The `checkpoint` is the newest entry's id and hash; when verification fails it is `null`, so never record a checkpoint from a failed verification. Pass a previously recorded checkpoint as `?last_id=42&head=...` to also check that no entry up to it was deleted. `last_id` and `head` must be given together, and `last_id` must be 1 to 9223372036854775807 (2^63 - 1); anything else returns 422.
+
 ### `GET /admin/stats`
 Get database statistics.
