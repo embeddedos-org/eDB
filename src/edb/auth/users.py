@@ -6,6 +6,7 @@ import functools
 import logging
 import re
 import secrets
+import sqlite3
 import uuid
 from datetime import UTC, datetime
 from typing import Any
@@ -97,7 +98,14 @@ class UserManager:
         self._engine.commit()
 
     def create_user(self, user_data: UserCreate, skip_password_check: bool = False) -> UserResponse:
-        """Create a new user with hashed password."""
+        """Create a new user with hashed password.
+
+        Raises ValueError if the username is taken, including when another call
+        takes it while this one hashes the password (eDB#311). That holds for a
+        call made outside Database.transaction(): inside one, SQLite refuses the
+        second writer with sqlite3.OperationalError ("database is locked") before
+        the UNIQUE constraint is reached.
+        """
         if self.get_by_username(user_data.username):
             raise ValueError(f"Username '{user_data.username}' already exists")
 
@@ -108,12 +116,28 @@ class UserManager:
         now = datetime.now(UTC).isoformat()
         password_hash = self._hash_password(user_data.password)
 
-        self._engine.execute(
-            f"""INSERT INTO "{USERS_TABLE}"
-            (id, username, password_hash, role, is_active, created_at, updated_at)
-            VALUES (?, ?, ?, ?, 1, ?, ?)""",
-            (user_id, user_data.username, password_hash, user_data.role.value, now, now),
-        )
+        try:
+            self._engine.execute(
+                f"""INSERT INTO "{USERS_TABLE}"
+                (id, username, password_hash, role, is_active, created_at, updated_at)
+                VALUES (?, ?, ?, ?, 1, ?, ?)""",
+                (user_id, user_data.username, password_hash, user_data.role.value, now, now),
+            )
+        except sqlite3.IntegrityError as e:
+            # The check above runs before bcrypt, which takes a while, so another
+            # request can create the same username in between; the UNIQUE
+            # constraint then refuses this INSERT (eDB#311). Same error as the
+            # check, so the route answers 409 either way. Any other constraint
+            # failure keeps its own error.
+            if self.get_by_username(user_data.username) is not None:
+                # %r: the username is anonymous input and may hold a newline,
+                # which %s would write as a second, forged log line.
+                logger.info(
+                    "Username %r was taken between the check and the insert (eDB#311).",
+                    user_data.username,
+                )
+                raise ValueError(f"Username '{user_data.username}' already exists") from e
+            raise
         self._engine.commit()
 
         return UserResponse(
@@ -199,6 +223,21 @@ class UserManager:
         )
         self._engine.commit()
         return self._updated_or_refused(cursor.rowcount, user_id)
+
+    def reactivate_user(self, user_id: str) -> bool:
+        """Reactivate a deactivated user account.
+
+        Returns True if the user was inactive and is now active, False if there is
+        no such user or the user was already active.
+        """
+        now = datetime.now(UTC).isoformat()
+        cursor = self._engine.execute(
+            f'UPDATE "{USERS_TABLE}" SET is_active = 1, updated_at = ? '
+            "WHERE id = ? AND is_active = 0",
+            (now, user_id),
+        )
+        self._engine.commit()
+        return bool(cursor.rowcount > 0)
 
     def _updated_or_refused(self, rowcount: int, user_id: str) -> bool:
         """Turn an UPDATE's row count into the result: no row means either no such

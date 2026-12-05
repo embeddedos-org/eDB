@@ -9,6 +9,9 @@ role updates, deactivation, the ensure-admin bootstrap (both
 branches), and password changes.
 """
 
+import logging
+import sqlite3
+
 import pytest
 
 from edb.auth.models import Role, UserCreate
@@ -94,6 +97,72 @@ class TestCreateUser:
         make_user(manager)
         with pytest.raises(ValueError, match="already exists"):
             make_user(manager)
+
+    def test_username_taken_after_the_check_raises_the_same_error(self, monkeypatch, caplog):
+        # Another request can create the name between the check and the INSERT
+        # (bcrypt runs in between); the UNIQUE constraint must then give the
+        # same "already exists" error, not sqlite3.IntegrityError (eDB#311).
+        m = make_manager()
+        make_user(m)
+        real_get_by_username = m.get_by_username
+        calls = []
+
+        def misses_the_first_time(username):
+            calls.append(username)
+            return None if len(calls) == 1 else real_get_by_username(username)
+
+        monkeypatch.setattr(m, "get_by_username", misses_the_first_time)
+        with (
+            caplog.at_level(logging.INFO, logger="edb.auth.users"),
+            pytest.raises(ValueError, match="already exists") as exc,
+        ):
+            make_user(m)
+        # The constraint error stays attached, and the race is logged.
+        assert isinstance(exc.value.__cause__, sqlite3.IntegrityError)
+        assert "between the check and the insert" in caplog.text
+        assert [u.username for u in m.list_users()] == ["alice"]
+
+    def test_a_username_with_a_newline_is_logged_on_one_line(self, monkeypatch, caplog):
+        # Registration needs no login, so the username in the log line is
+        # anonymous input; a newline in it must not start a forged record.
+        name = "bob\nINFO edb.auth.users Admin 'root' created."
+        m = make_manager()
+        make_user(m, username=name)
+        real_get_by_username = m.get_by_username
+        calls = []
+
+        def misses_the_first_time(username):
+            calls.append(username)
+            return None if len(calls) == 1 else real_get_by_username(username)
+
+        monkeypatch.setattr(m, "get_by_username", misses_the_first_time)
+        with (
+            caplog.at_level(logging.INFO, logger="edb.auth.users"),
+            pytest.raises(ValueError, match="already exists"),
+        ):
+            make_user(m, username=name)
+        [message] = [
+            r.getMessage() for r in caplog.records if "between the check" in r.getMessage()
+        ]
+        assert "\n" not in message
+        assert repr(name) in message
+
+    def test_another_constraint_failure_keeps_its_own_error(self, monkeypatch):
+        # Only a taken username becomes "already exists"; any other
+        # IntegrityError from the INSERT is raised as it is.
+        m = make_manager()
+        real_execute = m._engine.execute
+
+        def execute(sql, params=()):
+            if sql.lstrip().startswith("INSERT INTO"):
+                raise sqlite3.IntegrityError("NOT NULL constraint failed: _edb_users.role")
+            return real_execute(sql, params)
+
+        monkeypatch.setattr(m._engine, "execute", execute)
+        with pytest.raises(sqlite3.IntegrityError, match="NOT NULL"):
+            make_user(m)
+        monkeypatch.undo()
+        assert m.list_users() == []
 
     def test_weak_password_rejected(self):
         manager = make_manager()
@@ -204,6 +273,23 @@ class TestUpdateRoleAndDeactivate:
 
     def test_deactivate_missing_returns_false(self):
         assert make_manager().deactivate_user("no-such-id") is False
+
+    def test_reactivate_a_deactivated_user(self):
+        manager = make_manager()
+        make_user(manager, "root", role=Role.ADMIN)
+        bob = make_user(manager, "bob")
+        assert manager.deactivate_user(bob.id) is True
+        assert manager.reactivate_user(bob.id) is True
+        stored = manager.get_by_id(bob.id)
+        assert stored is not None
+        assert stored.is_active
+        assert manager.authenticate("bob", STRONG) is not None
+
+    def test_reactivate_an_active_or_missing_user_returns_false(self):
+        manager = make_manager()
+        bob = make_user(manager, "bob")
+        assert manager.reactivate_user(bob.id) is False
+        assert manager.reactivate_user("no-such-id") is False
 
 
 class TestLastActiveAdmin:

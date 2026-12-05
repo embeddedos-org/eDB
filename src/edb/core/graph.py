@@ -54,15 +54,16 @@ class GraphStore:
         find_nodes(label=None, limit=100, offset=0) -> list[dict]
         delete_node(node_id) -> bool
         add_edge(src, dst, relationship, properties={}) -> dict
-        get_edges(node_id, direction='out', relationship=None) -> list[dict]
+        get_edges(node_id, direction='both', relationship=None) -> list[dict]
         delete_edge(edge_id) -> bool
-        traverse(start, relationship=None, depth=10) -> list[dict]
+        traverse(start, relationship=None, depth=1) -> list[dict]
         shortest_path(src, dst) -> list[str] | None
         node_count() -> int
         edge_count() -> int
 
     find_nodes() and get_edges() check their arguments and raise ValueError or
     TypeError instead of answering a different question (see their docstrings).
+    add_edge() raises ValueError unless both of its nodes exist.
     """
 
     def __init__(self, engine: StorageEngine) -> None:
@@ -127,26 +128,96 @@ class GraphStore:
         return [{"id": r["node_id"], "label": r["label"],
                  "properties": json.loads(r["properties"])} for r in rows]
 
+    def _node_exists(self, node_id: str) -> bool:
+        row = self._e.fetchone("SELECT 1 FROM _graph_nodes WHERE node_id = ?", (node_id,))
+        return row is not None
+
     def delete_node(self, node_id: str) -> bool:
+        """Delete a node and every edge that starts or ends at it.
+
+        Both deletes are one transaction, so an add_edge() on another
+        connection cannot land between them and leave an edge to the deleted
+        node (eDB#312). Inside Database.transaction() they are part of the
+        caller's transaction. Returns True if the node existed.
+        """
+        if self._e.conn.in_transaction:
+            return self._delete_node(node_id)
+        try:
+            # Inside the try, so an interrupt just after BEGIN still rolls back.
+            self._e.execute("BEGIN IMMEDIATE")
+            deleted = self._delete_node(node_id)
+            self._e.execute("COMMIT")
+        except BaseException:
+            # BaseException, so an interrupt does not leave the connection in
+            # the transaction (eDB#267).
+            self._e.rollback()
+            raise
+        return deleted
+
+    def _delete_node(self, node_id: str) -> bool:
         self._e.execute(
             "DELETE FROM _graph_edges WHERE src = ? OR dst = ?", (node_id, node_id)
         )
         cur = self._e.execute(
             "DELETE FROM _graph_nodes WHERE node_id = ?", (node_id,)
         )
-        self._e.commit()
         return cur.rowcount > 0
 
     # ── Edges ────────────────────────────────────────────────────────────────
     def add_edge(self, src: str, dst: str, relationship: str,
                  properties: dict | None = None, weight: float = 1.0) -> dict[str, Any]:
+        """Add a directed edge from node ``src`` to node ``dst`` and return it.
+
+        Both nodes must exist (eDB#312). The check and the insert are one
+        statement, and delete_node() deletes a node and its edges in one
+        transaction, so a node deleted at the same time cannot be left with an
+        edge.
+
+        Args:
+            src: The id of the node the edge starts at.
+            dst: The id of the node the edge ends at.
+            relationship: The edge's type, such as ``"KNOWS"``.
+            properties: The edge's properties; ``{}`` if None.
+            weight: The edge's weight.
+
+        Returns:
+            The edge as a dict with ``id``, ``source_id``, ``target_id``,
+            ``relationship``, ``properties`` and ``weight``.
+
+        Raises:
+            TypeError: ``src`` or ``dst`` is not a str.
+            ValueError: ``src`` or ``dst`` is not an existing node. Nothing is
+                written.
+
+        Example::
+
+            a = g.add_node("Person")["id"]
+            b = g.add_node("Person")["id"]
+            g.add_edge(a, b, "KNOWS")          # {"id": ..., "source_id": a, ...}
+            g.add_edge(a, "nobody", "KNOWS")   # ValueError: target node 'nobody' does not exist
+        """
+        for name, value in (("src", src), ("dst", dst)):
+            if not isinstance(value, str):
+                raise TypeError(f"{name} must be a str, not {type(value).__name__}")
         eid = str(uuid.uuid4())
         props = properties or {}
-        self._e.execute(
+        cur = self._e.execute(
             "INSERT INTO _graph_edges (edge_id, src, dst, relationship, properties, weight) "
-            "VALUES (?, ?, ?, ?, ?, ?)",
-            (eid, src, dst, relationship, json.dumps(props), weight),
+            "SELECT ?, ?, ?, ?, ?, ? "
+            "WHERE EXISTS (SELECT 1 FROM _graph_nodes WHERE node_id = ?) "
+            "AND EXISTS (SELECT 1 FROM _graph_nodes WHERE node_id = ?)",
+            (eid, src, dst, relationship, json.dumps(props), weight, src, dst),
         )
+        if cur.rowcount == 0:
+            missing = [
+                f"{end} node {node_id!r}"
+                for end, node_id in (("source", src), ("target", dst))
+                if not self._node_exists(node_id)
+            ]
+            if not missing:  # created between the insert and this check
+                missing = [f"source node {src!r} or target node {dst!r}"]
+            verb = "do" if len(missing) > 1 else "does"
+            raise ValueError(f"{' and '.join(missing)} {verb} not exist")
         self._e.commit()
         return {"id": eid, "source_id": src, "target_id": dst,
                 "relationship": relationship, "properties": props, "weight": weight}
@@ -154,13 +225,14 @@ class GraphStore:
     def get_edges(
         self,
         node_id: str,
-        direction: Literal["out", "in", "both"] = "out",
+        direction: Literal["out", "in", "both"] = "both",
         relationship: str | None = None,
     ) -> list[dict[str, Any]]:
         """Return the edges leaving ("out"), entering ("in") or touching ("both") a node.
 
         With a `relationship`, only edges of that type. Raises ValueError for any
-        other `direction`.
+        other `direction`. The default is "both", as for
+        GET /graph/nodes/{node_id}/edges (eDB#286; it was "out").
         """
         if direction == "out":
             query = "SELECT * FROM _graph_edges WHERE src = ?"
@@ -193,12 +265,16 @@ class GraphStore:
 
     # ── Traversal ────────────────────────────────────────────────────────────
     def traverse(self, start: str, relationship: str | None = None,
-                 depth: int = 10) -> list[dict[str, Any]]:
+                 depth: int = 1) -> list[dict[str, Any]]:
         """BFS traversal returning node dicts up to `depth` hops.
 
         When *relationship* is given, only edges with that relationship
-        are followed.
+        are followed. `depth` is an int of at least 1, default 1, as for
+        POST /graph/traverse (eDB#286; the default was 10, and 0 or a negative
+        depth returned the start node alone). Raises ValueError for a depth
+        below 1 and TypeError for one that is not an int.
         """
+        _check_page_arg("depth", depth, 1)
         visited: dict[str, int] = {start: 0}
         queue = [start]
         result = []
@@ -232,7 +308,13 @@ class GraphStore:
         return result
 
     def shortest_path(self, src: str, dst: str) -> list[str] | None:
-        """BFS shortest path. Returns None if no path exists."""
+        """BFS shortest path. Returns None if no path exists.
+
+        Also None if ``src`` or ``dst`` is not an existing node, even when they
+        are the same id (eDB#312).
+        """
+        if not (self._node_exists(src) and self._node_exists(dst)):
+            return None
         if src == dst:
             return [src]
         visited: dict[str, str | None] = {src: None}

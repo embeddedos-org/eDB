@@ -23,6 +23,20 @@
   entries, like deleting the newest ones, is detected only against a checkpoint recorded outside the
   database. eDB versions before this one report a keyed log as tampered, so enable the key only once
   rolling back to them is ruled out.
+- `PUT /admin/users/{user_id}/activate` and `UserManager.reactivate_user()` reactivate a deactivated
+  user; before, nothing could, short of editing `_edb_users` by hand. Reactivation revokes the tokens
+  the user was issued before it, so they log in again: deactivation does not revoke tokens (they stop
+  working because each request checks `is_active`), and without this an unexpired token from before
+  the deactivation would work again. As for a password change, a token issued in the same second as
+  the revocation is kept (token times are whole seconds). The revocation is written before the account
+  is reactivated, and requests now check the account before token revocation, so no request sees the
+  account active without the revocation. Every refusal is still a 401, but the `detail` changes for a
+  token that fails two checks: a revoked token of an inactive or unknown user now reports
+  `User not found or inactive` (before: `Invalid or expired token`, or `Invalid refresh token` on
+  `/auth/refresh`), and on `/auth/me` and other routes a revoked token of the wrong type reports
+  `Invalid token type` (before: `Invalid or expired token`); `/auth/refresh` still answers
+  `Invalid refresh token` for a token of the wrong type. An unknown id returns 404; an already active
+  user is left as it is, with its sessions, and the response says so.
 
 ### Fixed
 
@@ -30,16 +44,41 @@
   `BEGIN`. They opened their own transaction with `BEGIN`, which raised `cannot start a transaction
   within a transaction` there and rolled back the caller's whole transaction. They now use a savepoint,
   which nests; outside a transaction they still commit on their own.
+- `DocumentStore.update()` reads and writes the document in one transaction, so two updates of the
+  same document at the same time no longer lose one of them. Both merges reported success, but the
+  second write was based on the version before the first, so `PUT /docs/{collection}/{doc_id}` with
+  `{"a": 1}` and another with `{"b": 2}` could leave only one of the changes (#306). A second update
+  now waits for the first, up to the 5-second busy timeout. This covers `update()` called on its own.
+  Inside `Database.transaction()` it runs in the caller's transaction, as before, so two such
+  transactions updating at the same time can still fail with `database is locked`, as before.
 - `edb serve` reads `EDB_DB_PATH`, `EDB_API_HOST` and `EDB_API_PORT` from the environment and `.env`
   when `--db`, `--host` or `--port` is not given, and a flag that is given wins. Before, `--host` and
   `--port` always fell back to `127.0.0.1:8000`, a `.env` database path was replaced by `edb_data.db`,
   and an exported `EDB_DB_PATH` silently overrode `--db` while the startup banner showed the `--db` path.
+- `POST /auth/register` answers `409 Username '...' already exists` when two requests register the
+  same username at the same time; the second one ended in an unhandled `sqlite3.IntegrityError`, a
+  500 (#311). `UserManager.create_user()` checks the name before hashing the password, which takes a
+  while, so another request could take it in between; the database's `UNIQUE` constraint now decides,
+  and `create_user()` raises the same `ValueError` either way, with the constraint error as its cause.
+  This holds for `create_user()` called outside `Database.transaction()`, as the route calls it: inside
+  one, the second writer gets `sqlite3.OperationalError: database is locked` instead.
 - `POST /auth/password` signs out every session of the user: access and refresh tokens issued before
   the change are rejected, including the one used to make it, and the response says to log in again.
   Before, tokens issued with the old password stayed valid until they expired, because the marker
   `TokenBlacklist.revoke_all_for_user()` records was never checked. Token times are whole seconds, so
   a token issued in the same second as the change is kept for the rest of its lifetime: by default up
   to 60 minutes for an access token and 7 days for a refresh token.
+- The per-user token revocation check that runs on every authenticated request (the cutoff a
+  password change writes) no longer slows down as revocations accumulate: `_edb_token_blacklist`
+  gains a partial index on `(user_id, revoked_at)` holding only the cutoff markers, created on the
+  next open of an existing database (if another process holds the database lock then, eDB starts
+  without it, logs a warning and creates it on a later start). Before, the check read every user's cutoff markers; with
+  100,000 of them it took about 23 ms per request, now about 0.005 ms, and a user's own revoked
+  tokens (one per logout or refresh) are not in the index, so they cannot slow it either. eDB also
+  removes revoked tokens that have expired anyway each time it starts
+  (`TokenBlacklist.cleanup_expired()`, which nothing called); if the database is locked at that
+  moment, it starts without the cleanup and logs a warning. Cutoff markers have no expiry and are
+  kept.
 - `POST /auth/refresh` and every route that needs a login reject a token without a `jti` with 401.
   `POST /auth/logout` could not revoke such a token, although it answered `Logged out successfully`, and
   a refresh token without one was not single-use. Every token eDB has issued since logout revocation
@@ -182,6 +221,14 @@
 - `GET /graph/nodes?label=` no longer scans every node: `_graph_nodes` gains an index on `label`,
   named `idx_graph_nodes_label`. The index is created on the next open of an existing database and
   changes no results.
+- `GraphStore.add_edge()` and `POST /graph/edges` refuse an edge whose source or target node does
+  not exist (#312): `add_edge()` raises `ValueError` naming the missing node and the route returns
+  404 with that message. Before, the edge was stored with no node owning it, and a node created
+  later under that id inherited it. `GraphStore.shortest_path()` returns `None` when either end does
+  not exist; it returned `[x]` for `shortest_path(x, x)` with no node `x`. `GraphStore.delete_node()`
+  deletes the node and its edges in one transaction, so an edge added from another connection at the
+  same moment cannot be left pointing at the deleted node, and `add_edge()` raises `TypeError` for a
+  source or target id that is not a `str`.
 - `GraphStore.find_nodes()` and `GraphStore.get_edges()` check their own arguments, as the
   `/graph/*` routes already did, so Python callers get an error instead of a wrong answer.
   `find_nodes()` takes an `int` `limit` from 1 to 2^63 - 1 and `offset` from 0 to 2^63 - 1, and
@@ -245,6 +292,10 @@
 - `StorageEngine.close()` (and `Database.close()`) closes the connections of every thread, not only
   the calling thread's. A thread that uses the engine afterwards opens a new connection; for
   `:memory:` that is a new, empty database.
+- `PUT /kv/keys` returns 422 instead of storing an entry that could never be read over HTTP:
+  `GET /kv/keys` lists keys, so an entry under the key `keys` could be written and deleted but not
+  read back (#316). The key is reserved for writes over HTTP; `DELETE /kv/keys` still removes an
+  entry stored before, and `keys/...` keys are unaffected. The store and eBot queries are unchanged.
 - The API rate limiter: a 429 now carries the CORS headers, so a browser app on an allowed origin can
   read it instead of seeing a CORS error; browser preflight (`OPTIONS`) requests no longer count
   against the limit; and setting the system clock back no longer keeps clients locked out, since the
@@ -252,13 +303,40 @@
   preflight requests are answered by CORS and are not rate limited at all: an accepted trade-off, as
   they need no authentication and reach no route. `X-Process-Time` and the request log measure
   durations on the monotonic clock too.
+- `FullTextSearch` no longer lets an index name reach another index whose name differs only in case.
+  SQLite table names ignore case, so `Articles` and `articles` shared one table: `drop_index("articles")`
+  deleted the documents of `Articles`, `delete_document("articles", ...)` deleted from it, and
+  `create_index("articles", ...)` was accepted (#307). `create_index()` now refuses such a name, and
+  `drop_index()` and `delete_document()` refuse a name that maps to another index's table, with
+  `ValueError`. Where a database already records two such names for one table, `index_document()`,
+  `search()`, `delete_document()` and `drop_index()` refuse both until one is removed from
+  `_fts_meta`. `create_index()`, `drop_index()`, `delete_document()` and `index_document()` each run
+  in one write transaction (or in the caller's, inside `Database.transaction()`), so a failed call
+  leaves no table or row behind and a failed re-index keeps the previous document. Two creates at the
+  same time cannot both pass the check; inside `Database.transaction()` the second one gets
+  `sqlite3.OperationalError: database is locked` rather than the `ValueError`;
+  `drop_index()` still removes a table that has no `_fts_meta` row. `delete_document()` on an index
+  that does not exist now raises `ValueError`, as `index_document()` does, instead of
+  `sqlite3.OperationalError`: a caller catching `sqlite3.OperationalError` there should catch
+  `ValueError` instead.
 
 ### Changed
 
+- **Behavior change: `GraphStore` defaults match the `/graph` routes** (#286). `traverse()` walks 1
+  hop by default, as `POST /graph/traverse` does (it walked 10), and `get_edges()` returns edges in
+  both directions by default, as `GET /graph/nodes/{node_id}/edges` does (it returned outgoing
+  edges only). Python callers that relied on the old defaults must pass `depth=10` or
+  `direction="out"`. `traverse()` also checks `depth` as the route does: `ValueError` below 1 (0 or
+  a negative depth returned the start node alone) and `TypeError` for a value that is not an `int`.
 - **Behavior change: prefix matching is now case-sensitive and literal** in `list_keys`,
   `GET /kv/keys?prefix=` and the `kv list` query, like `get()` and `delete()`. `prefix=user` no longer returns
   `User_2`, and `_` and `%` match only themselves. Callers that relied on ASCII case folding must
   pass the exact case.
+- **Behavior change: `depth` on `POST /graph/traverse` and `ttl` on `PUT /kv/{key}` must be JSON
+  numbers.** The first refuses a `depth` of `true`, `false`, `3.0` or `"3"`, and the second a `ttl` of
+  `true`, `false` or `"5"`, with 422; they were converted, so `"depth": true` traversed one level and
+  `"ttl": "5"` set a 5-second TTL (#303). A `ttl` of `5` or `1.5` is still accepted. A `kv set` query
+  run through `QueryParser` and `QueryPlanner` (as `POST /ebot/query` does) still converts `ttl` (#305).
 - **Behavior change: one paging range on every route.** `limit` must be 1 to 1000 and `offset` 0 or
   more (at most 2^63 - 1) in the bodies of `POST /sql/tables/{table_name}/select` and
   `POST /docs/{collection}/find` too, as on `GET /sql/tables/{table_name}`, `GET /admin/audit` and

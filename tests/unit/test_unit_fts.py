@@ -10,8 +10,11 @@ source; tests_backup/test_fts.py (never collected — pyproject sets
 testpaths = ["tests"]) served as an oracle for intent only.
 """
 
+import threading
+
 import pytest
 
+from edb.core.engine import StorageEngine
 from edb.core.fts import FullTextSearch, SearchResult
 
 
@@ -164,3 +167,236 @@ class TestDeleteDocument:
         articles.index_document("articles", "1", {"title": "Python", "body": "code"})
         articles.delete_document("articles", "1")
         assert articles.search("articles", "Python") == []
+
+    def test_delete_on_a_missing_index_raises(self, fts):
+        with pytest.raises(ValueError, match="does not exist"):
+            fts.delete_document("never_existed", "1")
+
+
+# SQLite table names ignore case but index names do not, so "Articles" and
+# "articles" mapped to one _fts_ table, and a call on either name reached the
+# other index's documents (eDB#307).
+class TestNamesDifferingOnlyInCase:
+    @pytest.fixture
+    def upper(self, fts):
+        fts.create_index("Articles", ["title"])
+        fts.index_document("Articles", "a1", {"title": "sqlite tips"})
+        return fts
+
+    def found(self, fts):
+        return [r.doc_id for r in fts.search("Articles", "sqlite")]
+
+    @pytest.mark.parametrize("fields", [["title"], ["body", "author"]])
+    def test_create_index_is_refused(self, upper, fields):
+        with pytest.raises(ValueError, match="only in case"):
+            upper.create_index("articles", fields)
+        assert upper.list_indexes() == ["Articles"]
+        assert self.found(upper) == ["a1"]
+
+    def test_creating_the_same_name_again_still_works(self, upper):
+        upper.create_index("Articles", ["title"])
+        assert upper.list_indexes() == ["Articles"]
+
+    def test_drop_index_leaves_the_other_index_alone(self, upper):
+        with pytest.raises(ValueError, match="same table"):
+            upper.drop_index("articles")
+        assert upper.list_indexes() == ["Articles"]
+        assert self.found(upper) == ["a1"]
+
+    def test_delete_document_leaves_the_other_index_alone(self, upper):
+        with pytest.raises(ValueError, match="does not exist"):
+            upper.delete_document("articles", "a1")
+        assert self.found(upper) == ["a1"]
+
+    # A database written before eDB#307 can record both names for one table.
+    # Changing either would change both, so drop and delete refuse.
+    @pytest.fixture
+    def recorded_twice(self, upper):
+        upper._e.execute(
+            "INSERT INTO _fts_meta (index_name, fields) VALUES ('articles', '[\"title\"]')"
+        )
+        upper._e.commit()
+        return upper
+
+    @pytest.mark.parametrize("name", ["Articles", "articles"])
+    def test_every_call_refuses_names_recorded_for_one_table(self, recorded_twice, name):
+        for call in (
+            lambda: recorded_twice.drop_index(name),
+            lambda: recorded_twice.delete_document(name, "a1"),
+            lambda: recorded_twice.index_document(name, "a1", {"title": "replaced"}),
+            lambda: recorded_twice.search(name, "sqlite"),
+        ):
+            with pytest.raises(ValueError, match="same table"):
+                call()
+        assert recorded_twice.list_indexes() == ["Articles", "articles"]
+        rows = recorded_twice._e.execute("SELECT doc_id, title FROM _fts_Articles").fetchall()
+        assert [(r["doc_id"], r["title"]) for r in rows] == [("a1", "sqlite tips")]
+
+    def test_removing_one_recorded_name_lets_the_other_be_dropped(self, recorded_twice):
+        recorded_twice._e.execute("DELETE FROM _fts_meta WHERE index_name = 'articles'")
+        recorded_twice._e.commit()
+        recorded_twice.drop_index("Articles")
+        assert recorded_twice.list_indexes() == []
+
+
+class _Rows:
+    """Rows already fetched, served like the cursor they came from."""
+
+    def __init__(self, rows):
+        self._rows = rows
+
+    def fetchone(self):
+        return self._rows[0] if self._rows else None
+
+
+# A table with no _fts_meta row, as a create_index() that failed between its
+# CREATE and its metadata row could leave before it was one transaction (eDB#307).
+class TestOrphanTable:
+    @pytest.fixture
+    def orphan(self, fts):
+        fts._e.execute("CREATE VIRTUAL TABLE _fts_articles USING fts5(doc_id UNINDEXED, title)")
+        fts._e.commit()
+        return fts
+
+    def test_drop_index_removes_it_and_the_name_can_be_created_again(self, orphan):
+        orphan.drop_index("articles")
+        rows = orphan._e.execute("SELECT name FROM sqlite_master WHERE name = '_fts_articles'")
+        assert rows.fetchall() == []
+        orphan.create_index("articles", ["body"])
+        orphan.index_document("articles", "2", {"body": "new"})
+        assert [r.doc_id for r in orphan.search("articles", "new")] == ["2"]
+
+
+# create_index() and drop_index() each run in one write transaction (eDB#307).
+class TestCreateIndexIsOneTransaction:
+    def test_a_failed_create_leaves_no_table_behind(self, fts, monkeypatch):
+        real_execute = StorageEngine.execute
+
+        def execute(self, sql, params=()):
+            if sql.startswith("INSERT OR REPLACE INTO _fts_meta"):
+                raise RuntimeError("disk full")
+            return real_execute(self, sql, params)
+
+        with monkeypatch.context() as m:
+            m.setattr(StorageEngine, "execute", execute)
+            with pytest.raises(RuntimeError):
+                fts.create_index("articles", ["title"])
+        tables = fts._e.execute("SELECT name FROM sqlite_master WHERE name = '_fts_articles'")
+        assert tables.fetchall() == []
+        assert not fts._e.conn.in_transaction
+        # So the name is free for a different set of fields.
+        fts.create_index("articles", ["body"])
+        fts.index_document("articles", "1", {"body": "kept"})
+        assert [r.doc_id for r in fts.search("articles", "kept")] == ["1"]
+
+    def test_a_failed_drop_leaves_the_index_in_place(self, articles, monkeypatch):
+        articles.index_document("articles", "1", {"title": "kept", "body": "intact"})
+        real_execute = StorageEngine.execute
+
+        def execute(self, sql, params=()):
+            if sql.startswith("DELETE FROM _fts_meta"):
+                raise RuntimeError("disk full")
+            return real_execute(self, sql, params)
+
+        with monkeypatch.context() as m:
+            m.setattr(StorageEngine, "execute", execute)
+            with pytest.raises(RuntimeError):
+                articles.drop_index("articles")
+        assert articles.list_indexes() == ["articles"]
+        assert [r.doc_id for r in articles.search("articles", "intact")] == ["1"]
+
+    def test_a_failed_reindex_keeps_the_previous_document(self, articles, monkeypatch):
+        articles.index_document("articles", "1", {"title": "original", "body": "text"})
+        real_execute = StorageEngine.execute
+
+        def execute(self, sql, params=()):
+            if sql.startswith("INSERT INTO _fts_articles"):
+                raise RuntimeError("disk full")
+            return real_execute(self, sql, params)
+
+        with monkeypatch.context() as m:
+            m.setattr(StorageEngine, "execute", execute)
+            with pytest.raises(RuntimeError):
+                articles.index_document("articles", "1", {"title": "replacement", "body": "text"})
+        assert [r.doc_id for r in articles.search("articles", "original")] == ["1"]
+        assert not articles._e.conn.in_transaction
+
+    def test_concurrent_creates_of_names_differing_in_case_record_one(self, tmp_path, monkeypatch):
+        fts = FullTextSearch(StorageEngine(str(tmp_path / "t.db")))
+        first_creating, second_started, second_checked = (threading.Event() for _ in range(3))
+        real_execute = StorageEngine.execute
+
+        def execute(self, sql, params=()):
+            cur = real_execute(self, sql, params)
+            if "COLLATE NOCASE" in sql and first_creating.is_set():
+                # The second create's case check has run (and seen no clash).
+                rows = cur.fetchall()
+                second_checked.set()
+                return _Rows(rows)
+            if sql.startswith("CREATE VIRTUAL TABLE") and not first_creating.is_set():
+                # Let the second create run its case check before this one is
+                # recorded, if it can. With the fix it waits for the write lock.
+                first_creating.set()
+                assert second_started.wait(timeout=5)
+                second_checked.wait(timeout=1)
+            return cur
+
+        monkeypatch.setattr(StorageEngine, "execute", execute)
+        outcome = {}
+
+        def create(name, started=None):
+            if started is not None:
+                started.set()
+            try:
+                fts.create_index(name, ["title"])
+                outcome[name] = "created"
+            except ValueError:
+                outcome[name] = "refused"
+            except Exception as e:
+                outcome[name] = repr(e)
+
+        first = threading.Thread(target=create, args=("Articles",))
+        first.start()
+        assert first_creating.wait(timeout=5)
+        second = threading.Thread(target=create, args=("articles", second_started))
+        second.start()
+        first.join(timeout=10)
+        second.join(timeout=10)
+        monkeypatch.undo()
+        assert outcome == {"Articles": "created", "articles": "refused"}
+        assert fts.list_indexes() == ["Articles"]
+
+
+# Inside Database.transaction(), FTS writes run in the caller's transaction:
+# kept when it commits, undone when it rolls back.
+class TestInsideACallersTransaction:
+    @pytest.fixture
+    def db(self):
+        from edb.core.database import Database
+
+        db = Database(":memory:")
+        yield db
+        db.close()
+
+    def test_a_rolled_back_create_leaves_no_index(self, db):
+        with pytest.raises(RuntimeError), db.transaction():
+            db.fts.create_index("articles", ["title"])
+            raise RuntimeError("abort")
+        assert db.fts.list_indexes() == []
+        assert not db.engine.conn.in_transaction
+
+    def test_a_committed_block_keeps_index_and_document(self, db):
+        with db.transaction():
+            db.fts.create_index("articles", ["title"])
+            db.fts.index_document("articles", "1", {"title": "kept"})
+        assert [r.doc_id for r in db.fts.search("articles", "kept")] == ["1"]
+
+    def test_rolled_back_delete_and_drop_keep_the_document(self, db):
+        db.fts.create_index("articles", ["title"])
+        db.fts.index_document("articles", "1", {"title": "kept"})
+        with pytest.raises(RuntimeError), db.transaction():
+            assert db.fts.delete_document("articles", "1") is True
+            db.fts.drop_index("articles")
+            raise RuntimeError("abort")
+        assert [r.doc_id for r in db.fts.search("articles", "kept")] == ["1"]
+        assert not db.engine.conn.in_transaction

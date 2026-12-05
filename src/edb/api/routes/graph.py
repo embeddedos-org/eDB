@@ -30,7 +30,9 @@ class AddEdgeRequest(BaseModel):
 class TraverseRequest(BaseModel):
     start_id: str
     relationship: str | None = None
-    depth: int = Field(default=1, ge=1)
+    # Strict: a JSON integer only. Without it true, 3.0 and "3" were converted
+    # and passed the range check (eDB#303).
+    depth: int = Field(default=1, ge=1, strict=True)
 
 
 @router.post("/nodes", status_code=status.HTTP_201_CREATED)
@@ -87,12 +89,18 @@ def add_edge(
     state: Annotated[AppState, Depends(get_app_state)],
     user: Annotated[dict[str, Any], Depends(require_permission(Permission.DB_WRITE))],
 ) -> dict[str, Any]:
-    edge = state.database.graph.add_edge(
-        request.source_id,
-        request.target_id,
-        request.relationship,
-        request.properties,
-    )
+    try:
+        edge = state.database.graph.add_edge(
+            request.source_id,
+            request.target_id,
+            request.relationship,
+            request.properties,
+        )
+    except ValueError as exc:
+        # add_edge() raises ValueError only for a node that does not exist
+        # (eDB#312), so 404 is right; its TypeError cannot happen here, since
+        # the request model makes both ids a str.
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     return cast(dict[str, Any], edge)
 
 
