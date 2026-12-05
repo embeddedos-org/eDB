@@ -206,6 +206,14 @@ class TestParserRejectsUnstorableValues(unittest.TestCase):
                         self.p.parse(body)
                     self.assertIn("not valid JSON numbers", str(ctx.exception))
 
+    def test_a_dict_key_that_is_not_a_string_is_refused(self):
+        # json.dumps would store it as a string key (eDB#318).
+        for name, body in self.writes({1: "a"}).items():
+            with self.subTest(write=name):
+                with self.assertRaises(QueryParseError) as ctx:
+                    self.p.parse(body)
+                self.assertIn("keys must be strings", str(ctx.exception))
+
     def test_values_nested_past_the_limit_are_refused(self):
         # MAX_JSON_DEPTH lists inside the {"x": ...} object nest one level too deep.
         too_deep = json.loads("[" * MAX_JSON_DEPTH + "1" + "]" * MAX_JSON_DEPTH)

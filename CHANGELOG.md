@@ -42,6 +42,16 @@
   was added carries a `jti`, so only tokens from before then are affected. The same check also
   rejects a token whose `jti` or `sub` is not a non-empty string, or whose `iat` is not a plain
   integer, rather than passing the claim to the blacklist query.
+- A JSON object or array in a SQL insert or update is stored as JSON text. `POST /sql/tables/{table}/insert`
+  and `PUT /sql/tables/{table}/update` answered 400 with the driver's "Error binding parameter" for
+  one, so a `JSON` column only took a value already serialized as a string (#318).
+  `RelationalStore.insert()`, `insert_many()` and `update()` now write a `dict`, `list` or `tuple`
+  value with `json.dumps`, in any column, and refuse one holding NaN, an infinity or a `dict` key
+  that is not a string, or nested more than 100 levels deep (the API's limit), or holding a value JSON
+  has no type for (a `set`, `bytes`), with `ValueError`. Reads return the JSON text, as for a string
+  stored before. The shared JSON check (`edb.core.json_limits.check_json_value()`) now refuses a
+  non-string `dict` key everywhere it is used, so the query layer refuses one too (`QueryParseError`);
+  over HTTP every JSON key is a string, so nothing changes there.
 - `edb restore` refuses a `--source` that is not an eDB database before it replaces anything. It
   copied any file over the database and reported success, so a wrong `--source` (a text file, an empty
   or truncated download, another program's SQLite file) destroyed the database and its `-wal` (#314).

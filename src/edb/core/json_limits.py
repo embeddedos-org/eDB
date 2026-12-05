@@ -19,7 +19,12 @@ MAX_JSON_DEPTH = 100
 
 
 def check_json_value(value: Any) -> Any:
-    """Return `value` unchanged, or raise ValueError if eDB must not store it."""
+    """Return `value` unchanged, or raise ValueError if eDB must not store it.
+
+    Refused: NaN and infinities, nesting deeper than MAX_JSON_DEPTH, and a dict
+    key that is not a string, which json.dumps() would turn into one, so 1 and
+    "1" would collide in the stored object (eDB#318).
+    """
     # Python's JSON parser accepts NaN and Infinity, but they are not valid JSON.
     # Stored as-is, they were written to the database as invalid JSON and read
     # back as null, so a value containing one is rejected instead.
@@ -36,7 +41,10 @@ def check_json_value(value: Any) -> Any:
         if isinstance(item, float) and not math.isfinite(item):
             raise ValueError("NaN and Infinity are not valid JSON numbers")
         if isinstance(item, dict):
-            stack.extend((v, depth + 1) for v in item.values())
+            for key, child in item.items():
+                if not isinstance(key, str):
+                    raise ValueError(f"JSON object keys must be strings, not {key!r}")
+                stack.append((child, depth + 1))
         elif isinstance(item, (list, tuple)):
             # A tuple never comes from JSON, but a Python caller of the query layer
             # can pass one, and json.dumps() stores it as an array.

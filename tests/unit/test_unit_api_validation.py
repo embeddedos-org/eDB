@@ -92,3 +92,16 @@ def test_tuples_are_checked_like_lists():
         value = (value,)
     with pytest.raises(ValueError, match="levels deep"):
         check_json_value(value)
+
+
+# A dict key that is not a string would be turned into one by json.dumps(), so
+# {1: .., "1": ..} would collide in the stored object (eDB#318).
+@pytest.mark.parametrize("value", [{1: "a"}, {"a": [{None: 1}]}, ({2.5: 1},), [{(1, 2): 3}]])
+def test_rejects_a_dict_key_that_is_not_a_string(value):
+    with pytest.raises(ValueError, match="keys must be strings"):
+        check_json_value(value)
+
+
+def test_accepts_string_keys_at_any_depth():
+    value = {"a": {"b": [{"c": 1}]}}
+    assert check_json_value(value) is value
