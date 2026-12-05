@@ -21,6 +21,9 @@ precision = 2
 # measures 96.79%, CI's unit job 91.57% -- the unit job is the binding one),
 # then 90 -> 95 on 2026-11-19: CI's unit job already measured 98.63%, so
 # the raise uses headroom the unit suite had; tests/integration/test_api_graph.py
-# takes api/routes/graph.py to 100% in the weekly full run (97.88%).
+# takes api/routes/graph.py to 100% in the weekly full run (97.88%),
+# then 95 -> 97 on 2026-12-04 with tests/unit/test_unit_dependencies.py
+# (api/dependencies.py 40.86% -> 100% in the unit job; CI's unit job
+# 96.62% -> 98.57%, the weekly full run 98.07%, so 97 keeps a point of room).
 # Raise as coverage grows (#88); never lower.
-fail_under = 95
+fail_under = 97
