@@ -198,7 +198,16 @@ def test_set_many_inside_transaction_is_undone_by_outer_rollback():
     db = Database(":memory:")
     with pytest.raises(RuntimeError, match="boom"), db.transaction():
         db.kv.set_many({"a": 1, "b": 2})
+        # Without this the test is vacuous: a set_many() that wrote nothing
+        # at all would still leave count() == 0 below, so the rollback would
+        # not actually be under test. Verified -- stubbing set_many() to a
+        # no-op fails here and passed before this line existed.
+        assert db.kv.count() == 2
         raise RuntimeError("boom")
+    # Reached: pytest.raises swallows the RuntimeError. CodeQL calls this
+    # unreachable, but replacing 0 with a wrong value fails the test, so it
+    # runs. Its suggested fix -- nesting the two context managers -- is what
+    # ruff SIM117 rejects, so the combined form stays.
     assert db.kv.count() == 0
     db.close()
 
