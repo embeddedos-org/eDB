@@ -269,6 +269,20 @@ class TestBackupRestore:
         assert db2.kv.get("k") == "v"
         db2.close()
 
+    def test_restore_leaves_no_files_beside_the_database(self, monkeypatch, tmp_path):
+        # Checking the temporary copy used to leave its -wal and -shm behind
+        # (live.db.<random>.restore-tmp-wal / -shm) after every restore.
+        from edb.core.database import Database
+
+        backup = str(tmp_path / "backup.db")
+        db = Database(backup)
+        db.kv.set("k", "backup value")
+        db.close()
+        target = str(tmp_path / "live.db")
+        Database(target).close()
+        run_cli(monkeypatch, ["restore", "--source", backup, "--db", target])
+        assert sorted(p.name for p in tmp_path.iterdir()) == ["backup.db", "live.db"]
+
     def test_backup_of_a_missing_database_fails_and_creates_nothing(
         self, monkeypatch, tmp_path, capsys
     ):

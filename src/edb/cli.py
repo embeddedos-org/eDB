@@ -222,58 +222,12 @@ def _cmd_backup(args: argparse.Namespace) -> None:
     print(f"✅ Backup created: {args.dest}")
 
 
-# Tables only eDB creates. A backup must hold at least one: which ones depends on
-# what the database was used for (the API adds the users, audit and token tables).
-_EDB_TABLES = (
-    "_kv",
-    "_documents",
-    "_doc_collections",
-    "_graph_nodes",
-    "_graph_edges",
-    "_fts_meta",
-    "_edb_users",
-    "_edb_audit_log",
-    "_edb_token_blacklist",
-)
-
-
-def _restore_problem(path: str) -> str | None:
-    """Why the file at path cannot be restored, or None if it can.
-
-    It must open as a SQLite database, pass PRAGMA quick_check and hold at least
-    one of eDB's own tables: an empty file opens as an empty database, and another
-    program's SQLite file passes the check too (eDB#314).
-    """
-    import sqlite3
-    from pathlib import Path
-
-    try:
-        conn = sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True)
-        try:
-            # One error is enough to refuse, and keeps the message to one line.
-            check = [row[0] for row in conn.execute("PRAGMA quick_check(1)")]
-            placeholders = ", ".join("?" * len(_EDB_TABLES))
-            found = conn.execute(
-                "SELECT COUNT(*) FROM sqlite_master"
-                f" WHERE type = 'table' AND name IN ({placeholders})",
-                _EDB_TABLES,
-            ).fetchone()[0]
-        finally:
-            conn.close()
-    except sqlite3.DatabaseError as e:
-        return str(e)
-    if check != ["ok"]:
-        # SQLite's report spans lines ("*** in database main ***" first).
-        return " ".join(" ".join(check).split())
-    if found == 0:
-        return "it holds none of eDB's tables"
-    return None
-
-
 def _cmd_restore(args: argparse.Namespace) -> None:
     import os
     import shutil
     import tempfile
+
+    from edb.core.engine import StorageEngine
 
     # As in _cmd_backup(): a mistyped path must not end in a traceback.
     if not os.path.isfile(args.source):
@@ -317,7 +271,7 @@ def _cmd_restore(args: argparse.Namespace) -> None:
         except OSError as e:
             print(f"❌ Could not read {args.source} ({e.strerror}); nothing was restored.")
             raise SystemExit(1) from None
-        problem = _restore_problem(tmp_path)
+        problem = StorageEngine.backup_problem(tmp_path)
         if problem is not None:
             print(f"❌ {args.source} is not a usable eDB backup ({problem}); nothing was restored.")
             raise SystemExit(1)

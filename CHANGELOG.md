@@ -61,7 +61,8 @@
   itself, or that has a non-empty `-wal` beside it, since only the main file is copied and the writes
   in that `-wal` would be lost; a missing or unreadable `--source`, or a `--db` whose folder cannot be
   written, exits the same way instead of with a traceback. Each run copies to its own temporary file,
-  so two restores of one database cannot swap copies. What it cannot check: a copy of the database
+  so two restores of one database cannot swap copies. Checking that copy leaves no `-wal` or `-shm`
+  beside it (#317). What it cannot check: a copy of the database
   file taken while eDB had it open, without its `-wal`, is a valid older snapshot and restores
   without the writes that were still in the `-wal`. Make backups with `edb backup`, which copies a
   consistent database. Stop the server before restoring: a running one keeps writing to the database
