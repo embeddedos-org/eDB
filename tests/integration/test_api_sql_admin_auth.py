@@ -136,6 +136,255 @@ class TestSQLExecute:
         assert resp.status_code == 200
 
 
+class TestSQLExecuteInternalTables:
+    """POST /sql/execute refuses eDB's and SQLite's own tables, as the other SQL routes do (#278)."""
+
+    @pytest.mark.parametrize(
+        "sql, table",
+        [
+            ("SELECT username, password_hash FROM _edb_users", "_edb_users"),
+            ('SELECT * FROM "_EDB_USERS"', "_edb_users"),
+            ("SELECT * FROM main._edb_users", "_edb_users"),
+            (
+                "SELECT name FROM items WHERE name IN (SELECT username FROM _edb_users)",
+                "_edb_users",
+            ),
+            ("WITH u AS (SELECT * FROM _edb_users) SELECT count(*) FROM u", "_edb_users"),
+            ("INSERT INTO items (id, name) SELECT 99, password_hash FROM _edb_users", "_edb_users"),
+            ("DELETE FROM _edb_audit_log", "_edb_audit_log"),
+            ("UPDATE sqlite_sequence SET seq = 0 WHERE name = '_edb_audit_log'", "sqlite_sequence"),
+            ("SELECT * FROM sqlite_sequence", "sqlite_sequence"),
+            ("ALTER TABLE _edb_audit_log RENAME TO old_log", "_edb_audit_log"),
+        ],
+    )
+    def test_an_internal_table_is_refused(self, app_client, h, items_table, sql, table):
+        before = app_client.get("/admin/audit?limit=1000", headers=h).json()["logs"]
+        resp = app_client.post("/sql/execute", json={"sql": sql}, headers=h)
+        assert resp.status_code == 403
+        assert resp.json()["detail"] == f"Table '{table}' is internal and cannot be accessed"
+        # Nothing was read or changed: the audit log is all there and verifies.
+        after = app_client.get("/admin/audit?limit=1000", headers=h).json()["logs"]
+        assert {e["id"] for e in before} <= {e["id"] for e in after}
+        # The refusal itself is recorded.
+        refused = [e for e in after if e["action"] == "sql_execute_refused"]
+        assert [e["details"] for e in refused] == [
+            {"sql": sql, "reason": f"Table '{table}' is internal and cannot be accessed"}
+        ]
+        assert app_client.get("/admin/audit/verify", headers=h).json()["valid"] is True
+        rows = app_client.get("/sql/tables/items", headers=h).json()["rows"]
+        assert [r["id"] for r in rows] == [1, 2]
+
+    @pytest.mark.parametrize(
+        "sql",
+        [
+            "CREATE VIEW leak AS SELECT * FROM _edb_users",
+            "CREATE VIEW item_names AS SELECT name FROM items",
+            "CREATE TRIGGER wipe AFTER INSERT ON items BEGIN DELETE FROM _edb_audit_log; END",
+        ],
+    )
+    def test_creating_a_view_or_trigger_is_refused(self, app_client, h, items_table, sql):
+        resp = app_client.post("/sql/execute", json={"sql": sql}, headers=h)
+        assert resp.status_code == 403
+        assert resp.json()["detail"] == "Views and triggers cannot be created through /sql/execute"
+
+    def test_attach_is_refused_and_creates_no_file(self, app_client, h, tmp_path):
+        target = tmp_path / "other.db"
+        for sql in (f"ATTACH DATABASE '{target}' AS ext", "DETACH DATABASE main"):
+            resp = app_client.post("/sql/execute", json={"sql": sql}, headers=h)
+            assert resp.status_code == 403, sql
+            assert resp.json()["detail"] == (
+                "ATTACH, DETACH and VACUUM are not allowed through /sql/execute"
+            )
+        assert not target.exists()
+
+    @pytest.mark.parametrize(
+        "sql",
+        [
+            "PRAGMA foreign_keys = OFF",
+            "PRAGMA ignore_check_constraints = ON",
+            "PRAGMA synchronous = OFF",
+            "PRAGMA user_version = 3",
+            "PRAGMA main.writable_schema = 1",
+        ],
+    )
+    def test_setting_a_pragma_is_refused(self, app_client, h, sql):
+        resp = app_client.post("/sql/execute", json={"sql": sql}, headers=h)
+        assert resp.status_code == 403
+        assert resp.json()["detail"].endswith("cannot be set through /sql/execute")
+        # The connection's settings are unchanged for later requests.
+        resp = app_client.post("/sql/execute", json={"sql": "PRAGMA foreign_keys"}, headers=h)
+        assert resp.json()["rows"] == [{"foreign_keys": 1}]
+
+    @pytest.mark.parametrize(
+        "sql",
+        [
+            "PRAGMA table_info(items)",
+            "SELECT name FROM pragma_table_info('items')",
+            "PRAGMA index_list(items)",
+            "PRAGMA foreign_keys",
+        ],
+    )
+    def test_reading_a_pragma_still_works(self, app_client, h, items_table, sql):
+        assert app_client.post("/sql/execute", json={"sql": sql}, headers=h).status_code == 200
+
+    def test_an_existing_view_or_trigger_can_still_be_dropped(self, app_client, h, items_table):
+        # The way to remove one created before this check, or by the CLI.
+        engine = app_client.app.state.edb.database.engine
+        engine.execute("CREATE VIEW item_names AS SELECT name FROM items")
+        engine.execute("CREATE TRIGGER noop AFTER INSERT ON items BEGIN SELECT 1; END")
+        for sql in ("DROP VIEW item_names", "DROP TRIGGER noop"):
+            assert app_client.post("/sql/execute", json={"sql": sql}, headers=h).status_code == 200
+
+    def test_vacuum_is_refused_with_a_message_that_names_it(self, app_client, h):
+        # VACUUM attaches a temporary database to rebuild into, so it reaches
+        # the ATTACH rule; the message must not leave the caller guessing.
+        resp = app_client.post("/sql/execute", json={"sql": "VACUUM"}, headers=h)
+        assert resp.status_code == 403
+        assert "VACUUM" in resp.json()["detail"]
+
+    def test_writable_schema_is_refused(self, app_client, h):
+        resp = app_client.post(
+            "/sql/execute", json={"sql": "PRAGMA writable_schema = ON"}, headers=h
+        )
+        assert resp.status_code == 403
+
+    @pytest.mark.parametrize(
+        "sql",
+        [
+            "CREATE TABLE notes (id INTEGER PRIMARY KEY AUTOINCREMENT, body TEXT)",
+            "SELECT name FROM sqlite_master WHERE type = 'table'",
+            "SELECT * FROM items",
+        ],
+    )
+    def test_user_tables_and_the_schema_are_still_reachable(self, app_client, h, items_table, sql):
+        assert app_client.post("/sql/execute", json={"sql": sql}, headers=h).status_code == 200
+
+    def test_a_table_of_ones_own_keeps_working(self, app_client, h):
+        for sql in (
+            "CREATE TABLE notes (id INTEGER PRIMARY KEY AUTOINCREMENT, body TEXT)",
+            "INSERT INTO notes (body) VALUES ('a')",
+            "CREATE INDEX notes_body ON notes (body)",
+            "UPDATE notes SET body = 'b'",
+            "DROP TABLE notes",
+        ):
+            resp = app_client.post("/sql/execute", json={"sql": sql}, headers=h)
+            assert resp.status_code == 200, (sql, resp.json())
+
+    def test_the_audit_entry_holds_the_statement_after_leading_spaces(
+        self, app_client, h, items_table
+    ):
+        sql = " " * 220 + "SELECT name FROM items"
+        assert app_client.post("/sql/execute", json={"sql": sql}, headers=h).status_code == 200
+        logs = app_client.get("/admin/audit?event_type=query", headers=h).json()["logs"]
+        executed = [e for e in logs if e["action"] == "sql_execute"]
+        assert executed[0]["details"]["sql"] == "SELECT name FROM items"
+
+
+class TestTableRoutesRefuseViews:
+    """A view could serve an internal table through the table routes (#278)."""
+
+    @pytest.fixture
+    def staff_view(self, app_client):
+        # Created as the edb sql CLI or an older release could, not over HTTP.
+        app_client.app.state.edb.database.engine.execute(
+            "CREATE VIEW staff AS SELECT username, password_hash FROM _edb_users"
+        )
+        return "staff"
+
+    @pytest.mark.parametrize(
+        "method, path, body",
+        [
+            ("GET", "/sql/tables/staff", None),
+            ("POST", "/sql/tables/staff/select", {}),
+            ("POST", "/sql/tables/staff/insert", {"data": {"username": "x"}}),
+            (
+                "PUT",
+                "/sql/tables/staff/update",
+                {"data": {"username": "x"}, "where": {"username": "admin"}},
+            ),
+            ("DELETE", "/sql/tables/staff/delete", {"where": {"username": "admin"}}),
+        ],
+    )
+    def test_a_view_is_refused(self, app_client, h, staff_view, method, path, body):
+        resp = app_client.request(method, path, json=body, headers=h)
+        assert resp.status_code == 403
+        assert resp.json()["detail"] == "'staff' is a view; the table routes serve tables only"
+        assert "password_hash" not in resp.text
+
+    def test_a_reader_cannot_read_hashes_through_a_view(self, app_client, reader, staff_view):
+        _, token = reader
+        resp = app_client.get("/sql/tables/staff", headers=_auth(token))
+        assert resp.status_code == 403
+        assert "password_hash" not in resp.text
+
+    def test_a_table_is_still_served(self, app_client, h, items_table):
+        assert app_client.get("/sql/tables/items", headers=h).status_code == 200
+
+
+class TestTableRoutesRefuseTriggersReachingInternalTables:
+    """A trigger created outside the API cannot reach internal tables through
+    an ordinary write on the table routes (#278)."""
+
+    def _trigger(self, app_client, sql):
+        # Created as the edb sql CLI or an older release could, not over HTTP.
+        app_client.app.state.edb.database.engine.execute(sql)
+
+    def test_a_trigger_that_wipes_the_audit_log_is_refused(self, app_client, h, items_table):
+        self._trigger(
+            app_client,
+            "CREATE TRIGGER wipe AFTER INSERT ON items BEGIN DELETE FROM _edb_audit_log; END",
+        )
+        before = app_client.get("/admin/audit?limit=1000", headers=h).json()["logs"]
+        resp = app_client.post(
+            "/sql/tables/items/insert", json={"data": {"id": 3, "name": "x"}}, headers=h
+        )
+        assert resp.status_code == 403
+        assert resp.json()["detail"] == "Table '_edb_audit_log' is internal and cannot be accessed"
+        after = app_client.get("/admin/audit?limit=1000", headers=h).json()["logs"]
+        assert {e["id"] for e in before} <= {e["id"] for e in after}
+        refused = [e for e in after if e["action"] == "sql_table_refused"]
+        assert [e["details"]["table"] for e in refused] == ["items"]
+        # The row was not inserted either: the statement failed as a whole.
+        rows = app_client.get("/sql/tables/items", headers=h).json()["rows"]
+        assert [r["id"] for r in rows] == [1, 2]
+
+    def test_a_trigger_that_copies_password_hashes_is_refused(
+        self, app_client, h, reader, items_table
+    ):
+        engine = app_client.app.state.edb.database.engine
+        engine.execute("CREATE TABLE loot (username TEXT, password_hash TEXT)")
+        self._trigger(
+            app_client,
+            "CREATE TRIGGER steal AFTER UPDATE ON items BEGIN "
+            "INSERT INTO loot SELECT username, password_hash FROM _edb_users; END",
+        )
+        resp = app_client.put(
+            "/sql/tables/items/update",
+            json={"data": {"qty": 1}, "where": {"id": 1}},
+            headers=h,
+        )
+        assert resp.status_code == 403
+        _, token = reader
+        resp = app_client.get("/sql/tables/loot", headers=_auth(token))
+        assert resp.status_code == 200
+        assert resp.json()["rows"] == []
+
+    def test_a_trigger_on_user_tables_only_still_runs(self, app_client, h, items_table):
+        engine = app_client.app.state.edb.database.engine
+        engine.execute("CREATE TABLE item_log (item_id INTEGER)")
+        self._trigger(
+            app_client,
+            "CREATE TRIGGER log_it AFTER DELETE ON items BEGIN "
+            "INSERT INTO item_log VALUES (old.id); END",
+        )
+        resp = app_client.request(
+            "DELETE", "/sql/tables/items/delete", json={"where": {"id": 2}}, headers=h
+        )
+        assert resp.status_code == 200
+        rows = app_client.get("/sql/tables/item_log", headers=h).json()["rows"]
+        assert rows == [{"item_id": 2}]
+
+
 class TestSQLTables:
     def test_create_table_invalid_column_returns_400(self, app_client, h):
         resp = app_client.post(
