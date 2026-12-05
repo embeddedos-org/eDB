@@ -236,6 +236,12 @@
 
 ### Changed
 
+- **Behavior change: `GraphStore` defaults match the `/graph` routes** (#286). `traverse()` walks 1
+  hop by default, as `POST /graph/traverse` does (it walked 10), and `get_edges()` returns edges in
+  both directions by default, as `GET /graph/nodes/{node_id}/edges` does (it returned outgoing
+  edges only). Python callers that relied on the old defaults must pass `depth=10` or
+  `direction="out"`. `traverse()` also checks `depth` as the route does: `ValueError` below 1 (0 or
+  a negative depth returned the start node alone) and `TypeError` for a value that is not an `int`.
 - **Behavior change: prefix matching is now case-sensitive and literal** in `list_keys`,
   `GET /kv/keys?prefix=` and the `kv list` query, like `get()` and `delete()`. `prefix=user` no longer returns
   `User_2`, and `_` and `%` match only themselves. Callers that relied on ASCII case folding must
