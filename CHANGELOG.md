@@ -44,6 +44,13 @@
   `BEGIN`. They opened their own transaction with `BEGIN`, which raised `cannot start a transaction
   within a transaction` there and rolled back the caller's whole transaction. They now use a savepoint,
   which nests; outside a transaction they still commit on their own.
+- `KeyValueStore.get_many()` raises instead of returning when it cannot undo its own expired-key
+  cleanup. Deleting an expired key can abort the whole transaction -- a trigger running
+  `RAISE(ROLLBACK, ...)` does -- which destroys the savepoint, so the caller's transaction ends and
+  its earlier writes are lost. That used to be reported as success, leaving later writes to run in
+  autocommit outside the transaction the caller thought it still held. The cleanup is still
+  best-effort when it can be undone cleanly: the expired rows simply stay until a later `get()` or
+  `prune_expired()`.
 - `DocumentStore.update()` reads and writes the document in one transaction, so two updates of the
   same document at the same time no longer lose one of them. Both merges reported success, but the
   second write was based on the version before the first, so `PUT /docs/{collection}/{doc_id}` with

@@ -5,7 +5,14 @@ from typing import cast
 import pytest
 
 from edb.core.engine import StorageEngine
-from edb.core.keyvalue import KeyValueStore, _prefix_upper_bound
+from edb.core.keyvalue import (
+    _BATCH_SAVEPOINT,
+    _RELEASE_SAVEPOINT_SQL,
+    _ROLLBACK_TO_SAVEPOINT_SQL,
+    _SAVEPOINT_SQL,
+    KeyValueStore,
+    _prefix_upper_bound,
+)
 
 
 @pytest.fixture
@@ -218,6 +225,46 @@ def test_set_many_inside_transaction_is_undone_by_outer_rollback():
     # ruff SIM117 rejects, so the combined form stays.
     assert db.kv.count() == 0
     db.close()
+
+
+def test_batch_savepoint_sql_matches_the_savepoint_name():
+    # The statements are plain strings so no scanner sees SQL built by an
+    # f-string. That only holds if they keep naming the same savepoint.
+    assert f"SAVEPOINT {_BATCH_SAVEPOINT}" == _SAVEPOINT_SQL
+    assert f"ROLLBACK TO SAVEPOINT {_BATCH_SAVEPOINT}" == _ROLLBACK_TO_SAVEPOINT_SQL
+    assert f"RELEASE SAVEPOINT {_BATCH_SAVEPOINT}" == _RELEASE_SAVEPOINT_SQL
+
+
+def test_get_many_raises_when_cleanup_aborts_the_callers_transaction(kv_store, caplog):
+    # A DELETE that aborts the whole transaction -- a trigger running
+    # RAISE(ROLLBACK, ...) -- destroys the savepoint with it, so ROLLBACK TO
+    # SAVEPOINT fails and the engine rollback then finds nothing open and
+    # succeeds. get_many() must not return normally there: the caller's
+    # transaction has silently ended and its earlier writes are gone.
+    kv_store.set("dead", "no", ttl=-1)
+    kv_store._e.execute(
+        "CREATE TRIGGER _kv_abort BEFORE DELETE ON _kv"
+        " BEGIN SELECT RAISE(ROLLBACK, 'cleanup abort'); END"
+    )
+
+    kv_store._e.execute("BEGIN")
+    kv_store._e.execute(
+        "INSERT OR REPLACE INTO _kv (key, value, expires_at) VALUES (?, ?, ?)",
+        ("earlier", '"write"', None),
+    )
+
+    with (
+        caplog.at_level("WARNING", logger="edb.core.keyvalue"),
+        pytest.raises(sqlite3.Error),
+    ):
+        kv_store.get_many(["dead"])
+
+    # The trigger's ROLLBACK ended the caller's transaction, taking the earlier
+    # write with it. The point of raising is that the caller is told.
+    assert kv_store._e.conn.in_transaction is False
+    rows = kv_store._e.fetchall("SELECT key FROM _kv WHERE key = 'earlier'")
+    assert rows == []
+    assert "rolling back" in caplog.text
 
 
 def test_get_many_expired_delete_inside_explicit_begin(kv_store):
