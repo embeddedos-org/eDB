@@ -159,6 +159,13 @@ class TestGraphEdges(unittest.TestCase):
         pairs = {(e["source_id"], e["target_id"]) for e in knows}
         self.assertEqual(pairs, {("a", "b"), ("c", "a")})
 
+    def test_get_edges_defaults_to_both_directions_as_the_route_does(self):
+        # eDB#286: the store defaulted to "out", GET /graph/nodes/{id}/edges to "both".
+        self.g.add_edge("a", "b", "KNOWS")
+        self.g.add_edge("c", "a", "LIKES")
+        pairs = sorted((e["source_id"], e["target_id"]) for e in self.g.get_edges("a"))
+        self.assertEqual(pairs, [("a", "b"), ("c", "a")])
+
     def test_get_edges_rejects_an_unknown_direction(self):
         # eDB#206: any other value used to be answered as "both".
         self.g.add_edge("a", "b", "KNOWS")
@@ -237,16 +244,32 @@ class TestGraphTraversal(unittest.TestCase):
         self.g.add_edge("a", "d", "LIKES")
 
     def test_traverse_reaches_all(self):
-        ids = {n["id"] for n in self.g.traverse("a")}
+        ids = {n["id"] for n in self.g.traverse("a", depth=10)}
         self.assertEqual(ids, {"a", "b", "c", "d"})
 
     def test_traverse_relationship_filter(self):
-        ids = {n["id"] for n in self.g.traverse("a", relationship="KNOWS")}
+        ids = {n["id"] for n in self.g.traverse("a", relationship="KNOWS", depth=10)}
         self.assertEqual(ids, {"a", "b", "c"})
 
     def test_traverse_depth_limit(self):
         ids = {n["id"] for n in self.g.traverse("a", depth=1)}
         self.assertEqual(ids, {"a", "b", "d"})
+
+    def test_traverse_defaults_to_one_hop_as_the_route_does(self):
+        # eDB#286: the store walked 10 hops by default, POST /graph/traverse 1.
+        ids = {n["id"] for n in self.g.traverse("a")}
+        self.assertEqual(ids, {"a", "b", "d"})
+
+    def test_traverse_rejects_a_depth_below_one_or_not_an_int(self):
+        for depth in (0, -1):
+            with self.subTest(depth=depth), self.assertRaisesRegex(ValueError, "depth must be"):
+                self.g.traverse("a", depth=depth)
+        for kwargs in ({"depth": True}, {"depth": "2"}, {"depth": 2.0}, {"depth": None}):
+            with (
+                self.subTest(**kwargs),
+                self.assertRaisesRegex(TypeError, "depth must be an int"),
+            ):
+                self.g.traverse("a", **kwargs)
 
     def test_shortest_path(self):
         self.assertEqual(self.g.shortest_path("a", "c"), ["a", "b", "c"])
