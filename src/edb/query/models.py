@@ -8,6 +8,7 @@ from typing import Annotated, Any
 from pydantic import AfterValidator, BaseModel, Field
 
 from edb.core.json_limits import check_json_value
+from edb.core.paging import MAX_PAGE_LIMIT, MAX_PAGE_OFFSET
 
 # The values a query writes get the same checks as the API request bodies
 # (eDB#241): without them a NaN, or a value nested past MAX_JSON_DEPTH, was
@@ -66,6 +67,14 @@ class KVQuery(BaseModel):
     # never reached (the key never expires), so only positive finite values pass.
     ttl: float | None = Field(default=None, gt=0, allow_inf_nan=False)
     prefix: str | None = None
+    # One page of keys for "list", with the range and defaults of GET /kv/keys
+    # (eDB#280): without a limit, eBot's "list keys" returned every key in one
+    # response. The rule-based translator sets neither field, so it gets the
+    # first 100. Strict: an int only, as KeyValueStore.list_keys() requires; a
+    # bool, 1.0 or "50" would otherwise be converted before the store's own
+    # check could refuse it.
+    limit: int = Field(default=100, ge=1, le=MAX_PAGE_LIMIT, strict=True)
+    offset: int = Field(default=0, ge=0, le=MAX_PAGE_OFFSET, strict=True)
 
 
 class UnifiedQuery(BaseModel):

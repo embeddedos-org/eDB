@@ -285,8 +285,18 @@ class QueryPlanner:
             )
 
         elif q.action == "list":
-            keys = store.list_keys(q.prefix or "")
-            return UnifiedQueryResult(query_type=QueryType.KV, data=keys, row_count=len(keys))
+            # One more key than the page, so the result can say whether the page
+            # is the last one: eBot's "list keys" gets only the first page, and
+            # without this a store of exactly 100 keys and one of 2,500 looked
+            # the same (eDB#280).
+            keys = store.list_keys(q.prefix or "", q.limit + 1, q.offset)
+            page = keys[: q.limit]
+            return UnifiedQueryResult(
+                query_type=QueryType.KV,
+                data=page,
+                row_count=len(page),
+                metadata={"limit": q.limit, "offset": q.offset, "truncated": len(keys) > q.limit},
+            )
 
         elif q.action == "exists":
             if not q.key:

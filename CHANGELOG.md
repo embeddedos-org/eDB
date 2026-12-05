@@ -237,9 +237,17 @@
   then, so keys written or expired during the walk can make it skip or repeat a key.
   `KeyValueStore.list_keys()` takes optional `limit` and `offset` (an `int` from 0 to 2^63 - 1;
   otherwise `ValueError`, or `TypeError` for a value that is not an `int`) and now always returns
-  keys in key order; without `limit` it still returns every key, so the `kv list` query of
-  `POST /ebot/query` is unchanged and not paged (#280). This changes the response of a published
-  route, a breaking change under Semantic Versioning.
+  keys in key order; without `limit` it still returns every key. This changes the response of a
+  published route, a breaking change under Semantic Versioning.
+- **Behavior change: the `kv list` query returns one page of keys.** `POST /ebot/query` "list keys",
+  like a `{"type": "kv", "action": "list"}` query run through `QueryPlanner`, returns at most 100 keys,
+  in key order; it returned every key in one response (#280). The result's `metadata` gives the page's
+  `limit` and `offset` and `truncated`, true when more keys follow. The query takes `limit` (1 to 1000,
+  default 100) and `offset` (0 to 2^63 - 1), as `GET /kv/keys` does, and refuses a value outside that
+  range or one that is not an integer (`true`, `1.0` and `"50"` included). eBot's rule-based
+  translator sets neither, so through `POST /ebot/query` only the first page can be read. A caller
+  that read every key with one query must now page with an increasing `offset` until `truncated` is
+  false. This changes the response of a published route, a breaking change under Semantic Versioning.
 
 ## [3.0.1] - 2026-05-16
 
