@@ -128,6 +128,39 @@ class TestNLQueryTranslator:
             assert result.row_count == 1
             assert [d["data"]["name"] for d in result.data] == ["Ada"]
 
+    def test_find_with_numeric_value_matches_stored_int(self):
+        from edb.core.database import Database
+        from edb.query.parser import QueryParser
+        from edb.query.planner import QueryPlanner
+
+        with Database(":memory:") as db:
+            db.docs.insert("sensors", {"name": "temp", "threshold": 42})
+            db.docs.insert("sensors", {"name": "humidity", "threshold": 80})
+            r = self.t.translate("find sensors where threshold=42")
+            assert r.translated_query["filter"] == {"threshold": 42}
+            result = QueryPlanner(db).execute(QueryParser().parse(r.translated_query))
+            assert result.success
+            assert result.row_count == 1
+            assert result.data[0]["data"]["name"] == "temp"
+
+    def test_find_with_float_value_matches_stored_float(self):
+        from edb.core.database import Database
+        from edb.query.parser import QueryParser
+        from edb.query.planner import QueryPlanner
+
+        with Database(":memory:") as db:
+            db.docs.insert("metrics", {"name": "pi", "value": 3.14})
+            r = self.t.translate("find metrics where value=3.14")
+            assert r.translated_query["filter"] == {"value": 3.14}
+            result = QueryPlanner(db).execute(QueryParser().parse(r.translated_query))
+            assert result.success
+            assert result.row_count == 1
+
+    def test_find_string_value_stays_string(self):
+        r = self.t.translate("find users where name=alice")
+        assert r.translated_query["filter"] == {"name": "alice"}
+        assert isinstance(r.translated_query["filter"]["name"], str)
+
     # ------------------------------------------------------------------
     # A newline between a rule's keyword and its value is separator
     # whitespace, not part of the value. The patterns that used to absorb it
