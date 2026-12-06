@@ -20,7 +20,7 @@ def kv(app_client):
 
 def test_put_keys_is_refused_and_stores_nothing(app_client, h, kv):
     resp = app_client.put("/kv/keys", json={"value": "v"}, headers=h)
-    assert resp.status_code == 422
+    assert resp.status_code == 409
     assert resp.json()["detail"] == "The key 'keys' is reserved: GET /kv/keys lists keys"
     assert not kv.exists("keys")
     assert app_client.get("/kv/keys", headers=h).json() == {"keys": []}
