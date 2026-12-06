@@ -61,9 +61,10 @@ class GraphStore:
         node_count() -> int
         edge_count() -> int
 
-    find_nodes() and get_edges() check their arguments and raise ValueError or
-    TypeError instead of answering a different question (see their docstrings).
-    add_edge() raises ValueError unless both of its nodes exist.
+    find_nodes(), get_edges(), traverse() and add_edge() check their arguments
+    and raise ValueError or TypeError instead of answering a different question
+    (see their docstrings); add_edge() also raises ValueError unless both of its
+    nodes exist.
     """
 
     def __init__(self, engine: StorageEngine) -> None:
@@ -147,7 +148,10 @@ class GraphStore:
 
         Both deletes are one transaction, so an add_edge() on another
         connection cannot land between them and leave an edge to the deleted
-        node (eDB#312). Inside Database.transaction() they are part of the
+        node (eDB#312): it waits for the write lock, up to the engine's busy
+        timeout (5 s), and then finds the node gone. If the delete holds the
+        lock longer than that, the add_edge() fails with sqlite3's "database is
+        locked" instead. Inside Database.transaction() they are part of the
         caller's transaction. Returns True if the node existed.
         """
         if self._e.conn.in_transaction:
@@ -284,7 +288,12 @@ class GraphStore:
         depth returned the start node alone). Raises ValueError for a depth
         below 1 and TypeError for one that is not an int.
         """
-        _check_page_arg("depth", depth, 1)
+        # Not _check_page_arg(): its upper bound is SQLite's integer limit,
+        # which means nothing for a hop count.
+        if isinstance(depth, bool) or not isinstance(depth, int):
+            raise TypeError(f"depth must be an int, not {type(depth).__name__}")
+        if depth < 1:
+            raise ValueError(f"depth must be at least 1, not {depth}")
         visited: dict[str, int] = {start: 0}
         queue = [start]
         result = []
