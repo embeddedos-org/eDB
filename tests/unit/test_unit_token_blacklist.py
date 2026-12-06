@@ -117,9 +117,10 @@ def _markers(engine: StorageEngine, user_id: str) -> list[str]:
 
 
 def _stack_markers(engine: StorageEngine, user_id: str, count: int) -> list[str]:
-    """Write ``count`` cutoff markers for ``user_id``, an hour apart, as a
-    database written before eDB#337 holds them; return their times."""
-    start = datetime.now(UTC) - timedelta(hours=count)
+    """Write ``count`` cutoff markers for ``user_id``, an hour apart from a fixed
+    time in 2026-01, as a database written before eDB#337 holds them; return
+    their times."""
+    start = datetime(2026, 1, 1, tzinfo=UTC)
     times = [(start + timedelta(hours=i)).isoformat() for i in range(count)]
     for t in times:
         engine.execute(
@@ -171,6 +172,32 @@ class TestOneCutoffMarkerPerUser:
         assert _markers(engine, "u1") == [u1[-1]]
         assert _markers(engine, "u2") == u2
         assert bl.is_revoked("jti-no-expiry") is True
+
+    def test_a_marker_dated_after_the_new_one_is_the_one_kept(self):
+        # A clock that moved back, or two revocations recorded out of order:
+        # the newest by revoked_at, the one is_revoked_for_user() reads, stays.
+        engine = StorageEngine(":memory:")
+        bl = TokenBlacklist(engine)
+        future = "2999-01-01T00:00:00+00:00"
+        engine.execute(
+            f'INSERT INTO "{BLACKLIST_TABLE}" (token_jti, user_id, revoked_at) VALUES (?, ?, ?)',
+            (f"user_revoke_u1_{future}", "u1", future),
+        )
+        engine.commit()
+        bl.revoke_all_for_user("u1")
+        assert _markers(engine, "u1") == [future]
+
+    def test_a_failed_prune_does_not_undo_or_fail_the_revocation(self, monkeypatch, caplog):
+        engine = StorageEngine(":memory:")
+        bl = TokenBlacklist(engine)
+
+        def locked(user_id=None):
+            raise sqlite3.OperationalError("database is locked")
+
+        monkeypatch.setattr(bl, "_prune_markers", locked)
+        assert bl.revoke_all_for_user("u1") == 1
+        assert bl.is_revoked_for_user("u1", 0) is True
+        assert "Could not prune older revocation markers" in caplog.text
 
     def test_starting_the_app_prunes_stacked_markers(self, tmp_path):
         config = EDBConfig(db_path=str(tmp_path / "edb.db"), jwt_secret="x" * 40)

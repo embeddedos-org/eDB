@@ -81,11 +81,14 @@ class TokenBlacklist:
         then rejects any token issued before it. Returns 1 if the marker was
         written (0 only if an identical marker already existed).
 
-        The user's older markers are then deleted (eDB#337): only the newest is
-        ever read, and it revokes every token an older one did, so deleting
-        those can never make a revoked token valid again. A user keeps one
-        marker however often their tokens are revoked. The new marker is
-        written first, so the user is never without one.
+        The user's other markers are then deleted, all but the newest (eDB#337):
+        only the newest is ever read, and it revokes every token an older one
+        did, so deleting those can never make a revoked token valid again. A
+        user keeps one marker however often their tokens are revoked. The new
+        marker is committed first, so the user is never without one, and a
+        failure while pruning (the database locked past the busy timeout) is
+        logged rather than raised: the revocation has taken effect, and the
+        next start's cleanup_expired() removes what was left.
         """
         now = datetime.now(UTC).isoformat()
         cursor = self._engine.execute(
@@ -93,10 +96,30 @@ class TokenBlacklist:
             VALUES (?, ?, ?)""",
             (f"user_revoke_{user_id}_{now}", user_id, now),
         )
-        self._engine.execute(
+        self._engine.commit()
+        try:
+            self._prune_markers(user_id)
+        except sqlite3.Error as e:
+            logger.warning("Could not prune older revocation markers; the next start will: %s", e)
+        return int(cursor.rowcount)
+
+    def _prune_markers(self, user_id: str | None = None) -> int:
+        """Delete every cutoff marker but each user's newest; return how many.
+
+        By ``revoked_at``, not by when this runs, so markers written out of
+        order or under a clock that moved back still leave exactly the one
+        is_revoked_for_user() reads. With ``user_id``, only that user's.
+        """
+        only_user = "AND user_id = ?" if user_id is not None else ""
+        cursor = self._engine.execute(  # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query
             f"""DELETE FROM "{BLACKLIST_TABLE}"
-            WHERE user_id = ? AND token_jti GLOB 'user_revoke_*' AND revoked_at < ?""",
-            (user_id, now),
+            WHERE token_jti GLOB 'user_revoke_*' {only_user}
+            AND revoked_at < (
+                SELECT MAX(newest.revoked_at) FROM "{BLACKLIST_TABLE}" AS newest
+                WHERE newest.user_id = "{BLACKLIST_TABLE}".user_id
+                AND newest.token_jti GLOB 'user_revoke_*'
+            )""",
+            (user_id,) if user_id is not None else (),
         )
         self._engine.commit()
         return int(cursor.rowcount)
@@ -136,16 +159,5 @@ class TokenBlacklist:
             f'DELETE FROM "{BLACKLIST_TABLE}" WHERE expires_at IS NOT NULL AND expires_at < ?',
             (now,),
         )
-        removed = int(cursor.rowcount)
-        cursor = self._engine.execute(
-            f"""DELETE FROM "{BLACKLIST_TABLE}"
-            WHERE token_jti GLOB 'user_revoke_*'
-            AND revoked_at < (
-                SELECT MAX(newest.revoked_at) FROM "{BLACKLIST_TABLE}" AS newest
-                WHERE newest.user_id = "{BLACKLIST_TABLE}".user_id
-                AND newest.token_jti GLOB 'user_revoke_*'
-            )"""
-        )
-        removed += int(cursor.rowcount)
         self._engine.commit()
-        return removed
+        return int(cursor.rowcount) + self._prune_markers()
