@@ -472,5 +472,79 @@ class TestPlannerDispatch(_PlannerCase):
             self.assertEqual(r.error, "Invalid query: missing type-specific query data")
 
 
+class TestPlannerPagesSelectAndFind(_PlannerCase):
+    """SQL select and document find return one page, as kv list does (eDB#298)."""
+
+    def _rows(self, n):
+        self.db.sql.execute_raw("CREATE TABLE items (id INTEGER PRIMARY KEY)")
+        self.db.sql.insert_many("items", [{"id": i} for i in range(n)])
+
+    def _docs(self, n):
+        for i in range(n):
+            self.db.docs.insert("notes", {"i": i, "kind": "a"}, doc_id=f"d{i:03}")
+
+    def test_select_returns_the_first_100_rows_and_says_there_are_more(self):
+        self._rows(150)
+        r = self.run_q({"type": "sql", "action": "select", "table": "items", "order_by": "id"})
+        self.assertTrue(r.success, r.error)
+        self.assertEqual([row["id"] for row in r.data], list(range(100)))
+        self.assertEqual(r.row_count, 100)
+        self.assertEqual(
+            r.metadata, {"columns": ["id"], "limit": 100, "offset": 0, "truncated": True}
+        )
+
+    def test_select_pages_with_limit_and_offset(self):
+        self._rows(150)
+        body = {"type": "sql", "action": "select", "table": "items", "order_by": "id"}
+        r = self.run_q({**body, "limit": 60, "offset": 120})
+        self.assertEqual([row["id"] for row in r.data], list(range(120, 150)))
+        self.assertEqual(r.metadata["truncated"], False)
+
+    def test_a_table_of_exactly_one_page_is_not_truncated(self):
+        self._rows(100)
+        r = self.run_q({"type": "sql", "action": "select", "table": "items"})
+        self.assertEqual((r.row_count, r.metadata["truncated"]), (100, False))
+
+    def test_find_returns_the_first_100_documents_and_says_there_are_more(self):
+        self._docs(150)
+        r = self.run_q(
+            {"type": "document", "action": "find", "collection": "notes", "filter": {"kind": "a"}}
+        )
+        self.assertTrue(r.success, r.error)
+        self.assertEqual(r.row_count, 100)
+        self.assertEqual(r.metadata, {"limit": 100, "offset": 0, "truncated": True})
+        rest = self.run_q(
+            {"type": "document", "action": "find", "collection": "notes", "offset": 100}
+        )
+        self.assertEqual((rest.row_count, rest.metadata["truncated"]), (50, False))
+
+    def test_limit_and_offset_out_of_range_or_not_int_are_refused(self):
+        # The same range and rule as kv list (eDB#280).
+        queries = (
+            {"type": "sql", "action": "select", "table": "items"},
+            {"type": "document", "action": "find", "collection": "notes"},
+        )
+        for query in queries:
+            for field, value in (
+                ("limit", 0),
+                ("limit", 1001),
+                ("offset", -1),
+                ("offset", 2**63),
+                ("limit", True),
+                ("limit", 1.0),
+                ("limit", "50"),
+            ):
+                with self.subTest(type=query["type"], **{field: value}):
+                    with self.assertRaises(QueryParseError) as ctx:
+                        self.parse({**query, field: value})
+                    self.assertIn(field, str(ctx.exception))
+
+    def test_null_limit_and_offset_take_the_defaults(self):
+        q = self.parse({"type": "sql", "action": "select", "table": "t", "limit": None, "offset": None})
+        self.assertEqual((q.sql.limit, q.sql.offset), (100, 0))
+        q = self.parse({"type": "document", "action": "find", "collection": "c", "limit": None})
+        self.assertEqual((q.document.limit, q.document.offset), (100, 0))
+
+
 if __name__ == "__main__":
     unittest.main()

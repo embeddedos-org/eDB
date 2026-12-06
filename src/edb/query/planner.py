@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from edb.core.database import Database
 from edb.core.models import ColumnDefinition, TableSchema
 from edb.query.models import (
@@ -12,6 +14,15 @@ from edb.query.models import (
     UnifiedQuery,
     UnifiedQueryResult,
 )
+
+
+def _page(limit: int, offset: int, fetched: int) -> dict[str, Any]:
+    """The page metadata of a paged result, given how many rows were fetched.
+
+    The store is asked for limit + 1 rows, so more than limit means the page
+    is not the last one.
+    """
+    return {"limit": limit, "offset": offset, "truncated": fetched > limit}
 
 
 class QueryPlanner:
@@ -49,21 +60,23 @@ class QueryPlanner:
             # RelationalStore returns a QueryResult, not a bare row list.
             # Subscripting it raised "'QueryResult' object is not subscriptable",
             # which execute() swallowed into success=False for every SQL select.
+            # One more row than the page, so the result can say whether the
+            # page is the last one, as "kv list" does (eDB#298).
             result = store.select(
                 table=q.table,
                 columns=q.columns,
                 where=q.where,
                 order_by=q.order_by,
-                limit=q.limit,
+                limit=q.limit + 1,
                 offset=q.offset,
             )
-            rows = result.rows
+            rows = result.rows[: q.limit]
             columns = result.columns or (list(rows[0].keys()) if rows else [])
             return UnifiedQueryResult(
                 query_type=QueryType.SQL,
                 data=rows,
                 row_count=len(rows),
-                metadata={"columns": columns},
+                metadata={"columns": columns, **_page(q.limit, q.offset, len(result.rows))},
             )
 
         elif q.action == "insert":
@@ -150,16 +163,19 @@ class QueryPlanner:
         store = self._db.docs
 
         if q.action == "find":
-            docs = store.find(
+            # One more document than the page, as for "select" (eDB#298).
+            found = store.find(
                 collection=q.collection,
                 filter_dict=q.filter,
-                limit=q.limit,
+                limit=q.limit + 1,
                 offset=q.offset,
             )
+            docs = found[: q.limit]
             return UnifiedQueryResult(
                 query_type=QueryType.DOCUMENT,
                 data=[d.model_dump(mode="json") for d in docs],
                 row_count=len(docs),
+                metadata=_page(q.limit, q.offset, len(found)),
             )
 
         elif q.action == "find_by_id":
@@ -295,7 +311,7 @@ class QueryPlanner:
                 query_type=QueryType.KV,
                 data=page,
                 row_count=len(page),
-                metadata={"limit": q.limit, "offset": q.offset, "truncated": len(keys) > q.limit},
+                metadata=_page(q.limit, q.offset, len(keys)),
             )
 
         elif q.action == "exists":
@@ -313,4 +329,3 @@ class QueryPlanner:
         return UnifiedQueryResult(
             success=False, query_type=QueryType.KV, error=f"Unknown KV action: {q.action}"
         )
-
