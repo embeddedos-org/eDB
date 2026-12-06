@@ -24,6 +24,16 @@ precision = 2
 # takes api/routes/graph.py to 100% in the weekly full run (97.88%),
 # then 95 -> 97 on 2026-12-04 with tests/unit/test_unit_dependencies.py
 # (api/dependencies.py 40.86% -> 100% in the unit job; CI's unit job
-# 96.62% -> 98.57%, the weekly full run 98.07%, so 97 keeps a point of room).
+# 96.62% -> 98.57%, the weekly full run 98.07%).
+# fail_under applies to every pytest run that reads this file without
+# --cov-fail-under: CI's unit job (pytest tests/unit/ --cov=.), and nightly.yml
+# and release.yml (pytest tests/ --cov=edb). On 2026-12-06, with
+# tests/unit/test_unit_remaining_branches.py merged, master measures 99.23%
+# in the unit job, 98.87% with --cov=edb and 98.67% in the full run, so 98
+# would leave only 0.67 points on the thinnest scope; it stays at 97.
+# The unit job measures only the modules tests/unit/ imports (2418 of the
+# 2998 statements the full run counts), so a unit test that imports the app
+# changes the denominator, not just the numerator; check all three before
+# raising.
 # Raise as coverage grows (#88); never lower.
 fail_under = 97
