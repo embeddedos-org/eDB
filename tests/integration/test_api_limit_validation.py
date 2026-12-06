@@ -166,6 +166,24 @@ def test_ebot_list_keys_returns_one_page(app_client, h, many_keys):
     assert result["metadata"] == {"limit": 100, "offset": 0, "truncated": True}
 
 
+def test_ebot_select_and_find_return_one_page(app_client, h):
+    # eBot's "show all <table>" and "find <collection> where ..." returned every
+    # row and every document in one response (eDB#298).
+    db = app_client.app.state.edb.database
+    db.sql.execute_raw("CREATE TABLE items (id INTEGER PRIMARY KEY)")
+    db.sql.insert_many("items", [{"id": i} for i in range(150)])
+    for i in range(150):
+        db.docs.insert("notes", {"i": i, "kind": "a"}, doc_id=f"d{i:03}")
+    for text in ("show all items", "find notes where kind=a"):
+        resp = app_client.post("/ebot/query", json={"text": text}, headers=h)
+        assert resp.status_code == 200, text
+        result = resp.json()["result"]
+        assert result["success"] is True, text
+        assert result["row_count"] == 100, text
+        assert result["metadata"]["truncated"] is True, text
+        assert (result["metadata"]["limit"], result["metadata"]["offset"]) == (100, 0)
+
+
 def test_kv_keys_pages_within_a_prefix(app_client, h, many_keys):
     params = {"prefix": "k1", "limit": 3, "offset": 98}
     resp = app_client.get("/kv/keys", params=params, headers=h)
