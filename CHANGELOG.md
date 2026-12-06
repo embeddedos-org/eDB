@@ -40,6 +40,10 @@
 
 ### Fixed
 
+- Full-text search works on an index with a field named like an SQL keyword, such as `from`, `order`
+  or `group`. `create_index()` accepted these names, but `search()` put them into its `SELECT`
+  unquoted, so every search on such an index was a syntax error that `search()` reported as no
+  results. Field names are now quoted as identifiers in the `CREATE` and the `SELECT`.
 - eBot inserts keep a quoted value whole: `insert name='Ada Lovelace' into users` now inserts
   `Ada Lovelace`. Before, a quoted value stopped at its first space or comma and the rest was dropped
   with no error. `into`, `to` and `in` are recognised as the table separator only outside a quoted

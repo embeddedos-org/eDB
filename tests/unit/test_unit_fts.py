@@ -157,6 +157,45 @@ class TestSearch:
         assert len(articles.search("articles", "Python", limit=2)) == 2
 
 
+class TestFieldNamesThatAreSqlKeywords:
+    """A field such as "from" or "order" passes name validation, so it must work.
+
+    The names went into the SELECT unquoted, so every search on such an index
+    hit a syntax error, which search() turns into an empty result.
+    """
+
+    @pytest.mark.parametrize(
+        "fields",
+        [
+            ["from", "subject", "body"],
+            ["title", "order"],
+            ["group", "select", "where"],
+            ["limit"],
+        ],
+    )
+    def test_search_finds_documents(self, fts, fields):
+        fts.create_index("mail", fields)
+        fts.index_document("mail", "1", {f: f"hello {f}" for f in fields})
+        fts.index_document("mail", "2", {f: "other text" for f in fields})
+        results = fts.search("mail", "hello")
+        assert [r.doc_id for r in results] == ["1"]
+        assert results[0].fields == {f: f"hello {f}" for f in fields}
+
+    def test_column_filter_on_keyword_field(self, fts):
+        fts.create_index("mail", ["from", "subject"])
+        fts.index_document("mail", "1", {"from": "alice", "subject": "lunch"})
+        fts.index_document("mail", "2", {"from": "bob", "subject": "alice says hi"})
+        assert [r.doc_id for r in fts.search("mail", '"from": alice')] == ["1"]
+
+    def test_delete_and_drop_on_keyword_fields(self, fts):
+        fts.create_index("mail", ["from"])
+        fts.index_document("mail", "1", {"from": "alice"})
+        assert fts.delete_document("mail", "1") is True
+        assert fts.search("mail", "alice") == []
+        fts.drop_index("mail")
+        assert fts.list_indexes() == []
+
+
 class TestDeleteDocument:
     def test_delete_returns_true_then_false(self, articles):
         articles.index_document("articles", "1", {"title": "Python", "body": "code"})
