@@ -1,10 +1,18 @@
+import logging
 import sqlite3
 from typing import cast
 
 import pytest
 
 from edb.core.engine import StorageEngine
-from edb.core.keyvalue import KeyValueStore, _prefix_upper_bound
+from edb.core.keyvalue import (
+    _BATCH_SAVEPOINT,
+    _RELEASE_SAVEPOINT_SQL,
+    _ROLLBACK_TO_SAVEPOINT_SQL,
+    _SAVEPOINT_SQL,
+    KeyValueStore,
+    _prefix_upper_bound,
+)
 
 
 @pytest.fixture
@@ -97,6 +105,14 @@ class _FailingEngine:
     def commit(self):
         return self._real.commit()
 
+    def rollback(self):
+        # The store rolls back through the engine (eDB#267); record and fail it
+        # like the "ROLLBACK" statement it replaced.
+        self.seen.append("ROLLBACK")
+        if self._fail_pred("ROLLBACK"):
+            raise RuntimeError("injected failure")
+        return self._real.rollback()
+
 
 def test_get_many_delete_failure_rolls_back(kv_store):
     kv_store.set("alive", "yes", ttl=10)
@@ -111,7 +127,57 @@ def test_get_many_delete_failure_rolls_back(kv_store):
     # physical deletion failed and the delete transaction rolled back
     fetched = kv_store.get_many(["alive", "dead"])
     assert fetched == {"alive": "yes"}
-    assert "ROLLBACK" in failing.seen
+    assert "ROLLBACK TO SAVEPOINT _kv_batch" in failing.seen
+    # And released: rolling back to a savepoint without releasing it leaves
+    # the savepoint on the stack and the standalone operation's transaction
+    # open, which these tests would otherwise not notice.
+    assert "RELEASE SAVEPOINT _kv_batch" in failing.seen
+
+
+def test_get_many_logs_a_failed_cleanup(kv_store, caplog):
+    kv_store.set("dead", "no", ttl=-1)
+    kv_store._e = _FailingEngine(
+        kv_store._e, lambda sql: sql.startswith("DELETE FROM _kv WHERE key IN")
+    )
+    with caplog.at_level("WARNING", logger="edb.core.keyvalue"):
+        assert kv_store.get_many(["dead"]) == {}
+    [record] = [r for r in caplog.records if r.name == "edb.core.keyvalue"]
+    assert record.levelno == logging.WARNING
+    assert record.getMessage() == "get_many() could not delete 1 expired key(s); rolling back"
+    assert "injected failure" in caplog.text
+
+
+def test_get_many_raises_when_the_rollback_fails_too(kv_store, caplog):
+    # A failed ROLLBACK can leave the connection inside the transaction, where
+    # later writes would never be committed, so get_many() must not carry on.
+    kv_store.set("dead", "no", ttl=-1)
+    kv_store._e = _FailingEngine(
+        kv_store._e, lambda sql: sql.startswith(("DELETE FROM _kv WHERE key IN", "ROLLBACK"))
+    )
+    with (
+        caplog.at_level("WARNING", logger="edb.core.keyvalue"),
+        pytest.raises(RuntimeError, match="injected failure"),
+    ):
+        kv_store.get_many(["dead"])
+    [record] = [r for r in caplog.records if r.name == "edb.core.keyvalue"]
+    assert record.levelno == logging.WARNING
+    assert record.getMessage() == "get_many() could not delete 1 expired key(s); rolling back"
+
+
+def test_writes_after_a_failed_cleanup_are_committed(tmp_path):
+    path = str(tmp_path / "kv.db")
+    engine = StorageEngine(path)
+    failing = _FailingEngine(engine, lambda sql: sql.startswith("DELETE FROM _kv WHERE key IN"))
+    kv = KeyValueStore(cast(StorageEngine, failing))
+    kv.set("dead", "no", ttl=-1)
+    assert kv.get_many(["dead"]) == {}
+    assert engine.conn.in_transaction is False
+    kv.set("after", "kept")
+    check = sqlite3.connect(path)
+    try:
+        assert check.execute("SELECT value FROM _kv WHERE key = 'after'").fetchone() == ('"kept"',)
+    finally:
+        check.close()
 
 
 def test_set_many_insert_failure_rolls_back_and_raises(kv_store):
@@ -122,7 +188,115 @@ def test_set_many_insert_failure_rolls_back_and_raises(kv_store):
 
     with pytest.raises(RuntimeError, match="injected failure"):
         kv_store.set_many({"a": 1})
-    assert "ROLLBACK" in failing.seen
+    assert "ROLLBACK TO SAVEPOINT _kv_batch" in failing.seen
+    # And released: rolling back to a savepoint without releasing it leaves
+    # the savepoint on the stack and the standalone operation's transaction
+    # open, which these tests would otherwise not notice.
+    assert "RELEASE SAVEPOINT _kv_batch" in failing.seen
+
+
+def test_set_many_inside_database_transaction():
+    from edb.core.database import Database
+
+    db = Database(":memory:")
+    with db.transaction():
+        db.kv.set("a", 1)
+        db.kv.set_many({"b": 2, "c": 3})
+    assert db.kv.get_many(["a", "b", "c"]) == {"a": 1, "b": 2, "c": 3}
+    assert not db.engine.conn.in_transaction
+    db.close()
+
+
+def test_set_many_inside_transaction_is_undone_by_outer_rollback():
+    from edb.core.database import Database
+
+    db = Database(":memory:")
+    with pytest.raises(RuntimeError, match="boom"), db.transaction():
+        db.kv.set_many({"a": 1, "b": 2})
+        # Without this the test is vacuous: a set_many() that wrote nothing
+        # at all would still leave count() == 0 below, so the rollback would
+        # not actually be under test. Verified -- stubbing set_many() to a
+        # no-op fails here and passed before this line existed.
+        assert db.kv.count() == 2
+        raise RuntimeError("boom")
+    # Reached: pytest.raises swallows the RuntimeError. CodeQL calls this
+    # unreachable, but replacing 0 with a wrong value fails the test, so it
+    # runs. Its suggested fix -- nesting the two context managers -- is what
+    # ruff SIM117 rejects, so the combined form stays.
+    assert db.kv.count() == 0
+    db.close()
+
+
+def test_batch_savepoint_sql_matches_the_savepoint_name():
+    # The statements reach execute() already built, so no scanner sees SQL
+    # assembled at the call. That only holds if they keep naming the savepoint
+    # the failure-path tests below assert on.
+    assert f"SAVEPOINT {_BATCH_SAVEPOINT}" == _SAVEPOINT_SQL
+    assert f"ROLLBACK TO SAVEPOINT {_BATCH_SAVEPOINT}" == _ROLLBACK_TO_SAVEPOINT_SQL
+    assert f"RELEASE SAVEPOINT {_BATCH_SAVEPOINT}" == _RELEASE_SAVEPOINT_SQL
+    assert _BATCH_SAVEPOINT == "_kv_batch"
+
+
+def test_get_many_raises_when_cleanup_aborts_the_callers_transaction(kv_store, caplog):
+    # A DELETE that aborts the whole transaction -- a trigger running
+    # RAISE(ROLLBACK, ...) -- destroys the savepoint with it, so ROLLBACK TO
+    # SAVEPOINT fails and the engine rollback then finds nothing open and
+    # succeeds. get_many() must not return normally there: the caller's
+    # transaction has silently ended and its earlier writes are gone.
+    kv_store.set("dead", "no", ttl=-1)
+    kv_store._e.execute(
+        "CREATE TRIGGER _kv_abort BEFORE DELETE ON _kv"
+        " BEGIN SELECT RAISE(ROLLBACK, 'cleanup abort'); END"
+    )
+
+    kv_store._e.execute("BEGIN")
+    kv_store._e.execute(
+        "INSERT OR REPLACE INTO _kv (key, value, expires_at) VALUES (?, ?, ?)",
+        ("earlier", '"write"', None),
+    )
+
+    with (
+        caplog.at_level("WARNING", logger="edb.core.keyvalue"),
+        pytest.raises(sqlite3.Error),
+    ):
+        kv_store.get_many(["dead"])
+
+    # The trigger's ROLLBACK ended the caller's transaction, taking the earlier
+    # write with it. The point of raising is that the caller is told.
+    assert kv_store._e.conn.in_transaction is False
+    rows = kv_store._e.fetchall("SELECT key FROM _kv WHERE key = 'earlier'")
+    assert rows == []
+    assert "rolling back" in caplog.text
+
+
+def test_get_many_expired_delete_inside_explicit_begin(kv_store):
+    kv_store.set("alive", "yes", ttl=10)
+    kv_store.set("dead", "no", ttl=-1)
+    kv_store._e.execute("BEGIN")
+    assert kv_store.get_many(["alive", "dead"]) == {"alive": "yes"}
+    # The caller's transaction is still open and still the caller's to end.
+    assert kv_store._e.conn.in_transaction
+    kv_store._e.execute("COMMIT")
+    rows = kv_store._e.fetchall("SELECT key FROM _kv")
+    assert [r["key"] for r in rows] == ["alive"]
+
+
+def test_set_many_failure_inside_transaction_keeps_earlier_writes(kv_store):
+    kv_store._e.execute("BEGIN")
+    kv_store.set("a", 1)
+    failing = _FailingEngine(
+        kv_store._e, lambda sql: sql.startswith("INSERT OR REPLACE")
+    )
+    real = kv_store._e
+    kv_store._e = failing
+    with pytest.raises(RuntimeError, match="injected failure"):
+        kv_store.set_many({"b": 2})
+    kv_store._e = real
+    # Only set_many's own work is undone; the caller's transaction survives.
+    assert real.conn.in_transaction
+    real.execute("COMMIT")
+    assert kv_store.get("a") == 1
+    assert kv_store.get("b") is None
 
 
 class _NullRowCursor:
@@ -221,6 +395,72 @@ def test_list_keys_empty_prefix_lists_every_live_key(kv_store):
     kv_store.set("gone", 1, ttl=-1)
 
     assert sorted(kv_store.list_keys("")) == sorted(["a", "B", "\U0010ffff"])
+
+
+# Paging (eDB#260): GET /kv/keys pages through list_keys(), so the keys come back
+# in a fixed order and limit/offset are applied in SQL.
+def test_list_keys_returns_keys_in_key_order(kv_store):
+    for key in ["b", "a", "c", "B"]:
+        kv_store.set(key, 1)
+    assert kv_store.list_keys() == ["B", "a", "b", "c"]
+
+
+def test_list_keys_pages_cover_every_key_once(kv_store):
+    keys = [f"k{i:02d}" for i in range(25)]
+    for key in reversed(keys):
+        kv_store.set(key, 1)
+    pages = [kv_store.list_keys(limit=10, offset=offset) for offset in (0, 10, 20)]
+    assert [len(page) for page in pages] == [10, 10, 5]
+    assert [key for page in pages for key in page] == keys
+    assert kv_store.list_keys(limit=10, offset=25) == []
+
+
+def test_list_keys_pages_within_a_prefix_and_skips_expired_keys(kv_store):
+    for key in ["job_a", "job_b", "job_c", "job_d", "other"]:
+        kv_store.set(key, 1)
+    kv_store.set("job_aa", 1, ttl=-1)
+    assert kv_store.list_keys("job_", limit=2) == ["job_a", "job_b"]
+    assert kv_store.list_keys("job_", limit=2, offset=2) == ["job_c", "job_d"]
+
+
+def test_list_keys_without_limit_returns_every_key(kv_store):
+    for i in range(1500):
+        kv_store.set(f"k{i:04d}", 1)
+    assert len(kv_store.list_keys()) == 1500
+    assert kv_store.list_keys(limit=0) == []
+
+
+@pytest.mark.parametrize(
+    "kwargs", [{"limit": -1}, {"offset": -1}, {"limit": 2**63}, {"offset": 2**63}]
+)
+def test_list_keys_rejects_a_limit_or_offset_out_of_range(kv_store, kwargs):
+    # 2**63 does not fit SQLite's INTEGER and used to raise OverflowError.
+    with pytest.raises(ValueError, match="must be between 0 and"):
+        kv_store.list_keys(**kwargs)
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"limit": "-1"},
+        {"limit": -1.0},
+        {"limit": 1.5},
+        {"limit": 2.0},
+        {"offset": "2"},
+        {"limit": True},
+    ],
+)
+def test_list_keys_rejects_a_limit_or_offset_that_is_not_an_int(kv_store, kwargs):
+    # A float or bool in range reached SQLite: 2.0 was read as 2 and True as 1, and
+    # 1.5 failed there. "-1" and -1.0 were already refused by the range check.
+    with pytest.raises(TypeError, match="must be an int"):
+        kv_store.list_keys(**kwargs)
+
+
+def test_list_keys_accepts_the_largest_sqlite_integer(kv_store):
+    kv_store.set("a", 1)
+    assert kv_store.list_keys(limit=2**63 - 1) == ["a"]
+    assert kv_store.list_keys(offset=2**63 - 1) == []
 
 
 @pytest.mark.parametrize(

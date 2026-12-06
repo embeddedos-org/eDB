@@ -27,13 +27,17 @@ Behaviour pinned as the code implements it:
   .engine property returns the engine itself.
 """
 
+import gc
 import sqlite3
 import threading
+import weakref
 
 import pytest
 
+import edb.core.engine as engine_module
 from edb.core.database import Database
 from edb.core.engine import StorageEngine
+from edb.core.keyvalue import KeyValueStore
 
 
 @pytest.fixture
@@ -299,3 +303,287 @@ def test_a_thread_opens_a_new_connection_after_close(file_engine):
     thread.join()
     assert not isinstance(result[0], Exception), result[0]
     assert [row[0] for row in result[0]] == [1]
+
+
+# eDB#267: a ROLLBACK that fails can leave the connection inside its transaction,
+# where commit() does nothing, so every later write looked saved and was lost.
+@pytest.fixture
+def failing_rollback(monkeypatch):
+    """Make the next connection rollback fail once, as a locked database does."""
+    real = engine_module._Connection.rollback
+    left = [1]
+
+    def rollback(self):
+        if left[0]:
+            left[0] -= 1
+            raise sqlite3.OperationalError("database is locked")
+        return real(self)
+
+    monkeypatch.setattr(engine_module._Connection, "rollback", rollback)
+    return left
+
+
+def _rows_seen_by_another_connection(path, table="t", column="v"):
+    conn = sqlite3.connect(path)
+    try:
+        return [row[0] for row in conn.execute(f"SELECT {column} FROM {table} ORDER BY 1")]
+    finally:
+        conn.close()
+
+
+def test_a_failed_rollback_does_not_lose_later_writes(file_engine, failing_rollback, tmp_path):
+    file_engine.execute("CREATE TABLE t (v INTEGER)")
+    file_engine.execute("BEGIN")
+    file_engine.execute("INSERT INTO t VALUES (1)")
+    with pytest.raises(sqlite3.OperationalError):
+        file_engine.rollback()
+    assert not file_engine.conn.in_transaction
+    file_engine.execute("INSERT INTO t VALUES (2)")
+    file_engine.commit()
+    # Row 1 was in the transaction that could not be rolled back: closing the
+    # stuck connection rolled it back. Row 2 was written on a new connection.
+    assert _rows_seen_by_another_connection(str(tmp_path / "main.db")) == [2]
+
+
+def test_a_failed_rollback_keeps_the_last_connection_of_a_memory_database(
+    mem, failing_rollback, caplog
+):
+    # Closing it would free the database, so it is kept, with a warning, and the
+    # error raised.
+    mem.execute("CREATE TABLE t (v INTEGER)")
+    mem.execute("INSERT INTO t VALUES (1)")
+    mem.execute("BEGIN")
+    mem.execute("INSERT INTO t VALUES (2)")
+    kept = mem.conn
+    with pytest.raises(sqlite3.OperationalError):
+        mem.rollback()
+    assert mem.conn is kept
+    assert mem.conn.in_transaction
+    assert "Kept the last connection" in caplog.text
+    mem.rollback()
+    assert [row[0] for row in mem.fetchall("SELECT v FROM t")] == [1]
+
+
+def test_a_failed_savepoint_rollback_does_not_lose_later_writes(tmp_path, monkeypatch):
+    path = str(tmp_path / "db.db")
+    db = Database(path)
+    try:
+        db.engine.execute("CREATE TABLE t (v INTEGER)")
+        real = engine_module._Connection.execute
+
+        def execute(self, sql, *args):
+            if sql.startswith("ROLLBACK TO"):
+                raise sqlite3.OperationalError("database is locked")
+            return real(self, sql, *args)
+
+        monkeypatch.setattr(engine_module._Connection, "execute", execute)
+        with pytest.raises(sqlite3.OperationalError), db.transaction():
+            db.engine.execute("INSERT INTO t VALUES (1)")
+            raise ValueError("fails inside the transaction")
+        monkeypatch.undo()
+        assert not db.engine.conn.in_transaction
+        db.engine.execute("INSERT INTO t VALUES (2)")
+        db.engine.commit()
+        assert _rows_seen_by_another_connection(path) == [2]
+    finally:
+        db.close()
+
+
+def test_a_failed_nested_savepoint_rollback_leaves_the_enclosing_transaction(tmp_path, monkeypatch):
+    # The connection belongs to the enclosing transaction, so a nested one that
+    # cannot roll back leaves it open; the enclosing one then rolls everything
+    # back, and its caller gets the original error.
+    path = str(tmp_path / "db.db")
+    db = Database(path)
+    try:
+        db.engine.execute("CREATE TABLE t (v INTEGER)")
+        real = engine_module._Connection.execute
+        failed: list[str] = []
+
+        def execute(self, sql, *args):
+            if sql.startswith("ROLLBACK TO") and not failed:
+                failed.append(sql)
+                raise sqlite3.OperationalError("database is locked")
+            return real(self, sql, *args)
+
+        monkeypatch.setattr(engine_module._Connection, "execute", execute)
+        with pytest.raises(sqlite3.OperationalError, match="locked"), db.transaction():
+            db.engine.execute("INSERT INTO t VALUES (1)")
+            with db.transaction():
+                db.engine.execute("INSERT INTO t VALUES (2)")
+                raise ValueError("fails inside the nested transaction")
+        monkeypatch.undo()
+        assert not db.engine.conn.in_transaction
+        db.engine.execute("INSERT INTO t VALUES (3)")
+        db.engine.commit()
+        assert _rows_seen_by_another_connection(path) == [3]
+    finally:
+        db.close()
+
+
+def test_a_failed_nested_savepoint_release_keeps_the_enclosing_writes(tmp_path, monkeypatch):
+    # The nested work was rolled back; only releasing its savepoint failed. The
+    # enclosing transaction carries on and commits its own writes.
+    path = str(tmp_path / "db.db")
+    db = Database(path)
+    try:
+        db.engine.execute("CREATE TABLE t (v INTEGER)")
+        real = engine_module._Connection.execute
+        rolled_back: list[str] = []
+
+        def execute(self, sql, *args):
+            if sql.startswith("ROLLBACK TO"):
+                rolled_back.append(sql)
+            elif sql.startswith("RELEASE") and len(rolled_back) == 1:
+                rolled_back.append(sql)
+                raise sqlite3.OperationalError("database is locked")
+            return real(self, sql, *args)
+
+        monkeypatch.setattr(engine_module._Connection, "execute", execute)
+        with db.transaction():
+            db.engine.execute("INSERT INTO t VALUES (1)")
+            with pytest.raises(sqlite3.OperationalError), db.transaction():
+                db.engine.execute("INSERT INTO t VALUES (2)")
+                raise ValueError("fails inside the nested transaction")
+            db.engine.execute("INSERT INTO t VALUES (3)")
+        monkeypatch.undo()
+        assert _rows_seen_by_another_connection(path) == [1, 3]
+    finally:
+        db.close()
+
+
+def test_a_failed_engine_rollback_inside_a_transaction_is_reported(tmp_path, monkeypatch):
+    # StorageEngine.rollback() discards the connection the transaction holds.
+    # The block then reports that its work was rolled back, instead of failing
+    # on the closed connection or reporting success, and an error already on
+    # its way out reaches the caller unchanged.
+    path = str(tmp_path / "db.db")
+    db = Database(path)
+    try:
+        db.engine.execute("CREATE TABLE t (v INTEGER)")
+
+        def rollback(self):
+            raise sqlite3.OperationalError("database is locked")
+
+        monkeypatch.setattr(engine_module._Connection, "rollback", rollback)
+        with (
+            pytest.raises(sqlite3.OperationalError, match="outside this transaction"),
+            db.transaction(),
+        ):
+            db.engine.execute("INSERT INTO t VALUES (1)")
+            with pytest.raises(sqlite3.OperationalError, match="locked"):
+                db.engine.rollback()
+        with pytest.raises(sqlite3.OperationalError, match="locked"), db.transaction():
+            db.engine.execute("INSERT INTO t VALUES (2)")
+            db.engine.rollback()
+        monkeypatch.undo()
+        assert not db.engine.conn.in_transaction
+        db.engine.execute("INSERT INTO t VALUES (3)")
+        db.engine.commit()
+        assert _rows_seen_by_another_connection(path) == [3]
+    finally:
+        db.close()
+
+
+def test_the_transaction_check_does_not_open_a_connection(tmp_path, monkeypatch):
+    # transaction() checks its connection without opening a new one, so a
+    # failure to reconnect cannot replace the error on its way out.
+    path = str(tmp_path / "db.db")
+    db = Database(path)
+    try:
+        db.engine.execute("CREATE TABLE t (v INTEGER)")
+
+        def rollback(self):
+            raise sqlite3.OperationalError("database is locked")
+
+        def connect(*args, **kwargs):
+            raise sqlite3.OperationalError("unable to open database file")
+
+        monkeypatch.setattr(engine_module._Connection, "rollback", rollback)
+        with pytest.raises(sqlite3.OperationalError, match="locked"), db.transaction():
+            db.engine.execute("INSERT INTO t VALUES (1)")
+            monkeypatch.setattr(engine_module.sqlite3, "connect", connect)
+            db.engine.rollback()
+        assert db.engine.current_conn is None
+        monkeypatch.undo()
+        assert _rows_seen_by_another_connection(path) == []
+    finally:
+        db.close()
+
+
+def test_current_conn_never_opens_a_connection(tmp_path):
+    engine = StorageEngine(str(tmp_path / "db.db"))
+    try:
+        conn = engine.conn
+        assert engine.current_conn is conn
+        engine.discard_connection()
+        assert engine.current_conn is None
+        conn = engine.conn
+        engine.close()
+        assert engine.current_conn is None
+    finally:
+        engine.close()
+
+
+def test_discarding_the_keeper_hands_a_memory_database_to_another_connection():
+    # A ":memory:" database lives while a connection to it is open, and _keeper
+    # is the one the engine holds on to. If the thread whose connection is the
+    # keeper discards it while another connection is open, that one becomes the
+    # keeper, so the database survives when nothing else holds it.
+    engine = StorageEngine(":memory:")
+    try:
+        engine.execute("CREATE TABLE t (v INTEGER)")
+        engine.execute("INSERT INTO t VALUES (1)")
+        first = engine.conn
+        assert engine._keeper is first
+        opened = []
+        worker = threading.Thread(target=lambda: opened.append(engine.conn))
+        worker.start()
+        worker.join()
+        assert opened, "the worker thread did not open a connection"
+        engine.discard_connection()
+        assert engine._keeper is opened[0]
+        with pytest.raises(sqlite3.ProgrammingError):
+            first.execute("SELECT 1")
+        engine.discard_connection()  # no connection on this thread: nothing to do
+        opened.clear()
+        # The read below can fail only if _conns holds connections weakly.
+        assert isinstance(engine._conns, weakref.WeakSet)
+        gc.collect()  # the worker's connection is now held only by the engine
+        assert [row[0] for row in engine.fetchall("SELECT v FROM t")] == [1]
+    finally:
+        engine.close()
+
+
+def test_kv_writes_after_a_failed_set_many_rollback_are_saved(file_engine, monkeypatch, tmp_path):
+    # set_many() rolls back through the engine, so a failing ROLLBACK there no
+    # longer leaves the store writing into a transaction that is never committed.
+    kv = KeyValueStore(file_engine)
+    kv.set("before", 1)
+    real_execute = engine_module._Connection.execute
+    real_rollback = engine_module._Connection.rollback
+    # Fail the INSERT, then the rollback once, whether it is sent as a
+    # "ROLLBACK" statement or through the connection's rollback().
+    fail = {"INSERT": 1, "ROLLBACK": 1}
+
+    def execute(self, sql, *args):
+        for word in ("INSERT", "ROLLBACK"):
+            if sql.startswith(word) and fail[word]:
+                fail[word] -= 1
+                raise sqlite3.OperationalError("database is locked")
+        return real_execute(self, sql, *args)
+
+    def rollback(self):
+        if fail["ROLLBACK"]:
+            fail["ROLLBACK"] -= 1
+            raise sqlite3.OperationalError("database is locked")
+        return real_rollback(self)
+
+    monkeypatch.setattr(engine_module._Connection, "execute", execute)
+    monkeypatch.setattr(engine_module._Connection, "rollback", rollback)
+    with pytest.raises(sqlite3.OperationalError):
+        kv.set_many({"a": 1})
+    monkeypatch.undo()
+    kv.set("important", "must-persist")
+    keys = _rows_seen_by_another_connection(str(tmp_path / "main.db"), "_kv", "key")
+    assert keys == ["before", "important"]

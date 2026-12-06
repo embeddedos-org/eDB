@@ -4,39 +4,167 @@
 
 ### Added
 
+- `AuditLogger.checkpoint()` and `verify_checkpoint()`, and a `checkpoint` (`last_id`, `head`) in the
+  `GET /admin/audit/verify` response. Recorded outside the database and passed back as
+  `?last_id=...&head=...`, it shows whether entries up to it were deleted, which `verify_chain()` alone
+  cannot: deleting the newest entries left a valid, shorter chain. Entries written after a checkpoint
+  are covered only by a newer one. Record a checkpoint only from a verification that passed (a failed
+  one returns `checkpoint: null`), and keep it where the database's writers cannot reach it, such as
+  another host; a later check that fails against it should be treated as an incident.
 - `GET /graph/nodes` and `GraphStore.find_nodes()` take an `offset`, so nodes past the 1000-node
   `limit` can be read. Nodes are returned in the order they were added.
+- `EDB_AUDIT_KEY` (`audit_key`): with it set, new audit entries are hashed with HMAC-SHA256 and the
+  key (`hash_version` 3), so someone who can write the database but lacks the key can no longer edit an
+  entry and recompute the chain unnoticed. On the first start with a key, eDB writes one keyed
+  `audit_key_enabled` entry. With a key, `verify_chain()` (and `GET /admin/audit/verify`) rejects an
+  unkeyed entry after a keyed one and a log with no keyed entry; without the key it cannot verify
+  keyed entries. Unset, nothing changes. Changing or losing the key makes existing keyed entries fail.
+  The key must be at least 32 characters. It protects the entries that are kept: removing all keyed
+  entries, like deleting the newest ones, is detected only against a checkpoint recorded outside the
+  database. eDB versions before this one report a keyed log as tampered, so enable the key only once
+  rolling back to them is ruled out.
+- `PUT /admin/users/{user_id}/activate` and `UserManager.reactivate_user()` reactivate a deactivated
+  user; before, nothing could, short of editing `_edb_users` by hand. Reactivation revokes the tokens
+  the user was issued before it, so they log in again: deactivation does not revoke tokens (they stop
+  working because each request checks `is_active`), and without this an unexpired token from before
+  the deactivation would work again. As for a password change, a token issued in the same second as
+  the revocation is kept (token times are whole seconds). The revocation is written before the account
+  is reactivated, and requests now check the account before token revocation, so no request sees the
+  account active without the revocation. Every refusal is still a 401, but the `detail` changes for a
+  token that fails two checks: a revoked token of an inactive or unknown user now reports
+  `User not found or inactive` (before: `Invalid or expired token`, or `Invalid refresh token` on
+  `/auth/refresh`), and on `/auth/me` and other routes a revoked token of the wrong type reports
+  `Invalid token type` (before: `Invalid or expired token`); `/auth/refresh` still answers
+  `Invalid refresh token` for a token of the wrong type. An unknown id returns 404; an already active
+  user is left as it is, with its sessions, and the response says so.
 
 ### Fixed
 
+- `KeyValueStore.set_many()` and `get_many()` now work inside `Database.transaction()` or a caller's
+  `BEGIN`. They opened their own transaction with `BEGIN`, which raised `cannot start a transaction
+  within a transaction` there and rolled back the caller's whole transaction. They now use a savepoint,
+  which nests; outside a transaction they still commit on their own.
+- `KeyValueStore.get_many()` raises instead of returning when it cannot undo its own expired-key
+  cleanup. Deleting an expired key can abort the whole transaction -- a trigger running
+  `RAISE(ROLLBACK, ...)` does -- which destroys the savepoint, so the caller's transaction ends and
+  its earlier writes are lost. That used to be reported as success, leaving later writes to run in
+  autocommit outside the transaction the caller thought it still held. The cleanup is still
+  best-effort when it can be undone cleanly: the expired rows simply stay until a later `get()` or
+  `prune_expired()`.
+- `DocumentStore.update()` reads and writes the document in one transaction, so two updates of the
+  same document at the same time no longer lose one of them. Both merges reported success, but the
+  second write was based on the version before the first, so `PUT /docs/{collection}/{doc_id}` with
+  `{"a": 1}` and another with `{"b": 2}` could leave only one of the changes (#306). A second update
+  now waits for the first, up to the 5-second busy timeout. This covers `update()` called on its own.
+  Inside `Database.transaction()` it runs in the caller's transaction, as before, so two such
+  transactions updating at the same time can still fail with `database is locked`, as before.
 - `edb serve` reads `EDB_DB_PATH`, `EDB_API_HOST` and `EDB_API_PORT` from the environment and `.env`
   when `--db`, `--host` or `--port` is not given, and a flag that is given wins. Before, `--host` and
   `--port` always fell back to `127.0.0.1:8000`, a `.env` database path was replaced by `edb_data.db`,
   and an exported `EDB_DB_PATH` silently overrode `--db` while the startup banner showed the `--db` path.
+- `POST /auth/register` answers `409 Username '...' already exists` when two requests register the
+  same username at the same time; the second one ended in an unhandled `sqlite3.IntegrityError`, a
+  500 (#311). `UserManager.create_user()` checks the name before hashing the password, which takes a
+  while, so another request could take it in between; the database's `UNIQUE` constraint now decides,
+  and `create_user()` raises the same `ValueError` either way, with the constraint error as its cause.
+  This holds for `create_user()` called outside `Database.transaction()`, as the route calls it: inside
+  one, the second writer gets `sqlite3.OperationalError: database is locked` instead.
 - `POST /auth/password` signs out every session of the user: access and refresh tokens issued before
   the change are rejected, including the one used to make it, and the response says to log in again.
   Before, tokens issued with the old password stayed valid until they expired, because the marker
   `TokenBlacklist.revoke_all_for_user()` records was never checked. Token times are whole seconds, so
   a token issued in the same second as the change is kept for the rest of its lifetime: by default up
   to 60 minutes for an access token and 7 days for a refresh token.
+- The per-user token revocation check that runs on every authenticated request (the cutoff a
+  password change writes) no longer slows down as revocations accumulate: `_edb_token_blacklist`
+  gains a partial index on `(user_id, revoked_at)` holding only the cutoff markers, created on the
+  next open of an existing database (if another process holds the database lock then, eDB starts
+  without it, logs a warning and creates it on a later start). Before, the check read every user's cutoff markers; with
+  100,000 of them it took about 23 ms per request, now about 0.005 ms, and a user's own revoked
+  tokens (one per logout or refresh) are not in the index, so they cannot slow it either. eDB also
+  removes revoked tokens that have expired anyway each time it starts
+  (`TokenBlacklist.cleanup_expired()`, which nothing called); if the database is locked at that
+  moment, it starts without the cleanup and logs a warning. Cutoff markers have no expiry and are
+  kept.
 - `POST /auth/refresh` and every route that needs a login reject a token without a `jti` with 401.
   `POST /auth/logout` could not revoke such a token, although it answered `Logged out successfully`, and
   a refresh token without one was not single-use. Every token eDB has issued since logout revocation
   was added carries a `jti`, so only tokens from before then are affected. The same check also
   rejects a token whose `jti` or `sub` is not a non-empty string, or whose `iat` is not a plain
   integer, rather than passing the claim to the blacklist query.
+- A JSON object or array in a SQL insert or update is stored as JSON text. `POST /sql/tables/{table}/insert`
+  and `PUT /sql/tables/{table}/update` answered 400 with the driver's "Error binding parameter" for
+  one, so a `JSON` column only took a value already serialized as a string (#318).
+  `RelationalStore.insert()`, `insert_many()` and `update()` now write a `dict`, `list` or `tuple`
+  value with `json.dumps`, in any column, and refuse one holding NaN, an infinity or a `dict` key
+  that is not a string, or nested more than 100 levels deep (the API's limit), or holding a value JSON
+  has no type for (a `set`, `bytes`), with `ValueError`. Reads return the JSON text, as for a string
+  stored before. The shared JSON check (`edb.core.json_limits.check_json_value()`) now refuses a
+  non-string `dict` key everywhere it is used, so the query layer refuses one too (`QueryParseError`);
+  over HTTP every JSON key is a string, so nothing changes there.
+- `edb restore` refuses a `--source` that is not an eDB database before it replaces anything. It
+  copied any file over the database and reported success, so a wrong `--source` (a text file, an empty
+  or truncated download, another program's SQLite file) destroyed the database and its `-wal` (#314).
+  The copy must now open as a SQLite database, pass `PRAGMA quick_check` and hold at least one of
+  eDB's own tables (`_kv`, `_documents`, `_edb_users`, ...); otherwise the command prints why and exits
+  with status 1, leaving the database untouched. It also refuses a `--source` that is the database
+  itself, or that has a non-empty `-wal` beside it, since only the main file is copied and the writes
+  in that `-wal` would be lost; a missing or unreadable `--source`, or a `--db` whose folder cannot be
+  written, exits the same way instead of with a traceback. Each run copies to its own temporary file,
+  so two restores of one database cannot swap copies. Checking that copy leaves no `-wal` or `-shm`
+  beside it (#317). What it cannot check: a copy of the database
+  file taken while eDB had it open, without its `-wal`, is a valid older snapshot and restores
+  without the writes that were still in the `-wal`. Make backups with `edb backup`, which copies a
+  consistent database. Stop the server before restoring: a running one keeps writing to the database
+  it had open.
+- An admin can no longer change their own role: `PUT /admin/users/{user_id}/role` on yourself is
+  rejected with 400 `Cannot change your own role`, as deactivating yourself already was. Before, the
+  only admin could demote themselves and leave nobody able to manage users through the API.
+- A role change or deactivation that would leave no active admin is rejected with 409
+  `Cannot remove the last active admin` (`UserManager.update_role()` and `deactivate_user()` raise
+  `LastAdminError`). The check is part of the database write, so two admins demoting or deactivating
+  each other at the same moment can no longer both succeed.
+- `edb admin create` creates an admin when every remaining admin is deactivated, as a database could
+  be left before this change. `UserManager.ensure_admin_exists()` counted deactivated admins, who
+  cannot log in, so it refused and the only way to get an admin back was editing `_edb_users` by hand.
+  A deactivated account still cannot be reactivated: no route or command does that.
 - `RelationalStore.insert_many()` binds every row's values by column name. It used each row's own
   key order with the first row's column list, so `[{"a": 1, "b": 2}, {"b": 3, "a": 4}]` stored the
   second row as `a=3, b=4`. A row whose columns differ from the first row's now raises `ValueError`
   instead of binding values to the wrong columns.
+- `RelationalStore.insert_many()` writes every row or none. A row that failed (a constraint, a bad
+  value) left the rows before it written, because the engine commits each statement on its own
+  (#324). The rows now go in one transaction, rolled back on any error, an interrupt included. Inside
+  `Database.transaction()` they go in a savepoint of the caller's transaction, so a failed batch is
+  undone even if the caller catches the error and commits. An empty batch, a bad table or column name
+  and rows with different columns no longer wait for the write lock: they are answered before the
+  transaction opens.
 - A KV value or document nested more than 100 levels deep is rejected with 422 instead of being
   stored and then failing every response with 500. Past about 300 levels FastAPI/Pydantic could not
   serialize the response, so the write succeeded and the value could never be read back; the 422
   error path itself is also guarded, so a rejected input nested ~500+ levels deep still returns 422
   rather than a 500.
+- Values written through the query layer (`QueryParser` / `QueryPlanner`: `KVQuery.value`,
+  `DocumentQuery.data`, `SQLQuery.data`) get the same checks as the API request bodies: a NaN or
+  Infinity, or a value nested more than 100 levels deep, fails `QueryParser.parse()` with
+  `QueryParseError` instead of being stored. The check now lives in `edb.core.json_limits`
+  (`check_json_value()`, `MAX_JSON_DEPTH`), which both layers import. `POST /ebot/query` could not
+  produce such values, since its translator only emits strings; Python code using the query layer
+  directly could. A tuple is checked like a list, as `json.dumps()` stores it as an array. Raw-SQL
+  `params` are bound as SQL values, not stored as JSON, and are not checked: a NaN there is still
+  stored as SQL `NULL` (enforcing the limits in the stores themselves is #217).
 - `GET /sql/tables/{table_name}` and `GET /admin/audit` reject a `limit` outside 1–1000, and an
   `offset` that is negative or past SQLite's 64-bit range, with 422. A negative `limit` returned every
   row, because SQLite reads it as "no limit", and a value past the 64-bit range failed with a 500 error.
+- `RelationalStore.select()` and `AuditLogger.get_logs()` check `limit` and `offset` themselves, as
+  the routes in front of them already did, so Python callers get an error instead of a wrong answer:
+  `limit` takes an `int` from 1 and `offset` from 0, both up to 2^63 - 1, as on the routes
+  (`select()` also takes `None`, meaning no limit or no offset). A negative `limit` returned every
+  row or entry, a negative `offset` was ignored, and a value past 2^63 - 1 raised `OverflowError`;
+  these, and `limit=0`, now raise `ValueError`. A `str`, `float` or `bool` raises `TypeError`: SQLite
+  converted `"-1"` and `-1.0` to -1, which also returned everything. A caller that passed a negative
+  `limit` to get every row breaks: pass `limit=None` (`select()`) instead. This is a breaking change
+  to the Python API under Semantic Versioning.
 - `KeyValueStore.list_keys(prefix)` (and `GET /kv/keys?prefix=`, the `kv list` query) now matches the
   prefix literally. It used SQL `LIKE`, so `_` and `%` in the prefix acted as wildcards and ASCII
   letters matched case-insensitively: `user_` also returned `userX`, `users` and `User_2`. The scan is
@@ -53,6 +181,25 @@
   bind variables raised inside the transaction, was rolled back by a handler that swallowed the
   error, and left every one of those rows in the database. The cleanup is now batched to the
   connection's reported limit.
+- `KeyValueStore.get_many()` logs a warning, with the error, when its expired-key cleanup fails and
+  is rolled back. The error was swallowed silently, so a failing cleanup looked like a working one
+  while the expired rows stayed stored. The call still returns the values it read. The warning is
+  logged before the rollback; if the rollback fails as well, its error is raised, since the connection
+  may still be inside the transaction, where later writes would not be committed.
+- A failed `ROLLBACK` no longer makes later writes disappear. It could leave the thread's connection
+  inside its transaction, where `StorageEngine.commit()` does nothing, so every later write on that
+  thread reported success and read back on the same connection but was never saved.
+  `StorageEngine.rollback()`, which `KeyValueStore.get_many()` and `set_many()` now use instead of a
+  `ROLLBACK` statement, and a failing `ROLLBACK TO SAVEPOINT` in an outermost
+  `Database.transaction()` now close that connection (which rolls its transaction back) before
+  raising, and the thread's next call opens a new one (`StorageEngine.discard_connection()`). A nested
+  `transaction()` leaves the connection to the enclosing one, as before. If a failed
+  `StorageEngine.rollback()` inside a `transaction()` block discards its connection, the block raises
+  an error rather than failing on the closed connection: the work done before the discard was rolled
+  back, and a write made after it is outside the transaction and was saved. The last connection of a
+  `":memory:"` database is kept, with a warning, since closing it would free the database; there a
+  `transaction()` block around a failed rollback ends normally and commits what the rollback left.
+  New `StorageEngine.current_conn` returns the thread's connection without opening one.
 - `DocumentStore` now stores each document's `created_at`. It was never saved, so `find()`,
   `find_by_id()`, `update()`, `GET /docs/{collection}/{doc_id}` and the document queries reported the
   time of the read as `created_at`, a different value on every call. `update()` keeps the original
@@ -81,6 +228,23 @@
 - `GET /graph/nodes?label=` no longer scans every node: `_graph_nodes` gains an index on `label`,
   named `idx_graph_nodes_label`. The index is created on the next open of an existing database and
   changes no results.
+- `GraphStore.add_edge()` and `POST /graph/edges` refuse an edge whose source or target node does
+  not exist (#312): `add_edge()` raises `ValueError` naming the missing node and the route returns
+  404 with that message. Before, the edge was stored with no node owning it, and a node created
+  later under that id inherited it. `GraphStore.shortest_path()` returns `None` when either end does
+  not exist; it returned `[x]` for `shortest_path(x, x)` with no node `x`. `GraphStore.delete_node()`
+  deletes the node and its edges in one transaction, so an edge added from another connection at the
+  same moment cannot be left pointing at the deleted node, and `add_edge()` raises `TypeError` for a
+  source or target id that is not a `str`.
+- `GraphStore.find_nodes()` and `GraphStore.get_edges()` check their own arguments, as the
+  `/graph/*` routes already did, so Python callers get an error instead of a wrong answer.
+  `find_nodes()` takes an `int` `limit` from 1 to 2^63 - 1 and `offset` from 0 to 2^63 - 1, and
+  raises `ValueError` otherwise (`TypeError` for a value that is not an `int`, or is a `bool`): a
+  negative `limit` returned every node, a negative `offset` was ignored, and a value past 2^63 - 1
+  raised `OverflowError`.
+  `get_edges()` takes `direction` `"out"`, `"in"` or `"both"`: any other value, such as `"outgoing"`,
+  was answered as `"both"`. Its annotation is now `Literal["out", "in", "both"]` instead of `str`, so
+  code that passes a plain `str` variable no longer passes a type checker such as mypy.
 - `RelationalStore.create_table()` (and `POST /sql/tables`, the `sql create_table` query) now writes
   `ColumnDefinition.default` into the table as a `DEFAULT` clause. It was ignored, so a row inserted
   without that column got `NULL` instead of the default. Text, numbers, booleans and bytes are
@@ -118,16 +282,97 @@
   no WAL, so while one thread has a write transaction open, a reader in another thread waits for it and
   raises `database is locked` after 5 seconds. The database belongs to one process: a child created
   with `os.fork()` gets a copy, not a shared database.
+- `POST /sql/execute` refuses eDB's and SQLite's internal tables with 403, as the other SQL routes
+  do (#278): an admin token could read every password hash (`SELECT password_hash FROM _edb_users`)
+  or delete the audit log. A SQLite authorizer checks each table a statement reaches, however it is
+  named. The route also refuses creating views and triggers (they would run later without the
+  check), `ATTACH` and `DETACH`, `VACUUM` (which attaches a database to rebuild into; it returned 200
+  before), and setting pragmas (schema lookups such as `table_info` still work); dropping an existing
+  view or trigger is allowed. Each refusal is written to the audit log as `sql_execute_refused`, and
+  `sql_execute` entries log the statement with surrounding whitespace removed. The table routes
+  (`GET /sql/tables/{table_name}` and the `select`, `insert`, `update` and `delete` routes) refuse a
+  view with 403, so a view over an internal table created by the `edb sql` CLI or an earlier release
+  cannot serve it; views created that way can no longer be read through them. The table routes also
+  run under the same check, so a trigger created that way that reaches an internal table (deleting
+  audit entries, copying password hashes) makes the write fail with 403, audited as
+  `sql_table_refused`, instead of running.
 - `StorageEngine.close()` (and `Database.close()`) closes the connections of every thread, not only
   the calling thread's. A thread that uses the engine afterwards opens a new connection; for
   `:memory:` that is a new, empty database.
+- `PUT /kv/keys` returns 422 instead of storing an entry that could never be read over HTTP:
+  `GET /kv/keys` lists keys, so an entry under the key `keys` could be written and deleted but not
+  read back (#316). The key is reserved for writes over HTTP; `DELETE /kv/keys` still removes an
+  entry stored before, and `keys/...` keys are unaffected. The store and eBot queries are unchanged.
+- The API rate limiter: a 429 now carries the CORS headers, so a browser app on an allowed origin can
+  read it instead of seeing a CORS error; browser preflight (`OPTIONS`) requests no longer count
+  against the limit; and setting the system clock back no longer keeps clients locked out, since the
+  window is measured on a monotonic clock. `CORSMiddleware` now runs outside `RateLimitMiddleware`, so
+  preflight requests are answered by CORS and are not rate limited at all: an accepted trade-off, as
+  they need no authentication and reach no route. `X-Process-Time` and the request log measure
+  durations on the monotonic clock too.
+- `FullTextSearch` no longer lets an index name reach another index whose name differs only in case.
+  SQLite table names ignore case, so `Articles` and `articles` shared one table: `drop_index("articles")`
+  deleted the documents of `Articles`, `delete_document("articles", ...)` deleted from it, and
+  `create_index("articles", ...)` was accepted (#307). `create_index()` now refuses such a name, and
+  `drop_index()` and `delete_document()` refuse a name that maps to another index's table, with
+  `ValueError`. Where a database already records two such names for one table, `index_document()`,
+  `search()`, `delete_document()` and `drop_index()` refuse both until one is removed from
+  `_fts_meta`. `create_index()`, `drop_index()`, `delete_document()` and `index_document()` each run
+  in one write transaction (or in the caller's, inside `Database.transaction()`), so a failed call
+  leaves no table or row behind and a failed re-index keeps the previous document. Two creates at the
+  same time cannot both pass the check; inside `Database.transaction()` the second one gets
+  `sqlite3.OperationalError: database is locked` rather than the `ValueError`;
+  `drop_index()` still removes a table that has no `_fts_meta` row. `delete_document()` on an index
+  that does not exist now raises `ValueError`, as `index_document()` does, instead of
+  `sqlite3.OperationalError`: a caller catching `sqlite3.OperationalError` there should catch
+  `ValueError` instead.
 
 ### Changed
 
+- **Behavior change: `GraphStore` defaults match the `/graph` routes** (#286). `traverse()` walks 1
+  hop by default, as `POST /graph/traverse` does (it walked 10), and `get_edges()` returns edges in
+  both directions by default, as `GET /graph/nodes/{node_id}/edges` does (it returned outgoing
+  edges only). Python callers that relied on the old defaults must pass `depth=10` or
+  `direction="out"`. `traverse()` also checks `depth` as the route does: `ValueError` below 1 (0 or
+  a negative depth returned the start node alone) and `TypeError` for a value that is not an `int`.
 - **Behavior change: prefix matching is now case-sensitive and literal** in `list_keys`,
   `GET /kv/keys?prefix=` and the `kv list` query, like `get()` and `delete()`. `prefix=user` no longer returns
   `User_2`, and `_` and `%` match only themselves. Callers that relied on ASCII case folding must
   pass the exact case.
+- **Behavior change: `depth` on `POST /graph/traverse` and `ttl` on `PUT /kv/{key}` must be JSON
+  numbers.** The first refuses a `depth` of `true`, `false`, `3.0` or `"3"`, and the second a `ttl` of
+  `true`, `false` or `"5"`, with 422; they were converted, so `"depth": true` traversed one level and
+  `"ttl": "5"` set a 5-second TTL (#303). A `ttl` of `5` or `1.5` is still accepted. A `kv set` query
+  run through `QueryParser` and `QueryPlanner` (as `POST /ebot/query` does) still converts `ttl` (#305).
+- **Behavior change: one paging range on every route.** `limit` must be 1 to 1000 and `offset` 0 or
+  more (at most 2^63 - 1) in the bodies of `POST /sql/tables/{table_name}/select` and
+  `POST /docs/{collection}/find` too, as on `GET /sql/tables/{table_name}`, `GET /admin/audit` and
+  `GET /graph/nodes`; anything else returns 422. The select body had no bounds, so `"limit": -1`
+  returned every row, and the find body accepted `"limit": 0`. Leaving `limit` out still works as before.
+  A caller that sent `"limit": -1` or a value above 1000 to get a whole table can leave `limit` out,
+  which still returns every row, or page with `limit` at most 1000 and an increasing `offset`.
+- **Behavior change: `limit` and `offset` in a request body must be JSON integers.** The bodies of
+  `POST /sql/tables/{table_name}/select` and `POST /docs/{collection}/find` refuse `true`, `false`, `1.0`
+  and `"2"` with 422; they were converted, so `"limit": true` returned one row and `"offset": "1"`
+  skipped one (#299). Query strings are unchanged: `GET` routes still read `?limit=2`.
+- **Behavior change: `GET /kv/keys` returns one page of keys.** It takes `limit` (1 to 1000, default
+  100) and `offset`, like the other GET routes, and returns keys in key order; it returned every key
+  in one response and ignored both. A client that read every key in one call must now page with an
+  increasing `offset` until a page has fewer than `limit` keys; each page reads the store as it is
+  then, so keys written or expired during the walk can make it skip or repeat a key.
+  `KeyValueStore.list_keys()` takes optional `limit` and `offset` (an `int` from 0 to 2^63 - 1;
+  otherwise `ValueError`, or `TypeError` for a value that is not an `int`) and now always returns
+  keys in key order; without `limit` it still returns every key. This changes the response of a
+  published route, a breaking change under Semantic Versioning.
+- **Behavior change: the `kv list` query returns one page of keys.** `POST /ebot/query` "list keys",
+  like a `{"type": "kv", "action": "list"}` query run through `QueryPlanner`, returns at most 100 keys,
+  in key order; it returned every key in one response (#280). The result's `metadata` gives the page's
+  `limit` and `offset` and `truncated`, true when more keys follow. The query takes `limit` (1 to 1000,
+  default 100) and `offset` (0 to 2^63 - 1), as `GET /kv/keys` does, and refuses a value outside that
+  range or one that is not an integer (`true`, `1.0` and `"50"` included). eBot's rule-based
+  translator sets neither, so through `POST /ebot/query` only the first page can be read. A caller
+  that read every key with one query must now page with an increasing `offset` until `truncated` is
+  false. This changes the response of a published route, a breaking change under Semantic Versioning.
 
 ## [3.0.1] - 2026-05-16
 

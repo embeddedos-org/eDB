@@ -4,11 +4,11 @@ from __future__ import annotations
 
 from typing import Annotated, Any, Literal, cast
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 
 from edb.api.dependencies import AppState, get_app_state, require_permission
-from edb.api.validation import FiniteJSONObject
+from edb.api.validation import FiniteJSONObject, PageLimit, PageOffset
 from edb.auth.models import Permission
 
 router = APIRouter()
@@ -30,7 +30,9 @@ class AddEdgeRequest(BaseModel):
 class TraverseRequest(BaseModel):
     start_id: str
     relationship: str | None = None
-    depth: int = Field(default=1, ge=1)
+    # Strict: a JSON integer only. Without it true, 3.0 and "3" were converted
+    # and passed the range check (eDB#303).
+    depth: int = Field(default=1, ge=1, strict=True)
 
 
 @router.post("/nodes", status_code=status.HTTP_201_CREATED)
@@ -60,11 +62,10 @@ def find_nodes(
     state: Annotated[AppState, Depends(get_app_state)],
     user: Annotated[dict[str, Any], Depends(require_permission(Permission.DB_READ))],
     label: str | None = None,
-    # SQLite treats a negative LIMIT as "no limit", so limit=-1 returned every node,
-    # and a value past SQLite's 64-bit range raised OverflowError (500).
-    limit: Annotated[int, Query(ge=1, le=1000)] = 100,
-    # With limit capped at 1000, offset is how a client pages through a larger graph.
-    offset: Annotated[int, Query(ge=0, le=2**63 - 1)] = 0,
+    limit: PageLimit = 100,
+    # With limit capped at MAX_PAGE_LIMIT, offset is how a client pages through a
+    # larger graph.
+    offset: PageOffset = 0,
 ) -> dict[str, Any]:
     nodes = state.database.graph.find_nodes(label, limit, offset)
     return cast(dict[str, Any], {"nodes": nodes, "count": len(nodes)})
@@ -88,12 +89,18 @@ def add_edge(
     state: Annotated[AppState, Depends(get_app_state)],
     user: Annotated[dict[str, Any], Depends(require_permission(Permission.DB_WRITE))],
 ) -> dict[str, Any]:
-    edge = state.database.graph.add_edge(
-        request.source_id,
-        request.target_id,
-        request.relationship,
-        request.properties,
-    )
+    try:
+        edge = state.database.graph.add_edge(
+            request.source_id,
+            request.target_id,
+            request.relationship,
+            request.properties,
+        )
+    except ValueError as exc:
+        # add_edge() raises ValueError only for a node that does not exist
+        # (eDB#312), so 404 is right; its TypeError cannot happen here, since
+        # the request model makes both ids a str.
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     return cast(dict[str, Any], edge)
 
 

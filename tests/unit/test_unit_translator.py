@@ -266,31 +266,52 @@ class TestNLQueryTranslator:
         # newline) so the overall match fails -- a failing match is what made
         # the old patterns retry every split of the space run.
         #
-        # Timed rather than asserted on a wall clock budget alone: the old
-        # patterns were quadratic, so 8x the input cost ~64x the time. A
-        # generous 8x allowance still fails loudly on a quadratic regression
-        # while staying stable on slow/loaded CI runners.
+        # Timed by growth rather than against a wall clock budget: the old
+        # patterns were quadratic, so 8x the input cost ~64x the time. Linear
+        # code costs ~8x by itself (measured 6-8x), so the allowance is 16x:
+        # room for runner noise, still 4x below a quadratic regression.
         import time
+
+        # Each timed batch runs until it has taken batch_seconds, long enough to
+        # clear the timer's resolution: healthy code takes microseconds a call,
+        # so a single call was too fast to time and the growth check had to be
+        # skipped on fast runners (eDB#300). A regression takes far longer than
+        # that on its first call, so it stops after one call and costs no more
+        # than before. max_calls only guards against a runaway loop; healthy
+        # code reaches batch_seconds first (a few hundred calls).
+        batch_seconds = 1e-3
+        max_calls = 500
 
         def elapsed(n):
             text = prefix + " " * n + "x\ny"
             best = float("inf")
             for _ in range(3):
-                t0 = time.perf_counter()
-                self.t.translate(text)
-                best = min(best, time.perf_counter() - t0)
+                calls, t0 = 0, time.perf_counter()
+                while True:
+                    self.t.translate(text)
+                    calls += 1
+                    spent = time.perf_counter() - t0
+                    if spent >= batch_seconds or calls >= max_calls:
+                        break
+                best = min(best, spent / calls)
             return best
 
-        small = elapsed(2_000)
-        large = elapsed(16_000)
+        def measure():
+            return elapsed(2_000), elapsed(16_000)
 
+        small, large = measure()
         # Absolute ceiling: the old code needed many seconds here.
         assert large < 1.0, f"{prefix!r} took {large:.3f}s on 16k spaces"
         # Growth check: linear-ish, nowhere near the ~64x of a quadratic scan.
-        floor = 1e-4  # ignore timer noise on very fast runs
-        assert large <= max(small, floor) * 8, (
-            f"{prefix!r} scaled {large / max(small, floor):.1f}x for 8x input"
-        )
+        # A pause in a busy runner during the small batches can inflate one
+        # measurement past 16x on healthy code. A real regression scales the
+        # same way every time, so measure again, up to twice, and fail only if
+        # every measurement is over.
+        for _ in range(2):
+            if large <= small * 16:
+                break
+            small, large = measure()
+        assert large <= small * 16, f"{prefix!r} scaled {large / small:.1f}x for 8x input"
 
     def test_kwargs_stored(self):
         t = NLQueryTranslator(provider="rule_based", foo="bar")

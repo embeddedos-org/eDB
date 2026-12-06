@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import sqlite3
 from collections.abc import Callable, Coroutine
 from typing import Annotated, Any, cast
 
@@ -63,8 +64,15 @@ class AppState:
         )
         self.user_manager = UserManager(self.database.engine)
         self.token_blacklist = TokenBlacklist(self.database.engine)
+        # Nothing else removes revoked tokens that have expired anyway (eDB#284).
+        # Housekeeping only: if another process holds the database lock past the
+        # busy timeout, start without it and try again on the next start.
+        try:
+            self.token_blacklist.cleanup_expired()
+        except sqlite3.Error as e:
+            logger.warning("Skipped removing expired revoked tokens at startup: %s", e)
         self.rbac = RBACManager()
-        self.audit = AuditLogger(self.database.engine)
+        self.audit = AuditLogger(self.database.engine, key=self.config.audit_key or None)
         self.encryption = EncryptionManager(self.config.encryption_key)
         self.validator = InputValidator()
 
@@ -104,12 +112,7 @@ async def get_current_user(
 
     payload = state.jwt_handler.verify_token(credentials.credentials)
     keys = revocation_keys(payload)
-    if (
-        payload is None
-        or keys is None
-        or state.token_blacklist.is_revoked(keys[0])
-        or state.token_blacklist.is_revoked_for_user(keys[1], keys[2])
-    ):
+    if payload is None or keys is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid or expired token",
@@ -129,6 +132,17 @@ async def get_current_user(
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="User not found or inactive",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    # Revocation is checked after the account, not before: reactivation writes
+    # the revocation cutoff before it sets is_active again (eDB#272), so a request
+    # that has seen the account active is sure to see the cutoff too.
+    if state.token_blacklist.is_revoked(keys[0]) or state.token_blacklist.is_revoked_for_user(
+        keys[1], keys[2]
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired token",
             headers={"WWW-Authenticate": "Bearer"},
         )
     payload["role"] = db_user.role.value
