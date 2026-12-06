@@ -146,6 +146,15 @@ class TestParserDocumentAndKV(unittest.TestCase):
                     self.p.parse(body)
                 self.assertIn("ttl", str(ctx.exception))
 
+    def test_kv_ttl_refuses_a_bool_or_a_string(self):
+        # eDB#305: these were converted, so true stored a 1-second TTL and "5" a
+        # 5-second one, where PUT /kv/{key} refuses them.
+        for ttl in (True, False, "5", "1.5"):
+            body = {"type": "kv", "action": "set", "key": "k", "value": 1, "ttl": ttl}
+            with self.subTest(ttl=ttl), self.assertRaises(QueryParseError) as ctx:
+                self.p.parse(body)
+            self.assertIn("ttl", str(ctx.exception))
+
     def test_unknown_kv_action_is_refused(self):
         with self.assertRaises(QueryParseError):
             self.p.parse({"type": "kv", "action": "incr", "key": "k"})
