@@ -5,6 +5,7 @@ Uses a rule-based approach by default, with an optional LLM backend.
 
 from __future__ import annotations
 
+import math
 import re
 from typing import Any
 
@@ -84,26 +85,34 @@ _DELETE_HEAD = re.compile(
 )
 
 
+# Exactly JSON's number grammar: an optional minus, no leading zeros, an
+# optional fraction and an optional exponent. Deliberately stricter than
+# int()/float(), which also accept forms no JSON document can contain and which
+# a filter therefore could never match: "1_000" -> 1000, "01" -> 1, "+25" -> 25,
+# " 25" -> 25, and the non-finite words "nan" and "inf". Matching the storage
+# format rather than Python's literal syntax is what keeps coercion predictable.
+_JSON_NUMBER = re.compile(r"-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?")
+
+
 def _coerce_numeric(value: str) -> int | float | str:
-    """Try to interpret *value* as an int or float; return it unchanged otherwise.
+    """Interpret *value* as a JSON number, or return it unchanged.
 
     Document filter comparisons are ``==``-based, so a stored ``25`` (int) does
-    not match a filter value of ``"25"`` (str). Values that look numeric are
-    therefore returned as their Python numeric type so that the filter matches.
+    not match a filter value of ``"25"`` (str). Text that is exactly a JSON
+    number is therefore returned as its Python numeric type so that the filter
+    matches; anything else is left as the string it came in as.
     """
-    try:
+    if not _JSON_NUMBER.fullmatch(value):
+        return value
+    if "." not in value and "e" not in value and "E" not in value:
+        # Python ints are arbitrary precision, so a long digit string survives
+        # this exactly; it is the float path below that cannot represent one.
         return int(value)
-    except ValueError:
-        pass
-    try:
-        f = float(value)
-        # Reject NaN/Infinity — they are not valid JSON numbers, and
-        # float("nan") != float("nan"), so a NaN filter matches nothing.
-        if f == f and f not in (float("inf"), float("-inf")):
-            return f
-    except ValueError:
-        pass
-    return value
+    f = float(value)
+    # An exponent can overflow to infinity ("1e400"), which is not a JSON number
+    # and could not have been stored, so no filter value should become one.
+    # NaN cannot arise here: the grammar above has no spelling for it.
+    return value if math.isinf(f) else f
 
 
 def _extract_value(raw: str) -> str | None:
@@ -123,16 +132,30 @@ def _extract_value(raw: str) -> str | None:
     # absorbed it at the end. So strip first, then reject a newline in what is
     # left -- checking before stripping rejected "get key \nSession-Token",
     # which used to be a valid KV read.
+    value, _ = _extract_value_quoted(raw)
+    return value
+
+
+def _extract_value_quoted(raw: str) -> tuple[str | None, bool]:
+    """As :func:`_extract_value`, and report whether a quote was stripped.
+
+    The flag lets a caller tell ``key=25`` from ``key="25"``. Quoting is the
+    only way a user can say "this is text", so it has to survive extraction for
+    numeric coercion to be able to honour it.
+    """
     value = raw.strip()
     if "\n" in value:
-        return None
+        return None, False
     # ``len(value) > 1`` mirrors the old ``.+?``, which always kept at least
     # one character and so never consumed a lone quote as a delimiter.
+    quoted = False
     if len(value) > 1 and value[0] in _VALUE_QUOTES:
         value = value[1:]
+        quoted = True
     if len(value) > 1 and value[-1] in _VALUE_QUOTES:
         value = value[:-1]
-    return value or None
+        quoted = True
+    return (value or None), quoted
 
 
 class NLQueryTranslator:
@@ -206,17 +229,21 @@ class NLQueryTranslator:
         # _FIND_HEAD stops at the "="; the value is whatever follows it.
         match = _FIND_HEAD.match(text)
         if match:
-            value = _extract_value(text[match.end() :])
+            value, quoted = _extract_value_quoted(text[match.end() :])
             if value is not None:
                 collection = match.group(1)
                 key = match.group(2)
+                # An explicitly quoted value is text the user asked for by name,
+                # so it is never coerced: `where id="25"` has to keep matching a
+                # stored "25" string, which is the only way to query one at all.
+                filter_value = value if quoted else _coerce_numeric(value)
                 return TranslationResult(
                     original_text=text,
                     translated_query={
                         "type": "document",
                         "action": "find",
                         "collection": collection,
-                        "filter": {key: _coerce_numeric(value)},
+                        "filter": {key: filter_value},
                     },
                     confidence=0.6,
                     explanation=f"Find in '{collection}' where {key}={value}",

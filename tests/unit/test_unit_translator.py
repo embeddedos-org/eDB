@@ -149,17 +149,70 @@ class TestNLQueryTranslator:
         from edb.query.planner import QueryPlanner
 
         with Database(":memory:") as db:
+            # A second, non-matching document: with only one stored, row_count == 1
+            # also holds when the filter is ignored entirely.
             db.docs.insert("metrics", {"name": "pi", "value": 3.14})
+            db.docs.insert("metrics", {"name": "e", "value": 2.72})
             r = self.t.translate("find metrics where value=3.14")
             assert r.translated_query["filter"] == {"value": 3.14}
             result = QueryPlanner(db).execute(QueryParser().parse(r.translated_query))
             assert result.success
             assert result.row_count == 1
+            assert result.data[0]["data"]["name"] == "pi"
 
     def test_find_string_value_stays_string(self):
         r = self.t.translate("find users where name=alice")
         assert r.translated_query["filter"] == {"name": "alice"}
         assert isinstance(r.translated_query["filter"]["name"], str)
+
+    def test_find_quoted_numeric_value_stays_string(self):
+        """Quoting is the only way to ask for the stored string "25" rather than 25."""
+        for query in ('find users where id="25"', "find users where id='25'"):
+            r = self.t.translate(query)
+            assert r.translated_query["filter"] == {"id": "25"}, query
+            assert isinstance(r.translated_query["filter"]["id"], str), query
+
+    def test_find_quoted_numeric_matches_stored_string(self):
+        from edb.core.database import Database
+        from edb.query.parser import QueryParser
+        from edb.query.planner import QueryPlanner
+
+        with Database(":memory:") as db:
+            db.docs.insert("codes", {"name": "text", "id": "25"})
+            db.docs.insert("codes", {"name": "number", "id": 25})
+            r = self.t.translate('find codes where id="25"')
+            result = QueryPlanner(db).execute(QueryParser().parse(r.translated_query))
+            assert result.success
+            assert result.row_count == 1
+            assert result.data[0]["data"]["name"] == "text"
+
+    def test_find_only_json_number_syntax_is_coerced(self):
+        """Coercion follows JSON's grammar, not Python's literal syntax.
+
+        int()/float() accept forms that cannot appear in a stored document, so
+        coercing them would produce a filter value that can never match.
+        """
+        for text, expected in [
+            ("25", 25),
+            ("-3", -3),
+            ("0", 0),
+            ("3.14", 3.14),
+            ("1e5", 100000.0),
+            ("1_000", "1_000"),
+            ("01", "01"),
+            ("+25", "+25"),
+            ("0x10", "0x10"),
+            ("nan", "nan"),
+            ("inf", "inf"),
+            ("1e400", "1e400"),
+        ]:
+            r = self.t.translate(f"find t where k={text}")
+            assert r.translated_query["filter"] == {"k": expected}, text
+
+    def test_find_large_integer_filter_keeps_full_precision(self):
+        big = "12345678901234567890"
+        r = self.t.translate(f"find t where k={big}")
+        assert r.translated_query["filter"] == {"k": int(big)}
 
     # ------------------------------------------------------------------
     # A newline between a rule's keyword and its value is separator

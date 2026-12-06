@@ -198,6 +198,27 @@ Natural language query.
 }
 ```
 
+**Document find:** `find <collection> where <key>=<value>`
+
+```json
+{"text": "find sensors where threshold=42", "execute": true}
+```
+
+Filter values are compared to stored JSON by type, so the text has to be read
+as the type it names:
+
+| Query text | Filter value | Matches |
+|---|---|---|
+| `threshold=42` | `42` (number) | a stored `42` |
+| `value=3.14`, `value=1e5` | number | the stored number |
+| `name=alice` | `"alice"` (string) | a stored `"alice"` |
+| `id="25"`, `id='25'` | `"25"` (string) | a stored `"25"`, not `25` |
+
+Text is read as a number only when it is exactly a JSON number. Forms that
+Python would accept but no stored document can contain are left as strings:
+`1_000`, `01`, `+25`, `0x10`, `nan`, `inf`, and `1e400` (which overflows).
+Quote a value to keep it a string when it would otherwise read as a number.
+
 ---
 
 ## Admin
