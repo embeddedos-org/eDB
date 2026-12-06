@@ -163,11 +163,16 @@ async def test_a_revoked_token_is_401(state, writer):
 
 async def test_a_token_from_before_revoke_all_for_user_is_401(state, writer):
     user, token = writer
-    # Issued 10 s ago: a token from the same second as the cutoff is kept on
-    # purpose (see TokenBlacklist.is_revoked_for_user()).
+    # Issued 10 s ago: a token from before the cutoff is revoked on purpose
+    # (see TokenBlacklist.is_revoked_for_user()).
     earlier = _signed(state, token, iat=int(time.time()) - 10)
     state.token_blacklist.revoke_all_for_user(user.id)
-    assert (await get_current_user(state, _bearer(token)))["sub"] == user.id
+    # Minted after the cutoff, so its iat is at/after the cutoff second by
+    # construction. The fixture token cannot be used here: it only survives
+    # when it happens to land in the same wall-clock second as the cutoff,
+    # and on a slow runner the second ticks between fixture and revoke_all.
+    fresh = state.jwt_handler.create_access_token(user.id, "writer", Role.READ_WRITE.value)
+    assert (await get_current_user(state, _bearer(fresh)))["sub"] == user.id
     token = earlier
     with pytest.raises(HTTPException) as excinfo:
         await get_current_user(state, _bearer(token))
