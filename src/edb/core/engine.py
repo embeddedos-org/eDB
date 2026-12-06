@@ -212,6 +212,75 @@ class StorageEngine:
         finally:
             dest_conn.close()
 
+    @staticmethod
+    def backup_problem(path: str) -> str | None:
+        """Why the file at *path* is not a usable eDB backup, or None if it is.
+
+        The file must have no live -wal beside it, open as a SQLite database,
+        pass PRAGMA quick_check and hold at least one of eDB's own tables
+        (edb.core.tables.EDB_TABLES): an empty file opens as an empty database,
+        and another program's SQLite file passes the check too (eDB#314). The
+        file is opened read-only and creates no -wal or -shm beside it. `edb
+        restore` calls this on its copy before replacing the database (eDB#317).
+
+        A copy of a database file made while eDB had it open, without its -wal,
+        is a valid older snapshot and passes: nothing in the file shows the
+        writes it is missing. StorageEngine.backup() makes a complete one.
+
+        Args:
+            path: The file to check.
+
+        Returns:
+            None if the file can be restored, otherwise a one-line reason.
+
+        Example::
+
+            db = Database("app.db")  # edb.core.database; creates eDB's tables
+            db.engine.backup("backup.db")
+            db.close()
+            assert StorageEngine.backup_problem("backup.db") is None
+            assert StorageEngine.backup_problem("notes.txt") == "file is not a database"
+        """
+        from .tables import EDB_TABLES
+
+        # Checked first: the open below is immutable, which ignores a -wal, so a
+        # database with writes still in its -wal would be judged on its older
+        # main file alone, and could even be refused for the wrong reason. A
+        # -wal can also be non-empty with nothing pending (SQLite resets it
+        # after a checkpoint without truncating it), and this check cannot
+        # tell the two apart, so it refuses without claiming writes are missing.
+        wal = Path(str(Path(path).resolve()) + "-wal")
+        if wal.is_file() and wal.stat().st_size > 0:
+            return (
+                f"it has a live {wal.name} beside it, which this check cannot read; "
+                "check a copy made by edb backup instead"
+            )
+        try:
+            # immutable=1: a WAL-mode file opened only read-only still gets a -wal
+            # and -shm beside it, which `edb restore` left behind next to every
+            # temporary copy it checked. Immutable opens take no locks and create
+            # neither; the file is not written while it is checked.
+            uri = Path(path).resolve().as_uri() + "?mode=ro&immutable=1"
+            conn = sqlite3.connect(uri, uri=True)
+            try:
+                # One error is enough to refuse, and keeps the message to one line.
+                check = [row[0] for row in conn.execute("PRAGMA quick_check(1)")]
+                placeholders = ", ".join("?" * len(EDB_TABLES))
+                found = conn.execute(
+                    "SELECT COUNT(*) FROM sqlite_master"
+                    f" WHERE type = 'table' AND name IN ({placeholders})",
+                    EDB_TABLES,
+                ).fetchone()[0]
+            finally:
+                conn.close()
+        except sqlite3.DatabaseError as e:
+            return str(e)
+        if check != ["ok"]:
+            # SQLite's report spans lines ("*** in database main ***" first).
+            return " ".join(" ".join(check).split())
+        if found == 0:
+            return "it holds none of eDB's tables"
+        return None
 
     def table_exists(self, name: str) -> bool:
         row = self.conn.execute(

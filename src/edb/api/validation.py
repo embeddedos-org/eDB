@@ -7,6 +7,7 @@ from typing import Annotated, Any
 from pydantic import AfterValidator, Field
 
 from edb.core.json_limits import check_json_value
+from edb.core.paging import MAX_PAGE_LIMIT, MAX_PAGE_OFFSET
 
 # Any JSON value, with NaN and Infinity rejected at any depth.
 FiniteJSON = Annotated[Any, AfterValidator(check_json_value)]
@@ -18,10 +19,8 @@ FiniteJSON = Annotated[Any, AfterValidator(check_json_value)]
 # a bare FiniteJSON value before being rejected.
 FiniteJSONObject = Annotated[dict[str, Any], AfterValidator(check_json_value)]
 
-# Paging bounds shared by every route that takes limit/offset (eDB#216). A
-# negative LIMIT means "no limit" to SQLite and a value past its 64-bit range
-# raises OverflowError, so both ends are bounded; MAX_PAGE_LIMIT is the most
-# rows one request returns. Usable as a query parameter and as a model field.
-MAX_PAGE_LIMIT = 1000
+# Paging bounds shared by every route that takes limit/offset (eDB#216), from
+# edb.core.paging, which the query layer uses too (eDB#280). Usable as a query
+# parameter and as a model field.
 PageLimit = Annotated[int, Field(ge=1, le=MAX_PAGE_LIMIT)]
-PageOffset = Annotated[int, Field(ge=0, le=2**63 - 1)]
+PageOffset = Annotated[int, Field(ge=0, le=MAX_PAGE_OFFSET)]

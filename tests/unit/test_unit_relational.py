@@ -15,6 +15,7 @@ import sqlite3
 import pytest
 
 from edb.core.engine import StorageEngine
+from edb.core.json_limits import MAX_JSON_DEPTH
 from edb.core.models import ColumnDefinition, ColumnType, TableSchema
 from edb.core.relational import QueryResult, RelationalStore
 
@@ -246,6 +247,85 @@ class TestInsert:
         assert result.affected_rows == 0
         assert result.last_insert_id == 0
         assert result.rows == []
+
+
+class TestJsonValues:
+    """A dict or list value is stored as JSON text (eDB#318)."""
+
+    @pytest.fixture
+    def items(self, store):
+        store.create_table(
+            TableSchema(
+                name="items",
+                columns=[
+                    ColumnDefinition("id", ColumnType.INTEGER, primary_key=True),
+                    ColumnDefinition("meta", ColumnType.JSON),
+                ],
+            )
+        )
+        return store
+
+    def meta(self, store, row_id):
+        rows = store.select("items", where={"id": row_id}).rows
+        return rows[0]["meta"]
+
+    def test_insert_stores_a_dict_or_list_as_json_text(self, items):
+        items.insert("items", {"id": 1, "meta": {"a": 1, "b": [1, 2]}})
+        items.insert("items", {"id": 2, "meta": [1, "two", None]})
+        assert self.meta(items, 1) == '{"a": 1, "b": [1, 2]}'
+        assert self.meta(items, 2) == '[1, "two", null]'
+
+    def test_a_string_is_still_stored_as_it_is(self, items):
+        items.insert("items", {"id": 1, "meta": '{"a": 1}'})
+        assert self.meta(items, 1) == '{"a": 1}'
+
+    def test_insert_many_and_update_store_json_text_too(self, items):
+        items.insert_many("items", [{"id": 1, "meta": {"a": 1}}, {"id": 2, "meta": [2]}])
+        assert [self.meta(items, 1), self.meta(items, 2)] == ['{"a": 1}', "[2]"]
+        items.update("items", {"meta": {"a": 2}}, {"id": 1})
+        assert self.meta(items, 1) == '{"a": 2}'
+
+    def test_a_non_finite_number_inside_is_refused(self, items):
+        with pytest.raises(ValueError, match="NaN and Infinity are not valid JSON numbers"):
+            items.insert("items", {"id": 1, "meta": {"x": float("nan")}})
+        assert items.select("items").rows == []
+
+    @pytest.mark.parametrize("meta", [{"tags": {"a", "b"}}, [b"raw"]])
+    def test_a_nested_value_json_cannot_hold_is_a_value_error(self, items, meta):
+        # json.dumps raises TypeError for a set or bytes; the store raises the
+        # same ValueError as for every other value it refuses.
+        with pytest.raises(ValueError, match="value is not JSON"):
+            items.insert("items", {"id": 1, "meta": meta})
+        assert items.select("items").rows == []
+
+    def test_a_bad_row_in_insert_many_writes_nothing(self, items):
+        # Every row is converted before executemany() runs, so a bad value in
+        # a later row stops the batch before the first one is written.
+        with pytest.raises(ValueError):
+            items.insert_many(
+                "items", [{"id": 1, "meta": {"ok": 1}}, {"id": 2, "meta": [float("inf")]}]
+            )
+        assert items.select("items").rows == []
+
+    def test_a_value_nested_too_deep_is_refused(self, items):
+        # The same limit the API and the query layer apply (MAX_JSON_DEPTH).
+        deep: list = []
+        for _ in range(MAX_JSON_DEPTH + 1):
+            deep = [deep]
+        with pytest.raises(ValueError, match="nested more than"):
+            items.insert("items", {"id": 1, "meta": deep})
+        assert items.select("items").rows == []
+
+    def test_a_tuple_is_stored_as_a_json_array(self, items):
+        items.insert("items", {"id": 1, "meta": (1, "two", (3,))})
+        assert self.meta(items, 1) == '[1, "two", [3]]'
+
+    @pytest.mark.parametrize("meta", [{1: "a"}, {"a": [{None: 1}]}, ({2.5: 1},)])
+    def test_a_dict_key_that_is_not_a_string_is_refused(self, items, meta):
+        # json.dumps would turn 1 into "1", so {1: .., "1": ..} would collide.
+        with pytest.raises(ValueError, match="keys must be strings"):
+            items.insert("items", {"id": 1, "meta": meta})
+        assert items.select("items").rows == []
 
 
 class TestSelect:
@@ -485,3 +565,176 @@ class TestIdentifierAllowlist:
         with pytest.raises(ValueError, match="Invalid SQL"):
             users.delete("users", {BAD_NAME: 0})
         assert users.select("users").row_count == 3
+
+
+class TestInsertManyIsOneTransaction:
+    """insert_many() writes every row or none (eDB#324)."""
+
+    @pytest.fixture
+    def ids(self, store):
+        store.create_table(
+            TableSchema("t", [ColumnDefinition("id", ColumnType.INTEGER, primary_key=True)])
+        )
+        store.insert("t", {"id": 3})
+        return store
+
+    def stored(self, store):
+        return [r["id"] for r in store.select("t", order_by="id").rows]
+
+    def test_a_failing_row_rolls_back_the_rows_before_it(self, ids):
+        with pytest.raises(sqlite3.IntegrityError):
+            ids.insert_many("t", [{"id": 1}, {"id": 2}, {"id": 3}])
+        assert self.stored(ids) == [3]
+        assert not ids._e.conn.in_transaction
+
+    def test_a_batch_that_succeeds_is_all_written(self, ids):
+        result = ids.insert_many("t", [{"id": 1}, {"id": 2}])
+        assert self.stored(ids) == [1, 2, 3]
+        assert (result.affected_rows, result.last_insert_id) == (2, 2)
+
+    def test_an_interrupted_batch_writes_nothing_and_leaves_no_transaction(self, ids, monkeypatch):
+        real_executemany = StorageEngine.executemany
+
+        def executemany(self, sql, params_seq):
+            real_executemany(self, sql, params_seq[:1])
+            raise KeyboardInterrupt
+
+        with monkeypatch.context() as m:
+            m.setattr(StorageEngine, "executemany", executemany)
+            with pytest.raises(KeyboardInterrupt):
+                ids.insert_many("t", [{"id": 1}, {"id": 2}])
+        assert self.stored(ids) == [3]
+        assert not ids._e.conn.in_transaction
+
+    def test_a_failed_batch_is_undone_inside_the_callers_transaction(self):
+        # The caller catches the error and commits: the batch's earlier rows
+        # must not be committed with the rest of the transaction.
+        from edb.core.database import Database
+
+        db = Database(":memory:")
+        db.sql.create_table(
+            TableSchema("t", [ColumnDefinition("id", ColumnType.INTEGER, primary_key=True)])
+        )
+        db.sql.insert("t", {"id": 3})
+        with db.transaction():
+            db.sql.insert("t", {"id": 10})
+            with pytest.raises(sqlite3.IntegrityError):
+                db.sql.insert_many("t", [{"id": 1}, {"id": 2}, {"id": 3}])
+            db.sql.insert("t", {"id": 11})
+        assert [r["id"] for r in db.sql.select("t", order_by="id").rows] == [3, 10, 11]
+        db.close()
+
+    def test_an_interrupted_batch_is_undone_inside_the_callers_transaction(self, monkeypatch):
+        from edb.core.database import Database
+
+        db = Database(":memory:")
+        db.sql.create_table(
+            TableSchema("t", [ColumnDefinition("id", ColumnType.INTEGER, primary_key=True)])
+        )
+        db.sql.insert("t", {"id": 3})
+        real_executemany = StorageEngine.executemany
+
+        def executemany(self, sql, params_seq):
+            real_executemany(self, sql, params_seq[:1])
+            raise KeyboardInterrupt
+
+        with db.transaction():
+            db.sql.insert("t", {"id": 10})
+            with monkeypatch.context() as m:
+                m.setattr(StorageEngine, "executemany", executemany)
+                with pytest.raises(KeyboardInterrupt):
+                    db.sql.insert_many("t", [{"id": 1}, {"id": 2}])
+            db.sql.insert("t", {"id": 11})
+        assert [r["id"] for r in db.sql.select("t", order_by="id").rows] == [3, 10, 11]
+        assert not db.engine.conn.in_transaction
+        db.close()
+
+    @pytest.mark.parametrize(
+        "failure",
+        [sqlite3.OperationalError("simulated: cannot roll back"), RuntimeError("simulated: bug")],
+    )
+    def test_a_failure_while_undoing_the_batch_does_not_hide_its_error(self, monkeypatch, failure):
+        from edb.core.database import Database
+
+        db = Database(":memory:")
+        db.sql.create_table(
+            TableSchema("t", [ColumnDefinition("id", ColumnType.INTEGER, primary_key=True)])
+        )
+        db.sql.insert("t", {"id": 3})
+        real_execute = StorageEngine.execute
+        statements = []
+
+        def execute(self, sql, params=()):
+            statements.append(sql.split(" insert_many_")[0])
+            if sql.startswith("ROLLBACK TO SAVEPOINT"):
+                raise failure
+            return real_execute(self, sql, params)
+
+        # The caller sees the IntegrityError that failed the batch, and its
+        # transaction is rolled back as usual.
+        with (
+            pytest.raises(sqlite3.IntegrityError),
+            db.transaction(),
+            monkeypatch.context() as m,
+        ):
+            m.setattr(StorageEngine, "execute", execute)
+            db.sql.insert_many("t", [{"id": 1}, {"id": 3}])
+        assert [r["id"] for r in db.sql.select("t").rows] == [3]
+        # The savepoint is still released after the failed rollback.
+        assert statements[-1] == "RELEASE SAVEPOINT"
+        db.close()
+
+    def test_an_empty_batch_does_not_wait_for_the_write_lock(self, tmp_path):
+        path = str(tmp_path / "t.db")
+        store = RelationalStore(StorageEngine(path))
+        store.create_table(
+            TableSchema("t", [ColumnDefinition("id", ColumnType.INTEGER, primary_key=True)])
+        )
+        other = sqlite3.connect(path, isolation_level=None)
+        other.execute("BEGIN IMMEDIATE")  # another writer holds the lock
+        try:
+            assert store.insert_many("t", []).affected_rows == 0
+        finally:
+            other.execute("ROLLBACK")
+            other.close()
+
+    @pytest.mark.parametrize(
+        "table, rows, message",
+        [
+            ("t", [{"id": 1}, {"nope": 2}], "row 1 has columns"),
+            ("t; DROP TABLE t", [{"id": 1}], "Invalid SQL identifier"),
+        ],
+    )
+    def test_a_bad_batch_is_refused_without_waiting_for_the_write_lock(
+        self, tmp_path, table, rows, message
+    ):
+        path = str(tmp_path / "t.db")
+        store = RelationalStore(StorageEngine(path))
+        store.create_table(
+            TableSchema("t", [ColumnDefinition("id", ColumnType.INTEGER, primary_key=True)])
+        )
+        other = sqlite3.connect(path, isolation_level=None)
+        other.execute("BEGIN IMMEDIATE")  # another writer holds the lock
+        try:
+            # Its own error, not "database is locked" after the busy timeout.
+            with pytest.raises(ValueError, match=message):
+                store.insert_many(table, rows)
+        finally:
+            other.execute("ROLLBACK")
+            other.close()
+
+    def test_inside_a_transaction_it_joins_the_callers(self):
+        from edb.core.database import Database
+
+        db = Database(":memory:")
+        db.sql.create_table(
+            TableSchema("t", [ColumnDefinition("id", ColumnType.INTEGER, primary_key=True)])
+        )
+        with pytest.raises(RuntimeError), db.transaction():
+            db.sql.insert_many("t", [{"id": 1}, {"id": 2}])
+            raise RuntimeError("abort")
+        assert db.sql.select("t").rows == []
+        with db.transaction():
+            db.sql.insert_many("t", [{"id": 1}, {"id": 2}])
+        assert [r["id"] for r in db.sql.select("t", order_by="id").rows] == [1, 2]
+        db.close()

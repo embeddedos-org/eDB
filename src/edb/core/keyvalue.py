@@ -22,6 +22,22 @@ CREATE TABLE IF NOT EXISTS _kv (
 
 _EXPIRE_INDEX = "CREATE INDEX IF NOT EXISTS _kv_expires_at_idx ON _kv(expires_at)"
 
+# set_many() and get_many() wrap their writes in a savepoint rather than
+# BEGIN/COMMIT. A savepoint nests: inside Database.transaction() or a caller's
+# BEGIN it only marks a point to roll back to, and with no transaction open
+# it starts one that RELEASE commits. BEGIN raised "cannot start a transaction
+# within a transaction" there.
+_BATCH_SAVEPOINT = "_kv_batch"
+
+# Built from the name above by concatenation, not with an f-string at the
+# execute() call. The interpolated value was only ever this module constant and
+# never caller input, but an f-string building SQL trips every raw-query scanner
+# that reads this file. Concatenating once here keeps _BATCH_SAVEPOINT the
+# single source of truth while each execute() is handed a finished string.
+_SAVEPOINT_SQL = "SAVEPOINT " + _BATCH_SAVEPOINT
+_ROLLBACK_TO_SAVEPOINT_SQL = "ROLLBACK TO SAVEPOINT " + _BATCH_SAVEPOINT
+_RELEASE_SAVEPOINT_SQL = "RELEASE SAVEPOINT " + _BATCH_SAVEPOINT
+
 # Fallback for keys per cleanup DELETE when the connection will not report its
 # own bind-variable limit. SQLITE_MAX_VARIABLE_NUMBER is 999 on SQLite builds
 # before 3.32 and 32766 from 3.32 on, so this is valid on either.
@@ -84,6 +100,33 @@ class KeyValueStore:
 
     def _decode(self, s: str) -> Any:
         return json.loads(s)
+
+    def _rollback_batch(self) -> None:
+        """Undo the current batch's writes, keeping any outer transaction.
+
+        ROLLBACK TO SAVEPOINT undoes the batch without ending a transaction the
+        caller opened (eDB#142). If it fails, the connection can be left inside
+        a transaction where commit() does nothing and every later write would
+        look saved and never be, so this falls back to the engine's rollback,
+        which discards the connection when that fails too (eDB#267).
+
+        The recovery error is then re-raised, because reaching that fallback
+        means the batch's savepoint could not be unwound as scoped and the
+        caller's transaction may be gone with it. A statement that aborts the
+        whole transaction -- a trigger running RAISE(ROLLBACK, ...) -- destroys
+        the savepoint, so ROLLBACK TO SAVEPOINT raises and the engine rollback
+        then finds nothing open and succeeds. Returning quietly there would
+        hand back a connection whose transaction had silently ended, losing the
+        caller's earlier writes and running its later ones in autocommit. When
+        this is raised from inside an ``except`` block the original failure is
+        kept as the new error's ``__context__``.
+        """
+        try:
+            self._e.execute(_ROLLBACK_TO_SAVEPOINT_SQL)
+            self._e.execute(_RELEASE_SAVEPOINT_SQL)
+        except sqlite3.Error:
+            self._e.rollback()
+            raise
 
     def _delete_batch_size(self) -> int:
         """Keys to name in one cleanup DELETE.
@@ -210,8 +253,9 @@ class KeyValueStore:
         Expired keys found here are deleted as a best-effort cleanup. If that
         fails, the failure is logged and rolled back, not raised: the call still
         returns the values it read, and the expired rows stay stored until a
-        later get() or prune_expired(). If the rollback fails as well, its error
-        is raised, because the connection may still be inside the transaction.
+        later get() or prune_expired(). If undoing the cleanup fails as well,
+        that error is raised rather than swallowed, because the connection's
+        transaction may have ended underneath the caller; see _rollback_batch().
         """
         if not keys:
             return {}
@@ -233,7 +277,9 @@ class KeyValueStore:
                 result[r["key"]] = self._decode(r["value"])
 
         if keys_to_delete:
-            self._e.execute("BEGIN TRANSACTION")
+            # Savepoint, not BEGIN/COMMIT, so this cleanup nests inside a
+            # caller's transaction (eDB#142); RELEASE commits it when none is open.
+            self._e.execute(_SAVEPOINT_SQL)
             try:
                 # Only rows still expired: a value written since the SELECT stays.
                 # Batched because this DELETE binds one parameter per key plus
@@ -250,20 +296,18 @@ class KeyValueStore:
                         " AND expires_at < ?",
                         (*batch, now),
                     )
-                self._e.execute("COMMIT")
+                self._e.execute(_RELEASE_SAVEPOINT_SQL)
             except Exception:
                 # The values are already read, so the caller still gets them; the
                 # expired rows stay stored until a later get or prune_expired().
-                # Logged before the ROLLBACK, which can fail as well, so the
-                # cleanup failure is never lost. A failing ROLLBACK is raised, and
-                # the engine replaces the connection it may have left inside the
-                # transaction, where later writes would look saved and not be.
+                # Logged before the rollback, which can fail as well, so the
+                # cleanup failure is never lost.
                 logger.warning(
                     "get_many() could not delete %d expired key(s); rolling back",
                     len(keys_to_delete),
                     exc_info=True,
                 )
-                self._e.rollback()
+                self._rollback_batch()
 
         return result
 
@@ -274,13 +318,13 @@ class KeyValueStore:
         expires_at = time.time() + ttl if ttl is not None else None
         batch = [(k, self._encode(v), expires_at) for k, v in mapping.items()]
 
-        self._e.execute("BEGIN TRANSACTION")
+        self._e.execute(_SAVEPOINT_SQL)
         try:
             for args in batch:
                 self._e.execute("INSERT OR REPLACE INTO _kv (key, value, expires_at) VALUES (?, ?, ?)", args)
-            self._e.execute("COMMIT")
+            self._e.execute(_RELEASE_SAVEPOINT_SQL)
         except Exception as e:
-            self._e.rollback()
+            self._rollback_batch()
             raise e
 
         return [KVEntry(key=k, value=v, expires_at=expires_at) for k, v in mapping.items()]

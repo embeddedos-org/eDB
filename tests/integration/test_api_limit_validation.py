@@ -74,6 +74,35 @@ def test_in_range_or_absent_limit_in_a_body_is_accepted(app_client, h, numbers, 
     assert app_client.post(path, json=body, headers=h).status_code == 200
 
 
+# A body's limit and offset must be JSON integers (eDB#299): true, 1.0 and "2"
+# were converted, so {"limit": true} returned one row and {"offset": "1"}
+# skipped one.
+NOT_AN_INT = [
+    {"limit": True},
+    {"limit": False},
+    {"limit": 1.0},
+    {"limit": "2"},
+    {"offset": True},
+    {"offset": False},
+    {"offset": 0.0},
+    {"offset": "1"},
+]
+
+
+@pytest.mark.parametrize("path", BODY_PATHS)
+@pytest.mark.parametrize("body", NOT_AN_INT)
+def test_a_body_limit_or_offset_that_is_not_an_int_returns_422(app_client, h, numbers, path, body):
+    assert app_client.post(path, json=body, headers=h).status_code == 422
+
+
+# Only the bodies are strict: a query string is always text, so the GET routes
+# still take ?limit=2.
+def test_get_routes_still_take_a_limit_from_the_query_string(app_client, h, numbers):
+    resp = app_client.get("/sql/tables/numbers", params={"limit": "2"}, headers=h)
+    assert resp.status_code == 200
+    assert len(resp.json()["rows"]) == 2
+
+
 def test_select_body_can_still_be_paged(app_client, h, numbers):
     body = {"limit": 2, "offset": 1, "order_by": "id"}
     resp = app_client.post("/sql/tables/numbers/select", json=body, headers=h)
@@ -124,6 +153,17 @@ def test_kv_keys_pages_cover_every_key_once(app_client, h, many_keys):
         assert resp.status_code == 200
         seen.extend(resp.json()["keys"])
     assert seen == many_keys
+
+
+def test_ebot_list_keys_returns_one_page(app_client, h, many_keys):
+    # eBot's "list keys" returned every key in one response (eDB#280).
+    resp = app_client.post("/ebot/query", json={"text": "list keys"}, headers=h)
+    assert resp.status_code == 200
+    result = resp.json()["result"]
+    assert result["success"] is True
+    assert (result["data"], result["row_count"]) == (many_keys[:100], 100)
+    # The response says the store holds more than this page.
+    assert result["metadata"] == {"limit": 100, "offset": 0, "truncated": True}
 
 
 def test_kv_keys_pages_within_a_prefix(app_client, h, many_keys):

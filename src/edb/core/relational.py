@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import json
 import math
 import re
+import uuid
+from contextlib import suppress
 from dataclasses import dataclass, field
 from typing import Any
 
 from .engine import StorageEngine
+from .json_limits import check_json_value
 from .models import ColumnType, TableSchema
 
 _TYPE_MAP = {
@@ -75,6 +79,28 @@ def _default_literal(value: Any) -> str:
     raise ValueError(f"Unsupported column default: {value!r}")
 
 
+def _column_value(value: Any) -> Any:
+    """A value as it is bound for a column: a dict, list or tuple becomes JSON text.
+
+    SQLite cannot bind a dict or a list, so storing one in a JSON column failed
+    with the driver's "Error binding parameter" (eDB#318). It is stored as JSON
+    text, which is what a JSON column holds (it is created as TEXT) and what a
+    caller had to pass before; reads return that text. A tuple is stored as a
+    JSON array, as json.dumps writes one. The value gets the same checks as the
+    API and the query layer (check_json_value(): no NaN or infinities, at most
+    MAX_JSON_DEPTH levels deep, no dict key that is not a string), and a nested
+    value JSON has no type for raises ValueError too, not json.dumps' TypeError.
+    """
+    if isinstance(value, (dict, list, tuple)):
+        check_json_value(value)
+        try:
+            return json.dumps(value)
+        except TypeError as e:
+            # A nested value JSON has no type for (a set, bytes, a datetime).
+            raise ValueError(f"value is not JSON: {e}") from e
+    return value
+
+
 def _where(where: dict[str, Any]) -> tuple[str, list[Any]]:
     """Build the condition and parameters for a ``where`` dict.
 
@@ -119,6 +145,22 @@ class QueryResult:
         return len(self.rows)
 
 
+def _check_insert_many_rows(rows: list[dict[str, Any]]) -> list[str]:
+    """Return the batch's columns, or raise ValueError if the rows disagree.
+
+    Every row must have the first row's columns, each a plain identifier.
+    """
+    keys = list(rows[0])
+    for i, r in enumerate(rows):
+        if set(r) != set(keys):
+            raise ValueError(
+                f"insert_many: row {i} has columns {sorted(r)}, expected {sorted(keys)}"
+            )
+    for k in keys:
+        _ident(k)
+    return keys
+
+
 class RelationalStore:
     def __init__(self, engine: StorageEngine) -> None:
         self._e = engine
@@ -158,7 +200,7 @@ class RelationalStore:
         placeholders = ", ".join(["?"] * len(data))
         cur = self._e.execute(
             f"INSERT INTO {table} ({cols}) VALUES ({placeholders})",
-            tuple(data.values()),
+            tuple(_column_value(v) for v in data.values()),
         )
         self._e.commit()
         return QueryResult(
@@ -168,23 +210,97 @@ class RelationalStore:
         )
 
     def insert_many(self, table: str, rows: list[dict[str, Any]]) -> QueryResult:
+        """Insert every row, or none of them.
+
+        The rows are written in one transaction: if one fails (a constraint, a
+        bad value), the rows before it are rolled back with it (eDB#324). The
+        engine runs in autocommit mode, so executemany() alone committed each
+        row as it went and left the earlier ones written. Inside
+        Database.transaction() the rows go in a savepoint of the caller's
+        transaction, so a failed batch is undone there too, even if the caller
+        catches the error and commits.
+
+        Args:
+            table: The table to insert into.
+            rows: The rows, each a dict of column to value, all with the same columns.
+
+        Returns:
+            A QueryResult whose affected_rows is the number of rows inserted and
+            whose last_insert_id is the id of the last one.
+
+        Raises:
+            ValueError: A table or column name is not a plain identifier, or the
+                rows do not all have the same columns. Checked before the
+                transaction opens, so it is raised at once even while another
+                connection holds the write lock.
+
+        Example::
+
+            store.insert_many("t", [{"id": 1}, {"id": 2}])   # both written
+            store.insert_many("t", [{"id": 3}, {"id": 1}])   # IntegrityError
+            [r["id"] for r in store.select("t").rows]        # [1, 2]: no 3
+        """
+        # A call that will not write must not wait for the write lock: an empty
+        # batch, a bad table name and rows that disagree are answered before
+        # any transaction opens, with their own error rather than "database
+        # is locked" when another writer holds the lock.
         if not rows:
             return QueryResult()
         table = _ident(table)
-        keys = list(rows[0])
-        for i, r in enumerate(rows):
-            if set(r) != set(keys):
-                raise ValueError(
-                    f"insert_many: row {i} has columns {sorted(r)}, "
-                    f"expected {sorted(keys)}"
-                )
-        cols = ", ".join(_ident(k) for k in keys)
+        keys = _check_insert_many_rows(rows)
+        if self._e.conn.in_transaction:
+            # The savepoint name is a fixed prefix and a fresh UUID, never
+            # input, so the raw-query rule is suppressed on these statements,
+            # as on the statements users.py builds from constants.
+            savepoint = f"insert_many_{uuid.uuid4().hex}"
+            self._e.execute(  # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query
+                f"SAVEPOINT {savepoint}"
+            )
+            try:
+                result = self._insert_many(table, rows, keys)
+            except BaseException:
+                # Best effort: if undoing the batch fails too, whatever the
+                # error, the caller still gets the one that failed the batch.
+                # Separate blocks, so a failed rollback does not skip the release.
+                with suppress(Exception):
+                    self._e.execute(  # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query
+                        f"ROLLBACK TO SAVEPOINT {savepoint}"
+                    )
+                with suppress(Exception):
+                    self._e.execute(  # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query
+                        f"RELEASE SAVEPOINT {savepoint}"
+                    )
+                raise
+            self._e.execute(  # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query
+                f"RELEASE SAVEPOINT {savepoint}"
+            )
+            return result
+        try:
+            # Inside the try, so an interrupt that lands just after BEGIN
+            # still rolls back.
+            self._e.execute("BEGIN IMMEDIATE")
+            result = self._insert_many(table, rows, keys)
+            self._e.execute("COMMIT")
+        except BaseException:
+            # BaseException, so an interrupt does not leave the connection in
+            # the transaction, where every later write would be lost (eDB#267).
+            # rollback() is harmless if BEGIN itself failed.
+            self._e.rollback()
+            raise
+        return result
+
+    def _insert_many(self, table: str, rows: list[dict[str, Any]], keys: list[str]) -> QueryResult:
+        # insert_many() has checked table, rows and keys. Inside a transaction,
+        # the commit() below does nothing: the caller commits.
+        if not rows:
+            return QueryResult()
+        cols = ", ".join(keys)
         placeholders = ", ".join(["?"] * len(keys))
         # Bind each row's values in the column order of the first row, not
         # in the row's own dict order, so {"b": .., "a": ..} lands in a and b.
         self._e.executemany(
             f"INSERT INTO {table} ({cols}) VALUES ({placeholders})",
-            [tuple(r[k] for k in keys) for r in rows],
+            [tuple(_column_value(r[k]) for k in keys) for r in rows],
         )
         # executemany() leaves cursor.lastrowid unset, so ask SQLite for the id of
         # the last row this connection inserted (the batch's final row).
@@ -236,15 +352,30 @@ class RelationalStore:
         return QueryResult(rows=result_rows, affected_rows=len(result_rows), columns=cols_out)
 
     def update(self, table: str, data: dict[str, Any], where: dict[str, Any]) -> QueryResult:
+        # Both dicts belong to the caller and are read more than once below: the
+        # SET column list comes from data's keys and its parameters from data's
+        # values, in two separate statements, so a concurrent mutation between
+        # them desynchronises columns from values. Snapshotting also makes the
+        # empty check below a guarantee rather than a reading of a value that can
+        # still change before _where() iterates it.
+        data = dict(data)
+        where = dict(where)
+        if not where:
+            raise ValueError("where must not be empty; pass explicit conditions")
         table = _ident(table)
         set_clause = ", ".join([f"{_ident(k)} = ?" for k in data])
         where_clause, where_params = _where(where)
-        params = tuple(data.values()) + tuple(where_params)
+        params = tuple(_column_value(v) for v in data.values()) + tuple(where_params)
         cur = self._e.execute(f"UPDATE {table} SET {set_clause} WHERE {where_clause}", params)
         self._e.commit()
         return QueryResult(rows=[], affected_rows=cur.rowcount)
 
     def delete(self, table: str, where: dict[str, Any]) -> QueryResult:
+        # Snapshot the caller's dict so the check below holds for the same dict
+        # _where() goes on to iterate (see update()).
+        where = dict(where)
+        if not where:
+            raise ValueError("where must not be empty; pass explicit conditions")
         table = _ident(table)
         where_clause, where_params = _where(where)
         cur = self._e.execute(f"DELETE FROM {table} WHERE {where_clause}", tuple(where_params))
