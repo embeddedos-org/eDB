@@ -98,13 +98,7 @@ def refresh_token(
     # Without a usable jti the token could not be retired below, so it would
     # stay reusable; every token eDB issues now carries one.
     keys = revocation_keys(payload)
-    if (
-        payload is None
-        or payload.get("type") != "refresh"
-        or keys is None
-        or state.token_blacklist.is_revoked(keys[0])
-        or state.token_blacklist.is_revoked_for_user(keys[1], keys[2])
-    ):
+    if payload is None or payload.get("type") != "refresh" or keys is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid refresh token",
@@ -115,6 +109,15 @@ def refresh_token(
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="User not found or inactive",
+        )
+    # After the account check, as in get_current_user(): reactivation writes the
+    # revocation cutoff before it sets is_active again (eDB#272).
+    if state.token_blacklist.is_revoked(keys[0]) or state.token_blacklist.is_revoked_for_user(
+        keys[1], keys[2]
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid refresh token",
         )
 
     # Refresh tokens are single-use: retire this one so a stolen copy cannot

@@ -12,7 +12,7 @@ from edb.api.dependencies import (
     get_app_state,
     require_permission,
 )
-from edb.api.validation import FiniteJSONObject
+from edb.api.validation import FiniteJSONObject, PageLimit, PageOffset
 from edb.auth.models import Permission
 
 router = APIRouter()
@@ -30,8 +30,9 @@ class DocumentUpdateRequest(BaseModel):
 
 class DocumentFilterRequest(BaseModel):
     filter: dict[str, Any] | None = None
-    limit: int | None = Field(default=None, ge=0)
-    offset: int | None = Field(default=None, ge=0)
+    # Strict, as in SelectRequest (eDB#299).
+    limit: Annotated[PageLimit, Field(strict=True)] | None = None
+    offset: Annotated[PageOffset, Field(strict=True)] | None = None
 
 
 @router.get("/collections")
