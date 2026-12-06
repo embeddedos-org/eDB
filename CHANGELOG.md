@@ -42,7 +42,17 @@
 
 - eBot inserts keep a quoted value whole: `insert name='Ada Lovelace' into users` now inserts
   `Ada Lovelace`. Before, a quoted value stopped at its first space or comma and the rest was dropped
-  with no error.
+  with no error. `into`, `to` and `in` are recognised as the table separator only outside a quoted
+  value, so `insert name='Ada in Wonderland' into users` inserts the whole name into `users`; before,
+  it inserted `Ada` into a table called `Wonderland`. A quote that does not close a value is an
+  ordinary character of an unquoted value, as it was, and no longer swallows the pairs after it:
+  `add name='Ada, city='Paris' into users` inserts both fields instead of dropping `city`. An unquoted
+  value still ends at the first space, comma or quote. A quoted value has no escape for its own quote;
+  `name='Ada''s book'` still reads `Ada` (#341).
+- `POST /ebot/query` no longer takes quadratic time over insert data. Reading `key=value` pairs
+  re-tried a run of word characters from every offset when no `=` followed it, so a 16,000-character
+  insert took 1.7s of CPU and a longer one proportionally more (CodeQL `py/polynomial-redos`). The
+  pairs are now read in a single pass: the same input takes 0.6ms.
 - `KeyValueStore.set_many()` and `get_many()` now work inside `Database.transaction()` or a caller's
   `BEGIN`. They opened their own transaction with `BEGIN`, which raised `cannot start a transaction
   within a transaction` there and rolled back the caller's whole transaction. They now use a savepoint,

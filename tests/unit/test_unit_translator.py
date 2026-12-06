@@ -116,6 +116,10 @@ class TestNLQueryTranslator:
             ("insert name=ada into users", {"name": "ada"}),
             ("insert name='ada into users", {"name": "ada"}),
             ("insert name=ada' into users", {"name": "ada"}),
+            # A quote that does not close a value must not swallow the pairs
+            # after it: this read {"name": "Ada, city='"} and lost `city`.
+            ("add name='Ada, city='Paris' into users", {"name": "Ada", "city": "Paris"}),
+            ('add a="x, b="y" into t', {"a": "x", "b": "y"}),
         ],
     )
     def test_insert_keeps_whole_quoted_value(self, query, expected):
@@ -435,6 +439,61 @@ class TestNLQueryTranslator:
                 break
             small, large = measure()
         assert large <= small * 16, f"{prefix!r} scaled {large / small:.1f}x for 8x input"
+
+    @pytest.mark.parametrize(
+        ("query", "table", "expected"),
+        [
+            # `in`, `to` and `into` are separators only outside a quoted
+            # value. Each of these inserted a truncated value into a table
+            # named after a word of the value itself.
+            ("insert name='Ada in Wonderland' into users", "users", {"name": "Ada in Wonderland"}),
+            ("insert note='reply to sender' into notes", "notes", {"note": "reply to sender"}),
+            ('add t="go into orbit" into logs', "logs", {"t": "go into orbit"}),
+        ],
+    )
+    def test_insert_separator_inside_quoted_value_is_not_a_separator(self, query, table, expected):
+        r = self.t.translate(query)
+        assert r.error is None
+        assert r.translated_query["action"] == "insert"
+        # The table is the assertion that matters: 'Ada in Wonderland' used to
+        # insert {"name": "Ada"} into a table called 'Wonderland'.
+        assert r.translated_query["table"] == table
+        assert r.translated_query["data"] == expected
+
+    def test_insert_data_scan_is_linear(self):
+        # `(\w+)\s*=` under finditer re-tried a run of word characters from
+        # every offset when no `=` followed, so insert data was quadratic:
+        # CodeQL py/polynomial-redos, measured 1.7s for 16,000 characters.
+        # Same growth-based shape as test_redos_adversarial_input_is_linear.
+        import time
+
+        batch_seconds = 1e-3
+        max_calls = 500
+
+        def elapsed(n):
+            text = "insert " + "0" * n + " into t"
+            best = float("inf")
+            for _ in range(3):
+                calls, t0 = 0, time.perf_counter()
+                while True:
+                    self.t.translate(text)
+                    calls += 1
+                    spent = time.perf_counter() - t0
+                    if spent >= batch_seconds or calls >= max_calls:
+                        break
+                best = min(best, spent / calls)
+            return best
+
+        def measure():
+            return elapsed(2_000), elapsed(16_000)
+
+        small, large = measure()
+        assert large < 1.0, f"16k-character insert data took {large:.3f}s"
+        for _ in range(2):
+            if large <= small * 16:
+                break
+            small, large = measure()
+        assert large <= small * 16, f"insert data scaled {large / small:.1f}x for 8x input"
 
     def test_kwargs_stored(self):
         t = NLQueryTranslator(provider="rule_based", foo="bar")

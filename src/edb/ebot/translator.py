@@ -8,6 +8,7 @@ from __future__ import annotations
 import math
 import re
 import sys
+from bisect import bisect_right
 from typing import Any
 
 from edb.ebot.models import TranslationResult
@@ -83,12 +84,86 @@ def _insert_table(text: str, pos: int) -> str | None:
     return None
 
 
-# One key=value pair of insert data. The value is either wrapped in matching
-# quotes, taken whole (spaces and commas included), or a bare run that stops at
-# a space, comma or quote. Each alternative starts with a different character
-# class, and none of them can overlap the `\s*` in front of it, so a pair is
-# matched in one way only and the scan stays linear.
-_DATA_PAIR = re.compile(r"(\w+)\s*=\s*(?:'([^'\n]*)'|\"([^\"\n]*)\"|['\"]?([^,'\"\s]+)['\"]?)")
+# A value that is not quoted: a run that stops at the first space, comma or
+# quote, with a stray quote on either side tolerated. `['\"]?` cannot overlap
+# the run beside it (a quote is excluded from the run), so this is matched one
+# way only.
+_BARE_VALUE = re.compile(r"['\"]?([^,'\"\s]+)['\"]?")
+
+
+def _quoted_spans(text: str, start: int) -> tuple[list[int], list[int]]:
+    """Find the closed quoted values in ``text[start:]``.
+
+    A quote opens a value only when the next identical quote is followed by
+    something a value may end at -- a comma, whitespace, or the end of the
+    text. That is what separates ``name='Ada in Wonderland' into users``, where
+    the quotes wrap a value that happens to contain ``in``, from
+    ``name='ada into users``, where the lone quote is just a character in an
+    unquoted value and ``into users`` is the separator. Both forms already
+    behaved that way for the value itself; now the ``into <table>`` split
+    agrees with them.
+
+    Returns the opening and closing offsets as two parallel sorted lists, so
+    the insert rule can bisect them.
+
+    Linear: every character is looked at a constant number of times. ``find``
+    only ever runs from a quote to the next quote, and between two neighbouring
+    quotes at most one of them can open a value, so no span is scanned twice.
+    """
+    opens: list[int] = []
+    closes: list[int] = []
+    i = start
+    size = len(text)
+    while i < size:
+        char = text[i]
+        if char in "'\"":
+            end = text.find(char, i + 1)
+            if end != -1 and _ends_value(text, end + 1):
+                opens.append(i)
+                closes.append(end)
+                i = end + 1
+                continue
+        i += 1
+    return opens, closes
+
+
+def _ends_value(text: str, pos: int) -> bool:
+    """Is *pos* a place a value may end -- end of text, a comma or a space?"""
+    return pos >= len(text) or text[pos] == "," or text[pos].isspace()
+
+
+def _inside_quotes(opens: list[int], closes: list[int], pos: int) -> bool:
+    """Does *pos* fall within a quoted value, so it cannot end the data?
+
+    The offset just past a closing quote is the end of the value, not inside
+    it, so `name='Ada Lovelace' into users` still splits where it should.
+    """
+    index = bisect_right(opens, pos - 1)
+    return index > 0 and pos <= closes[index - 1]
+
+
+def _skip_spaces(text: str, pos: int) -> int:
+    """Return the offset of the first non-space character at or after *pos*."""
+    run = _WS_RUN.match(text, pos)
+    return run.end() if run is not None else pos
+
+
+def _read_value(text: str, pos: int) -> tuple[str | None, int]:
+    """Read one insert value at *pos*; return it and the offset after it.
+
+    A value wrapped in matching quotes is taken whole. A quote that does not
+    close a value is an ordinary character of an unquoted value, so
+    ``name='Ada, city='Paris'`` reads ``Ada`` and leaves ``city`` to be read
+    next, instead of swallowing it into ``name``.
+    """
+    if pos < len(text) and text[pos] in "'\"":
+        end = text.find(text[pos], pos + 1)
+        if end != -1 and _ends_value(text, end + 1):
+            return text[pos + 1 : end], end + 1
+    bare = _BARE_VALUE.match(text, pos)
+    if bare is None:
+        return None, pos
+    return bare.group(1), bare.end()
 
 
 _DELETE_HEAD = re.compile(
@@ -332,7 +407,14 @@ class NLQueryTranslator:
         match = _INSERT_HEAD.match(text)
         if match:
             start = match.end()
+            # A separator word inside a quoted value is part of the value, not
+            # structure: `insert name='Ada in Wonderland' into users` used to
+            # split at the `in`, inserting `name='Ada'` into a table called
+            # `Wonderland`.
+            quote_opens, quote_closes = _quoted_spans(text, start)
             for token in _NON_SPACE_RUN.finditer(text, start):
+                if _inside_quotes(quote_opens, quote_closes, token.end()):
+                    continue
                 data_str = text[start : token.end()]
                 # `.+?` never matched a newline, so a newline anywhere in the
                 # data made the old rule fail outright.
@@ -390,14 +472,36 @@ class NLQueryTranslator:
         )
 
     def _parse_simple_data(self, data_str: str) -> dict[str, str] | None:
-        """Parse simple key=value pairs from a string.
+        r"""Parse simple key=value pairs from a string.
 
         A value wrapped in matching quotes is taken whole, so
         ``name='Ada Lovelace'`` keeps its space and ``note="a, b"`` its comma.
         An unquoted value ends at the first space, comma or quote.
+
+        Walked by hand rather than with one ``finditer`` pattern. ``(\w+)\s*=``
+        has to re-try a whole run of word characters once per starting offset
+        when the ``=`` is not there, which is quadratic -- CodeQL
+        py/polynomial-redos, and 1.7s of CPU for a 16,000-character insert.
+        Here a run of word characters is matched once and, if no ``=`` follows,
+        skipped whole, so each character is consumed exactly once.
         """
         data: dict[str, str] = {}
-        for m in _DATA_PAIR.finditer(data_str):
-            value = next(v for v in m.group(2, 3, 4) if v is not None)
-            data[m.group(1)] = value
+        pos = 0
+        size = len(data_str)
+        while pos < size:
+            key = _WORD_RUN.match(data_str, pos)
+            if key is None:
+                pos += 1
+                continue
+            after_key = _skip_spaces(data_str, key.end())
+            if after_key >= size or data_str[after_key] != "=":
+                # Not a pair: step over the whole word, never back into it.
+                pos = key.end()
+                continue
+            value, after_value = _read_value(data_str, _skip_spaces(data_str, after_key + 1))
+            if value is None:
+                pos = key.end()
+                continue
+            data[key.group(0)] = value
+            pos = after_value
         return data or None
