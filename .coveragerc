@@ -28,8 +28,8 @@ precision = 2
 # fail_under applies to every pytest run that reads this file without
 # --cov-fail-under, which is two scopes:
 #   CI's unit job, pytest tests/unit/ --cov=.
-#   nightly.yml, weekly.yml (on Python 3.11 and 3.12) and release.yml,
-#   pytest tests/ --cov=edb
+#   nightly.yml and weekly.yml (each on Python 3.11 and 3.12) and
+#   release.yml, pytest --cov=edb over tests/ (testpaths in pyproject.toml)
 # On 2026-12-06 (master 95f5d37, with tests/unit/test_unit_remaining_branches.py
 # merged) they measure 99.23% and 98.87%, so 98 would leave 0.87 points on the
 # second; it stays at 97.
