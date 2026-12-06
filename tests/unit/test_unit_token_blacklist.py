@@ -107,6 +107,112 @@ class TestIsRevokedForUser:
         assert reopened.is_revoked_for_user("u1", cutoff) is False
 
 
+def _markers(engine: StorageEngine, user_id: str) -> list[str]:
+    rows = engine.fetchall(
+        f'SELECT revoked_at FROM "{BLACKLIST_TABLE}" '
+        "WHERE user_id = ? AND token_jti GLOB 'user_revoke_*' ORDER BY revoked_at",
+        (user_id,),
+    )
+    return [r["revoked_at"] for r in rows]
+
+
+def _stack_markers(engine: StorageEngine, user_id: str, count: int) -> list[str]:
+    """Write ``count`` cutoff markers for ``user_id``, an hour apart from a fixed
+    time in 2026-01, as a database written before eDB#337 holds them; return
+    their times."""
+    start = datetime(2026, 1, 1, tzinfo=UTC)
+    times = [(start + timedelta(hours=i)).isoformat() for i in range(count)]
+    for t in times:
+        engine.execute(
+            f'INSERT INTO "{BLACKLIST_TABLE}" (token_jti, user_id, revoked_at) VALUES (?, ?, ?)',
+            (f"user_revoke_{user_id}_{t}", user_id, t),
+        )
+    engine.commit()
+    return times
+
+
+class TestOneCutoffMarkerPerUser:
+    """Only a user's newest cutoff marker is kept (eDB#337)."""
+
+    def test_repeated_revoke_all_keeps_one_marker(self):
+        engine = StorageEngine(":memory:")
+        bl = TokenBlacklist(engine)
+        for _ in range(5):
+            bl.revoke_all_for_user("u1")
+        assert len(_markers(engine, "u1")) == 1
+
+    def test_a_token_from_before_an_older_cutoff_stays_revoked(self):
+        # The invariant: deleting a superseded marker never revives a token.
+        engine = StorageEngine(":memory:")
+        bl = TokenBlacklist(engine)
+        old_times = _stack_markers(engine, "u1", 2)
+        issued_before_both = int(datetime.fromisoformat(old_times[0]).timestamp()) - 60
+        bl.revoke_all_for_user("u1")
+        bl.cleanup_expired()
+        assert len(_markers(engine, "u1")) == 1
+        assert bl.is_revoked_for_user("u1", issued_before_both) is True
+        between = int(datetime.fromisoformat(old_times[1]).timestamp()) + 60
+        assert bl.is_revoked_for_user("u1", between) is True
+
+    def test_other_users_markers_are_untouched(self):
+        engine = StorageEngine(":memory:")
+        bl = TokenBlacklist(engine)
+        bl.revoke_all_for_user("u2")
+        for _ in range(3):
+            bl.revoke_all_for_user("u1")
+        assert (len(_markers(engine, "u1")), len(_markers(engine, "u2"))) == (1, 1)
+
+    def test_cleanup_keeps_each_users_newest_marker_and_other_rows(self):
+        engine = StorageEngine(":memory:")
+        bl = TokenBlacklist(engine)
+        u1 = _stack_markers(engine, "u1", 3)
+        u2 = _stack_markers(engine, "u2", 1)
+        bl.revoke("jti-no-expiry", user_id="u1")  # an ordinary revoked token
+        assert bl.cleanup_expired() == 2
+        assert _markers(engine, "u1") == [u1[-1]]
+        assert _markers(engine, "u2") == u2
+        assert bl.is_revoked("jti-no-expiry") is True
+
+    def test_a_marker_dated_after_the_new_one_is_the_one_kept(self):
+        # A clock that moved back, or two revocations recorded out of order:
+        # the newest by revoked_at, the one is_revoked_for_user() reads, stays.
+        engine = StorageEngine(":memory:")
+        bl = TokenBlacklist(engine)
+        future = "2999-01-01T00:00:00+00:00"
+        engine.execute(
+            f'INSERT INTO "{BLACKLIST_TABLE}" (token_jti, user_id, revoked_at) VALUES (?, ?, ?)',
+            (f"user_revoke_u1_{future}", "u1", future),
+        )
+        engine.commit()
+        bl.revoke_all_for_user("u1")
+        assert _markers(engine, "u1") == [future]
+
+    def test_a_failed_prune_does_not_undo_or_fail_the_revocation(self, monkeypatch, caplog):
+        engine = StorageEngine(":memory:")
+        bl = TokenBlacklist(engine)
+
+        def locked(user_id=None):
+            raise sqlite3.OperationalError("database is locked")
+
+        monkeypatch.setattr(bl, "_prune_markers", locked)
+        assert bl.revoke_all_for_user("u1") == 1
+        assert bl.is_revoked_for_user("u1", 0) is True
+        assert "Could not prune older revocation markers" in caplog.text
+
+    def test_starting_the_app_prunes_stacked_markers(self, tmp_path):
+        config = EDBConfig(db_path=str(tmp_path / "edb.db"), jwt_secret="x" * 40)
+        engine = StorageEngine(config.db_path)
+        TokenBlacklist(engine)
+        times = _stack_markers(engine, "u1", 4)
+        engine.close()
+
+        state = AppState(config)
+        try:
+            assert _markers(state.database.engine, "u1") == [times[-1]]
+        finally:
+            state.database.close()
+
+
 class TestCleanupExpired:
     def test_cleanup_removes_only_expired(self):
         bl = make_blacklist()
