@@ -72,7 +72,8 @@ def set_value(
     if key == RESERVED_KEY:
         raise HTTPException(
             # 409, not 422: the name collides with a route that owns it, and a
-            # 422 from this API carries pydantic's list of validation errors.
+            # 422 from this route would read as a request-validation error,
+            # whose detail is pydantic's list of errors.
             status_code=status.HTTP_409_CONFLICT,
             detail=f"The key '{RESERVED_KEY}' is reserved: GET /kv/{RESERVED_KEY} lists keys",
         )
