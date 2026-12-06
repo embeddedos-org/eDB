@@ -104,19 +104,29 @@ class GraphStore:
     ) -> list[dict[str, Any]]:
         """Return up to `limit` nodes, skipping the first `offset`, in insertion order.
 
-        With a `label`, only nodes with that label. Raises ValueError unless
-        `limit` is 1 to 2**63 - 1 and `offset` 0 to 2**63 - 1, and TypeError if
-        either is not an int or is a bool.
+        With a `label`, only nodes carrying exactly that label. The empty string
+        is a label like any other: ``find_nodes(label="")`` returns only the
+        nodes whose label is empty, while ``label=None`` (the default) returns
+        nodes of any label.
+
+        Raises ValueError unless `limit` is 1 to 2**63 - 1 and `offset` 0 to
+        2**63 - 1, TypeError if either is not an int or is a bool, and TypeError
+        if `label` is neither a str nor None.
         """
         # Checked here, not only by the route (eDB#206): SQLite reads a negative
         # LIMIT as "no limit", ignores a negative OFFSET, and cannot bind a value
         # past its 64-bit range.
         _check_page_arg("limit", limit, 1)
         _check_page_arg("offset", offset, 0)
+        # Without this, a non-str label is bound to the query and simply matches
+        # nothing, so a type mistake reads as "no such nodes" -- the class
+        # contract is to raise rather than answer a different question.
+        if label is not None and not isinstance(label, str):
+            raise TypeError(f"label must be a str or None, not {type(label).__name__}")
         # ORDER BY rowid is insertion order (add_node keeps the rowid on update),
         # so consecutive pages neither overlap nor skip nodes unless a node is
         # deleted between requests.
-        if label:
+        if label is not None:
             rows = self._e.fetchall(
                 "SELECT * FROM _graph_nodes WHERE label = ? ORDER BY rowid LIMIT ? OFFSET ?",
                 (label, limit, offset),
