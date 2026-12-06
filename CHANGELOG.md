@@ -388,11 +388,13 @@
   false. This changes the response of a published route, a breaking change under Semantic Versioning.
 - **Behavior change: SQL `select` and document `find` queries return one page too.** `POST /ebot/query`
   "show all <table>" and "find <collection> where ...", like `select` and `find` queries run through
-  `QueryPlanner`, return at most 100 rows or documents; they returned every match in one response
-  (#298). The result's `metadata` gives `limit`, `offset` and `truncated`, as for `kv list` (a
-  `select` keeps its `columns` there too), and the queries take and check `limit` and `offset` the
-  same way. `RelationalStore.select()` and `DocumentStore.find()` are unchanged: without `limit`
-  they still return every match. This changes the response of a published route, a breaking change
+  `QueryPlanner`, return 100 rows or documents unless they set `limit` (up to 1000); they returned
+  every match in one response (#298). The result's `metadata` gives `limit`, `offset` and
+  `truncated`, as for `kv list` (a `select` keeps its `columns` there too), and the queries take and
+  check `limit` and `offset` the same way. eBot's rule-based translator sets neither, so through
+  `POST /ebot/query` only the first page can be read; `truncated` says when more matches exist.
+  `RelationalStore.select()` and `DocumentStore.find()` are unchanged: without `limit` they still
+  return every match. This changes the response of a published route, a breaking change
   under Semantic Versioning.
 
 ## [3.0.1] - 2026-05-16

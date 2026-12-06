@@ -472,10 +472,6 @@ class TestPlannerDispatch(_PlannerCase):
             self.assertEqual(r.error, "Invalid query: missing type-specific query data")
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestPlannerPagesSelectAndFind(_PlannerCase):
     """SQL select and document find return one page, as kv list does (eDB#298)."""
 
@@ -548,3 +544,7 @@ class TestPlannerPagesSelectAndFind(_PlannerCase):
         self.assertEqual((q.sql.limit, q.sql.offset), (100, 0))
         q = self.parse({"type": "document", "action": "find", "collection": "c", "limit": None})
         self.assertEqual((q.document.limit, q.document.offset), (100, 0))
+
+
+if __name__ == "__main__":
+    unittest.main()
