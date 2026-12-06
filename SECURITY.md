@@ -63,5 +63,5 @@ If you discover a security vulnerability in eDB, please report it responsibly.
 - **AES-256 Encryption** at rest for sensitive fields
 - **Parameterized Queries** to prevent SQL injection
 - **Input Sanitization** for all API endpoints
-- **Tamper-Resistant Audit Logs** with hash chain verification
+- **Audit Logs** with hash chain verification — the chain detects modification of a stored entry, not a chain recomputed by a writer with database access (set `EDB_AUDIT_KEY` for keyed hashes)
 - **Prompt Injection Detection** for AI/ebot queries

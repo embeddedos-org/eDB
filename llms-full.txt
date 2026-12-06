@@ -226,7 +226,7 @@ Routes parsed queries to the correct store and executes them. Returns unified re
 
 ### Security (`edb.security`)
 - **Encryption**: AES-256-GCM field-level encryption at rest
-- **Audit Logger**: Tamper-resistant append-only log with hash chain verification
+- **Audit Logger**: Append-only log with hash chain verification; it detects modification of a stored entry, not a chain recomputed by a writer with database access
 - **Input Validator**: SQL injection, NoSQL injection, and prompt injection detection
 
 ### ebot (`edb.ebot`)
@@ -351,13 +351,19 @@ Query with filters.
 }
 ```
 
+`limit` (1 to 1000) and `offset` (0 to 9223372036854775807, 2^63 - 1); out-of-range values return 422. Leave `limit` out to get every matching row.
+
 ### `POST /sql/tables/{table_name}/insert`
 Insert a row.
+
+Values must be valid JSON; `NaN` and infinities, at any depth, and values nested more than 100 levels deep, return 422.
 
 **Body:** `{"data": {"name": "Alice", "email": "alice@test.com"}}`
 
 ### `PUT /sql/tables/{table_name}/update`
 Update rows.
+
+Values must be valid JSON; `NaN` and infinities, at any depth, and values nested more than 100 levels deep, return 422.
 
 **Body:** `{"data": {"email": "newemail@test.com"}, "where": {"name": "Alice"}}`
 
@@ -381,7 +387,7 @@ List all collections.
 ### `POST /docs/{collection}`
 Insert a document.
 
-Values must be valid JSON; `NaN` and infinities, at any depth, return 422.
+Values must be valid JSON; `NaN` and infinities, at any depth, and values nested more than 100 levels deep, return 422.
 
 **Body:** `{"data": {"name": "Alice", "age": 30}, "doc_id": "optional-custom-id"}`
 
@@ -390,13 +396,15 @@ Find documents.
 
 **Body:** `{"filter": {"name": "Alice"}, "limit": 10, "offset": 0}`
 
+`limit` (1 to 1000) and `offset` (0 to 9223372036854775807, 2^63 - 1); out-of-range values return 422. Leave `limit` out to get every matching row.
+
 ### `GET /docs/{collection}/{doc_id}`
 Get document by ID.
 
 ### `PUT /docs/{collection}/{doc_id}`
 Update document.
 
-Values must be valid JSON; `NaN` and infinities, at any depth, return 422.
+Values must be valid JSON; `NaN` and infinities, at any depth, and values nested more than 100 levels deep, return 422.
 
 **Body:** `{"data": {"age": 31}, "merge": true}`
 
@@ -408,7 +416,9 @@ Delete document.
 ## Key-Value
 
 ### `GET /kv/keys?prefix=user:`
-List keys.
+List keys in key order, one page at a time.
+
+`limit`: integer, 1 to 1000 (default 100); `offset`: integer, 0 to 9223372036854775807 (2^63 - 1), default 0. Out-of-range values return 422. Keys written or expired between pages can shift the later ones.
 
 ### `GET /kv/{key}`
 Get value.
@@ -416,12 +426,54 @@ Get value.
 ### `PUT /kv/{key}`
 Set value.
 
-Values must be valid JSON; `NaN` and infinities, at any depth, return 422.
+Values must be valid JSON; `NaN` and infinities, at any depth, and values nested more than 100 levels deep, return 422.
 
 **Body:** `{"value": {"theme": "dark"}, "ttl": 3600}`
 
+`ttl`: seconds, optional; must be positive and finite. `0`, negative or non-finite values return 422.
+
 ### `DELETE /kv/{key}`
 Delete key.
+
+---
+
+## Graph
+
+### `POST /graph/nodes`
+Add a node.
+
+`properties` must be valid JSON; `NaN` and infinities, at any depth, and values nested more than 100 levels deep, return 422.
+
+**Body:** `{"label": "person", "properties": {...}, "node_id": "optional-custom-id"}`
+
+### `GET /graph/nodes/{node_id}`
+Get a node by ID. 404 `Node not found` when there is no such node.
+
+### `GET /graph/nodes?label=person&limit=100&offset=0`
+List nodes, optionally filtered by label. `limit`: integer, 1 to 1000 (default 100); `offset`: integer, 0 to 9223372036854775807 (2^63 - 1), default 0. Out-of-range values return 422.
+
+### `DELETE /graph/nodes/{node_id}`
+Delete a node. 404 `Node not found` when there is no such node.
+
+### `POST /graph/edges`
+Add an edge.
+
+`properties` must be valid JSON; `NaN` and infinities, at any depth, and values nested more than 100 levels deep, return 422.
+
+**Body:** `{"source_id": "...", "target_id": "...", "relationship": "knows", "properties": {...}}`
+
+### `GET /graph/nodes/{node_id}/edges?direction=both`
+List a node's edges. `direction`: one of `out`, `in`, `both` (default `both`); anything else returns 422. `relationship` optionally filters by relationship.
+
+### `POST /graph/traverse`
+Traverse from a node.
+
+**Body:** `{"start_id": "...", "relationship": "knows", "depth": 1}`
+
+`depth`: integer, at least 1 (default 1); `0` and negative values return 422.
+
+### `GET /graph/stats`
+Get graph statistics (`node_count`, `edge_count`).
 
 ---
 
@@ -459,14 +511,20 @@ Update user role.
 
 **Body:** `{"role": "read_write"}`
 
+400 `Cannot change your own role`; 409 `Cannot remove the last active admin`; 404 `User not found`; 422 for an unknown role.
+
 ### `DELETE /admin/users/{user_id}`
 Deactivate a user.
+
+400 `Cannot deactivate yourself`; 409 `Cannot remove the last active admin`; 404 `User not found`.
 
 ### `GET /admin/audit?event_type=auth&limit=100&offset=0`
 Get audit logs. `limit`: integer, 1 to 1000 (default 100); `offset`: integer, 0 to 9223372036854775807 (2**63 - 1), default 0. Out-of-range values return 422.
 
 ### `GET /admin/audit/verify`
 Verify audit log hash chain integrity.
+
+Returns `{"valid": true, "message": "...", "checkpoint": {"last_id": 42, "head": "..."}}`. The `checkpoint` is the newest entry's id and hash; when verification fails it is `null`, so never record a checkpoint from a failed verification. Pass a previously recorded checkpoint as `?last_id=42&head=...` to also check that no entry up to it was deleted. `last_id` and `head` must be given together, and `last_id` must be 1 to 9223372036854775807 (2^63 - 1); anything else returns 422.
 
 ### `GET /admin/stats`
 Get database statistics.

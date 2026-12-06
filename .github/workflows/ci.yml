@@ -10,7 +10,8 @@ on:
 jobs:
   # ── Test Matrix ───────────────────────────────────────────────────────────
   test:
-    name: Test (Python ${{ matrix.python-version }})
+    # The OS is in the name so each of the matrix's jobs has a distinct check.
+    name: Test (Python ${{ matrix.python-version }}, ${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     # Every step here is written in bash (backslashes, $(...)). Without this
     # the Windows legs run them under PowerShell, where the multi-line
@@ -94,8 +95,21 @@ jobs:
           python -m pip install --upgrade pip
           pip install -e ".[dev]"
 
+      # Coverage is collected here too and uploaded under its own flag, so that
+      # Codecov counts code only HTTP requests reach (routes, auth
+      # dependencies) as covered; before, only the unit job uploaded (#287).
+      # --cov-fail-under=0: .coveragerc's fail_under is the unit job's gate,
+      # and the integration suite alone covers far less of the package.
       - name: Run integration tests
-        run: python -m pytest tests/integration/ -v --tb=short
+        run: |
+          python -m pytest tests/integration/ -v --tb=short \
+            --cov=. --cov-report=xml --cov-fail-under=0
+
+      - name: Upload coverage
+        uses: codecov/codecov-action@v7
+        with:
+          files: coverage.xml
+          flags: edb-integration-py${{ matrix.python-version }}
 
   # ── Build Python Package ──────────────────────────────────────────────────
   build:

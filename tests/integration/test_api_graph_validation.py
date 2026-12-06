@@ -43,6 +43,13 @@ def test_traverse_rejects_a_depth_below_one(app_client, h, depth):
     assert resp.status_code == 422
 
 
+# depth must be a JSON integer (eDB#303): true, 3.0 and "3" were converted.
+@pytest.mark.parametrize("depth", [True, False, 3.0, "3"])
+def test_traverse_rejects_a_depth_that_is_not_an_int(app_client, h, depth):
+    resp = app_client.post("/graph/traverse", json={"start_id": "a", "depth": depth}, headers=h)
+    assert resp.status_code == 422
+
+
 def test_valid_values_still_work(app_client, h):
     for node_id in ("a", "b", "c"):
         app_client.post("/graph/nodes", json={"label": "N", "node_id": node_id}, headers=h)

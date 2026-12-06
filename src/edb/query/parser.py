@@ -137,12 +137,16 @@ class QueryParser:
         if action not in self.VALID_KV_ACTIONS:
             raise QueryParseError(f"Invalid KV action '{action}'. Valid: {self.VALID_KV_ACTIONS}")
 
+        # limit and offset page "list" (eDB#280); when absent or null, KVQuery's
+        # defaults apply, the first 100 keys, as on GET /kv/keys.
+        paging = {k: q[k] for k in ("limit", "offset") if q.get(k) is not None}
         kv_query = KVQuery(
             action=action,
             key=q.get("key"),
             value=q.get("value"),
             ttl=q.get("ttl"),
             prefix=q.get("prefix"),
+            **paging,
         )
         return UnifiedQuery(type=QueryType.KV, kv=kv_query)
 
