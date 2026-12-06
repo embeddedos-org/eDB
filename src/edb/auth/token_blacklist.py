@@ -80,12 +80,23 @@ class TokenBlacklist:
         Records a cutoff marker rather than listing tokens: ``is_revoked_for_user()``
         then rejects any token issued before it. Returns 1 if the marker was
         written (0 only if an identical marker already existed).
+
+        The user's older markers are then deleted (eDB#337): only the newest is
+        ever read, and it revokes every token an older one did, so deleting
+        those can never make a revoked token valid again. A user keeps one
+        marker however often their tokens are revoked. The new marker is
+        written first, so the user is never without one.
         """
         now = datetime.now(UTC).isoformat()
         cursor = self._engine.execute(
             f"""INSERT OR IGNORE INTO "{BLACKLIST_TABLE}" (token_jti, user_id, revoked_at)
             VALUES (?, ?, ?)""",
             (f"user_revoke_{user_id}_{now}", user_id, now),
+        )
+        self._engine.execute(
+            f"""DELETE FROM "{BLACKLIST_TABLE}"
+            WHERE user_id = ? AND token_jti GLOB 'user_revoke_*' AND revoked_at < ?""",
+            (user_id, now),
         )
         self._engine.commit()
         return int(cursor.rowcount)
@@ -112,11 +123,29 @@ class TokenBlacklist:
         return issued_at < int(datetime.fromisoformat(row["cutoff"]).timestamp())
 
     def cleanup_expired(self) -> int:
-        """Remove expired entries from the blacklist."""
+        """Remove expired entries, and cutoff markers a newer one supersedes.
+
+        A revoked token's row goes once its ``expires_at`` has passed. A cutoff
+        marker has no expiry, but only each user's newest is read, so any older
+        marker of the same user goes too (eDB#337); revoke_all_for_user() keeps
+        it that way, and this cleans up databases written before it did.
+        Returns the number of rows removed.
+        """
         now = datetime.now(UTC).isoformat()
         cursor = self._engine.execute(
             f'DELETE FROM "{BLACKLIST_TABLE}" WHERE expires_at IS NOT NULL AND expires_at < ?',
             (now,),
         )
+        removed = int(cursor.rowcount)
+        cursor = self._engine.execute(
+            f"""DELETE FROM "{BLACKLIST_TABLE}"
+            WHERE token_jti GLOB 'user_revoke_*'
+            AND revoked_at < (
+                SELECT MAX(newest.revoked_at) FROM "{BLACKLIST_TABLE}" AS newest
+                WHERE newest.user_id = "{BLACKLIST_TABLE}".user_id
+                AND newest.token_jti GLOB 'user_revoke_*'
+            )"""
+        )
+        removed += int(cursor.rowcount)
         self._engine.commit()
-        return int(cursor.rowcount)
+        return removed
