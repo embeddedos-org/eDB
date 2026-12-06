@@ -290,7 +290,10 @@ class TestGraphTraversal(unittest.TestCase):
 
     def test_traverse_rejects_a_depth_below_one_or_not_an_int(self):
         for depth in (0, -1):
-            with self.subTest(depth=depth), self.assertRaisesRegex(ValueError, "depth must be"):
+            with (
+                self.subTest(depth=depth),
+                self.assertRaisesRegex(ValueError, "depth must be at least 1, not -?[0-9]+$"),
+            ):
                 self.g.traverse("a", depth=depth)
         for kwargs in ({"depth": True}, {"depth": "2"}, {"depth": 2.0}, {"depth": None}):
             with (
@@ -411,6 +414,28 @@ class TestDeleteNodeIsOneTransaction(unittest.TestCase):
         other.join(10)
         self.assertEqual(outcome, ["target node 'b' does not exist"])
         self.assertEqual(self.g.edge_count(), 0)
+
+    def test_an_interrupted_delete_undoes_the_edge_sweep(self):
+        # Interrupted after the edges are deleted and before the node is: the
+        # transaction rolls back, so the edge is still there, and the
+        # connection is not left in it (eDB#267).
+        self.g.add_edge("a", "b", "KNOWS")
+        real_execute = StorageEngine.execute
+
+        def execute(engine, sql, params=()):
+            cur = real_execute(engine, sql, params)
+            if sql.startswith("DELETE FROM _graph_edges"):
+                raise KeyboardInterrupt
+            return cur
+
+        with (
+            mock.patch.object(StorageEngine, "execute", execute),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            self.g.delete_node("b")
+        self.assertIsNotNone(self.g.get_node("b"))
+        self.assertEqual(self.g.edge_count(), 1)
+        self.assertFalse(self.engine.conn.in_transaction)
 
     def test_inside_a_transaction_it_is_part_of_the_callers(self):
         from edb.core.database import Database
