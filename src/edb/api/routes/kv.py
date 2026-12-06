@@ -71,7 +71,10 @@ def set_value(
     """Set a key-value pair. The key ``keys`` is reserved (see RESERVED_KEY)."""
     if key == RESERVED_KEY:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            # 409, not 422: the name collides with a route that owns it, and a
+            # 422 from this route would read as a request-validation error,
+            # whose detail is pydantic's list of errors.
+            status_code=status.HTTP_409_CONFLICT,
             detail=f"The key '{RESERVED_KEY}' is reserved: GET /kv/{RESERVED_KEY} lists keys",
         )
     entry = state.database.kv.set(key, request.value, request.ttl)
