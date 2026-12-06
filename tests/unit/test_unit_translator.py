@@ -214,6 +214,20 @@ class TestNLQueryTranslator:
         r = self.t.translate(f"find t where k={big}")
         assert r.translated_query["filter"] == {"k": int(big)}
 
+    def test_find_oversized_integer_stays_string_instead_of_raising(self):
+        """A digit run past CPython's int() limit must not escape translate().
+
+        int() refuses a string longer than sys.get_int_max_str_digits() (4300 by
+        default). translate() is called straight from POST /ebot/query with no
+        handler, so letting that ValueError out turns a query into a 500.
+        """
+        import sys
+
+        oversized = "9" * (sys.get_int_max_str_digits() + 700)
+        r = self.t.translate(f"find t where k={oversized}")
+        assert r.translated_query["filter"] == {"k": oversized}
+        assert isinstance(r.translated_query["filter"]["k"], str)
+
     # ------------------------------------------------------------------
     # A newline between a rule's keyword and its value is separator
     # whitespace, not part of the value. The patterns that used to absorb it

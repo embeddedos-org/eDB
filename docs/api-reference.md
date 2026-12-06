@@ -256,8 +256,8 @@ Natural language query.
 {"text": "find sensors where threshold=42", "execute": true}
 ```
 
-Filter values are compared to stored JSON by type, so the text has to be read
-as the type it names:
+The filter value is built from the query text, then compared to the stored
+value with Python `==`:
 
 | Query text | Filter value | Matches |
 |---|---|---|
@@ -268,8 +268,16 @@ as the type it names:
 
 Text is read as a number only when it is exactly a JSON number. Forms that
 Python would accept but no stored document can contain are left as strings:
-`1_000`, `01`, `+25`, `0x10`, `nan`, `inf`, and `1e400` (which overflows).
-Quote a value to keep it a string when it would otherwise read as a number.
+`1_000`, `01`, `+25`, `0x10`, `nan`, `inf`, and `1e400` (which overflows). A
+digit run longer than CPython's integer parsing limit (4300 digits) also stays
+a string. Quote a value to keep it a string when it would otherwise read as a
+number.
+
+Because the comparison is Python equality rather than a JSON type match, a
+numeric filter matches any numerically equal stored number: `value=3.0` also
+matches a stored `3`. Python equates `True` with `1` and `False` with `0`, so
+`flag=1` also matches a stored `true` (see issue #340). Quoted strings are never
+equal to numbers, so `id="25"` and `id=25` stay distinct.
 
 ---
 

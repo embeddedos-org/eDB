@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import math
 import re
+import sys
 from typing import Any
 
 from edb.ebot.models import TranslationResult
@@ -107,6 +108,13 @@ def _coerce_numeric(value: str) -> int | float | str:
     if "." not in value and "e" not in value and "E" not in value:
         # Python ints are arbitrary precision, so a long digit string survives
         # this exactly; it is the float path below that cannot represent one.
+        # CPython still refuses to parse a digit run longer than
+        # sys.get_int_max_str_digits() (4300 by default, 0 meaning no limit),
+        # and translate() is called straight from the /ebot/query route with no
+        # handler, so such a value has to stay text rather than raise.
+        limit = sys.get_int_max_str_digits()
+        if limit and len(value.lstrip("-")) > limit:
+            return value
         return int(value)
     f = float(value)
     # An exponent can overflow to infinity ("1e400"), which is not a JSON number
