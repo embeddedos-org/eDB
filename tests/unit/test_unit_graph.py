@@ -10,6 +10,7 @@ import tempfile
 import threading
 import time
 import unittest
+from typing import Any
 from unittest import mock
 
 from edb.core.engine import StorageEngine
@@ -48,6 +49,26 @@ class TestGraphNodes(unittest.TestCase):
         self.g.add_node("", node_id="u2")
         found = self.g.find_nodes(label="")
         self.assertEqual([n["id"] for n in found], ["u1", "u2"])
+
+    def test_find_nodes_none_label_returns_every_label(self):
+        """label=None stays the "any label" case after the empty-label fix."""
+        self.g.add_node("", node_id="u1")
+        self.g.add_node("Person", node_id="p1")
+        found = self.g.find_nodes()
+        self.assertEqual({n["id"] for n in found}, {"u1", "p1"})
+
+    def test_find_nodes_rejects_non_str_label(self):
+        """A non-str label raises instead of silently matching nothing.
+
+        False is the case that motivates this: before the empty-label fix it was
+        falsy and returned every node, and after it, it binds cleanly and returns
+        none -- both answer a different question than the caller asked.
+        """
+        self.g.add_node("Person", node_id="p1")
+        bad_labels: list[Any] = [False, True, 0, 1, 1.5, [], {}]
+        for bad in bad_labels:
+            with self.subTest(label=bad), self.assertRaises(TypeError):
+                self.g.find_nodes(label=bad)
 
     def test_find_nodes_all(self):
         self.g.add_node("Person", node_id="a")
