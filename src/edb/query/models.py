@@ -65,7 +65,10 @@ class KVQuery(BaseModel):
     # Seconds, as KeyValueStore.set() accepts. A zero, negative or non-finite TTL
     # gives an expires_at that is already past (the write is silently lost) or
     # never reached (the key never expires), so only positive finite values pass.
-    ttl: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    # Strict, as KVSetRequest.ttl on PUT /kv/{key}: true and "5" are refused
+    # rather than converted to a 1- or 5-second TTL (eDB#305); a JSON integer
+    # such as 5 is still a valid float.
+    ttl: float | None = Field(default=None, gt=0, allow_inf_nan=False, strict=True)
     prefix: str | None = None
     # One page of keys for "list", with the range and defaults of GET /kv/keys
     # (eDB#280): without a limit, eBot's "list keys" returned every key in one
