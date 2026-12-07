@@ -211,7 +211,9 @@ class KeyValueStore:
         next call's `after`. That is an index seek on the primary key, so each
         key is read once however deep the walk goes, and a write or expiry
         elsewhere does not shift the pages; a key written behind the cursor is
-        simply not revisited. `offset` still applies, after `after`.
+        simply not revisited. It is not a snapshot: each page lists the keys
+        live when it is read, so a key that expires before the walk reaches it
+        is not returned. `offset` still applies, after `after`.
 
         Example::
 
@@ -227,6 +229,12 @@ class KeyValueStore:
         page = (-1 if limit is None else limit, offset)
         if after is not None and not isinstance(after, str):
             raise TypeError(f"after must be a str, not {type(after).__name__}")
+        if after is not None:
+            # SQLite binds text as UTF-8; a lone surrogate cannot be encoded.
+            try:
+                after.encode("utf-8")
+            except UnicodeEncodeError:
+                raise ValueError("after must be valid Unicode text") from None
         # "key > ?" with the cursor, or a condition that is always true without
         # one, so each query below keeps one shape. Only these two constant
         # fragments are put into the SQL; the cursor itself is bound.

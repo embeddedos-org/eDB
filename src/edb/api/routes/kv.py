@@ -43,8 +43,10 @@ def list_keys(
     # so keys written or expired between pages can shift the later ones.
     offset: PageOffset = 0,
     # The last key of the previous page: only keys after it are listed, so a
-    # walk with `after` instead of `offset` neither skips nor repeats a key when
-    # others are written or expire, and each page costs the same (eDB#281).
+    # walk with `after` instead of `offset` never repeats a key and its pages do
+    # not shift when others are written or expire, and each page costs the same
+    # (eDB#281). It is not a snapshot: a key that expires before its page is
+    # read is not listed.
     after: str | None = None,
 ) -> dict[str, list[str]]:
     """List keys in key order, optionally filtered by prefix, one page at a time.

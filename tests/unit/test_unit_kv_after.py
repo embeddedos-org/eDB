@@ -76,10 +76,18 @@ def test_after_past_every_key_returns_nothing(kv):
     assert kv.list_keys(after="z") == []
 
 
-def test_after_skips_expired_keys(kv):
-    kv.set("k100", 1, ttl=0.0001)
-    time.sleep(0.01)
+def test_after_skips_expired_keys(kv, monkeypatch):
+    kv.set("k100", 1, ttl=10)
+    # Read the store 60 s later instead of sleeping, so the result does not
+    # depend on the clock or the scheduler.
+    later = time.time() + 60
+    monkeypatch.setattr("edb.core.keyvalue.time.time", lambda: later)
     assert kv.list_keys(limit=1, after="k099") == ["k101"]
+
+
+def test_an_after_that_is_not_valid_unicode_is_refused(kv):
+    with pytest.raises(ValueError, match="after must be valid Unicode text"):
+        kv.list_keys(after="k\ud800")
 
 
 @pytest.mark.parametrize("after", [1, b"k1", ["k1"]])
