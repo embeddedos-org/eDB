@@ -130,20 +130,36 @@ class DocumentStore:
         # and filter_fn are applied below before offset is taken. A caller that
         # needs pages to be stable against concurrent writes needs a cursor, not
         # an offset.
-        rows = self._e.fetchall(
+        #
+        # Rows are read one at a time and the scan stops once the page is full
+        # (eDB#353): a find() for 10 documents used to read, decode and filter
+        # the whole collection before it took the page. The result is the same;
+        # the work is the documents up to the end of the page, not all of them.
+        docs: list[Document] = []
+        if limit == 0:
+            return docs
+        to_skip = offset or 0
+        cursor = self._e.execute(
             "SELECT * FROM _documents WHERE collection = ? ORDER BY rowid",
             (collection,),
         )
-        docs = [self._to_doc(r, collection) for r in rows]
-        if filter_dict:
-            docs = [d for d in docs
-                    if all(d.data.get(k) == v for k, v in filter_dict.items())]
-        if filter_fn:
-            docs = [d for d in docs if filter_fn(d.data)]
-        if offset is not None:
-            docs = docs[offset:]
-        if limit is not None:
-            docs = docs[:limit]
+        try:
+            for row in cursor:
+                doc = self._to_doc(row, collection)
+                if filter_dict and not all(doc.data.get(k) == v for k, v in filter_dict.items()):
+                    continue
+                if filter_fn and not filter_fn(doc.data):
+                    continue
+                if to_skip:
+                    to_skip -= 1
+                    continue
+                docs.append(doc)
+                if limit is not None and len(docs) == limit:
+                    break
+        finally:
+            # Release the read at once, rather than when the cursor is
+            # collected, when the loop stops before the last row.
+            cursor.close()
         return docs
 
     def update(self, collection: str, doc_id: str, data: dict[str, Any],

@@ -444,3 +444,80 @@ def test_migration_survives_another_process_adding_the_column(monkeypatch):
     doc = store.insert("c", {"v": 1}, doc_id="d")
     assert store.find_by_id("c", "d").created_at == doc.created_at
     engine.close()
+
+
+# ── find() reads only up to the end of the page (eDB#353) ─────────────────
+
+
+def _find_by_reading_everything(
+    store, collection, filter_dict=None, filter_fn=None, limit=None, offset=None
+):
+    """find() as it was before eDB#353: read, decode and filter every document,
+    then slice. The reference the streaming find() must agree with."""
+    rows = store._e.fetchall(
+        "SELECT * FROM _documents WHERE collection = ? ORDER BY rowid", (collection,)
+    )
+    docs = [DocumentStore._to_doc(r, collection) for r in rows]
+    if filter_dict:
+        docs = [d for d in docs if all(d.data.get(k) == v for k, v in filter_dict.items())]
+    if filter_fn:
+        docs = [d for d in docs if filter_fn(d.data)]
+    if offset is not None:
+        docs = docs[offset:]
+    if limit is not None:
+        docs = docs[:limit]
+    return docs
+
+
+@pytest.fixture
+def thirty(store):
+    for i in range(30):
+        store.insert("notes", {"i": i, "kind": "a" if i % 3 else "b"}, doc_id=f"d{i:02}")
+    return store
+
+
+@pytest.mark.parametrize(
+    "filter_dict, filter_fn",
+    [
+        (None, None),
+        ({"kind": "a"}, None),
+        ({"kind": "b"}, None),
+        ({"kind": "none"}, None),
+        (None, lambda d: d["i"] % 2 == 0),
+        ({"kind": "a"}, lambda d: d["i"] > 10),
+    ],
+)
+def test_find_returns_what_reading_everything_returned(thirty, filter_dict, filter_fn):
+    for limit, offset in itertools.product((None, 0, 1, 5, 100), (None, 0, 1, 7, 29, 40)):
+        got = thirty.find("notes", filter_dict, filter_fn, limit=limit, offset=offset)
+        want = _find_by_reading_everything(
+            thirty, "notes", filter_dict, filter_fn, limit=limit, offset=offset
+        )
+        assert [d.id for d in got] == [d.id for d in want], (limit, offset)
+
+
+def test_find_stops_reading_once_the_page_is_full(store):
+    for i in range(1000):
+        store.insert("big", {"i": i}, doc_id=f"d{i:04}")
+    seen = []
+
+    def counting(data):
+        seen.append(data["i"])
+        return True
+
+    page = store.find("big", filter_fn=counting, limit=10, offset=20)
+    assert [d.data["i"] for d in page] == list(range(20, 30))
+    # The first 30 documents were looked at, not all 1,000.
+    assert seen == list(range(30))
+
+
+def test_find_with_limit_zero_reads_nothing(store):
+    store.insert("big", {"i": 0})
+    seen = []
+
+    def counting(data):
+        seen.append(data)
+        return True
+
+    assert store.find("big", filter_fn=counting, limit=0) == []
+    assert seen == []
