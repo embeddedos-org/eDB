@@ -27,7 +27,28 @@ class EbotQueryRequest(BaseModel):
     execute: bool = True
 
 
-@router.post("/query", response_model=None)
+# The route returns a dict or a JSONResponse, so FastAPI cannot infer the
+# response schema (response_model=None); it is declared here instead.
+_EBOT_BODY = {"application/json": {"schema": {"type": "object", "additionalProperties": True}}}
+
+
+@router.post(
+    "/query",
+    response_model=None,
+    responses={
+        200: {
+            "description": "Translated; if executed, the query succeeded",
+            "content": _EBOT_BODY,
+        },
+        400: {
+            "description": "The store refused the translated query; same body, with "
+            "result.success false and result.error",
+            "content": _EBOT_BODY,
+        },
+        # 422 keeps FastAPI's own entry: an invalid request body. The parser
+        # refusing the translated query is a 422 too, with the eBot body.
+    },
+)
 def ebot_query(
     request: EbotQueryRequest,
     state: Annotated[AppState, Depends(get_app_state)],

@@ -76,3 +76,11 @@ def test_a_translation_only_request_is_200(app_client, h):
     )
     assert resp.status_code == 200
     assert "result" not in resp.json()
+
+
+def test_the_published_schema_lists_each_status(app_client):
+    responses = app_client.get("/openapi.json").json()["paths"]["/ebot/query"]["post"]["responses"]
+    assert set(responses) >= {"200", "400", "422"}
+    for code in ("200", "400"):
+        schema = responses[code]["content"]["application/json"]["schema"]
+        assert schema["type"] == "object"
