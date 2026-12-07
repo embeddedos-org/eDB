@@ -28,7 +28,9 @@ CREATE INDEX IF NOT EXISTS idx_doc_coll ON _documents(collection);
 # find() reads a collection in batches of this many rows, in rowid order, each
 # batch read in full before its documents are decoded and filtered (eDB#353).
 _FIND_BATCH = 256
-# The newest rowid when find() starts: rows added during the scan are not read.
+# The newest rowid when find() starts: a scan reads no rowid past it, so rows
+# appended during the scan are not read (a rowid freed by deleting the newest
+# row can be reused below it, so this bounds the scan, it is not a snapshot).
 _FIND_LAST_SQL = "SELECT MAX(rowid) AS last FROM _documents WHERE collection = ?"
 _FIND_FIRST_SQL = (
     "SELECT rowid AS pos, doc_id, data, created_at FROM _documents"
@@ -157,9 +159,11 @@ class DocumentStore:
         # Each batch is read in full before filter_fn runs, so no read is held
         # open while caller code runs: a writer on another connection is not
         # kept waiting by a slow filter_fn, and a filter_fn that writes to the
-        # collection does not change rows under an open statement. Only rows
-        # that existed when the scan began are read, so one that filter_fn
-        # adds cannot extend it.
+        # collection does not change rows under an open statement. No rowid
+        # past the newest one when the scan began is read, so documents that
+        # filter_fn appends cannot extend it. That bounds the scan; it is not
+        # a snapshot: SQLite reuses the rowid of a deleted newest row, so a
+        # document inserted after such a delete can still be read.
         docs: list[Document] = []
         if limit == 0:
             return docs
