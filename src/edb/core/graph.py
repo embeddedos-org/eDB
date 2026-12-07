@@ -97,9 +97,10 @@ class GraphStore:
         nodes whose label is empty, while ``label=None`` (the default) returns
         nodes of any label.
 
-        Raises ValueError unless `limit` is 1 to 2**63 - 1 and `offset` 0 to
-        2**63 - 1, TypeError if either is not an int or is a bool, and TypeError
-        if `label` is neither a str nor None.
+        Raises ValueError unless `limit` is at least 1 and `offset` at least 0,
+        both at most MAX_SQLITE_INT (edb.core.paging), TypeError if either is
+        not an int or is a bool, and TypeError if `label` is neither a str nor
+        None.
         """
         # Checked here, not only by the route (eDB#206): SQLite reads a negative
         # LIMIT as "no limit", ignores a negative OFFSET, and cannot bind a value

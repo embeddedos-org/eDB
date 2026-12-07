@@ -2,8 +2,12 @@
 
 Kept here, below both the API and the query layer, so each can apply the same
 bounds without importing the other (eDB#280), as json_limits.py does for the
-JSON checks. Plain numbers, so the core does not depend on a validation library;
-each layer builds its own validated types from them.
+JSON checks. The bounds are plain numbers, so the core does not depend on a
+validation library; each layer builds its own validated types from them.
+
+The module also holds MAX_SQLITE_INT, the largest value SQLite can bind as an
+INTEGER, and check_page_arg(), the limit/offset check shared by the key-value,
+graph and relational stores and the audit log (eDB#285).
 """
 
 from __future__ import annotations
@@ -34,6 +38,9 @@ def check_page_arg(name: str, value: object, minimum: int = 0) -> None:
         value: The value to check.
         minimum: The smallest value allowed: 1 for a limit that must return
             rows, 0 for an offset.
+
+    Returns:
+        None; the check only raises.
 
     Raises:
         TypeError: ``value`` is not an int, or is a bool.
