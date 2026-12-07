@@ -13,6 +13,7 @@ from typing import Any
 from .engine import StorageEngine
 from .json_limits import check_json_value
 from .models import ColumnType, TableSchema
+from .paging import check_page_arg
 
 _TYPE_MAP = {
     ColumnType.INTEGER: "INTEGER",
@@ -27,20 +28,6 @@ _TYPE_MAP = {
 # pasted into the SQL text. Only plain identifiers may get that far
 # (SECURITY-STANDARDS.md: identifiers need an allowlist).
 _IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
-
-# The largest value SQLite can bind as an INTEGER.
-_MAX_SQLITE_INT = 2**63 - 1
-
-
-def _check_page_arg(name: str, value: object, minimum: int) -> None:
-    """Raise unless `value` is an int SQLite can take as LIMIT or OFFSET."""
-    # bool is an int subclass, and SQLite would convert a str or float ("-1" and
-    # -1.0 both mean "no limit"), so only a real int is accepted.
-    if isinstance(value, bool) or not isinstance(value, int):
-        raise TypeError(f"{name} must be an int, not {type(value).__name__}")
-    if not minimum <= value <= _MAX_SQLITE_INT:
-        raise ValueError(f"{name} must be between {minimum} and {_MAX_SQLITE_INT}, not {value}")
-
 
 def _ident(name: str) -> str:
     """Return ``name`` unchanged if it is a plain SQL identifier, else raise."""
@@ -326,9 +313,9 @@ class RelationalStore:
         # past its 64-bit range. None (the default) means no limit / no offset; a
         # limit must be at least 1, as on the routes (PageLimit).
         if limit is not None:
-            _check_page_arg("limit", limit, 1)
+            check_page_arg("limit", limit, 1)
         if offset is not None:
-            _check_page_arg("offset", offset, 0)
+            check_page_arg("offset", offset)
         table = _ident(table)
         col_str = ", ".join(_ident(c) for c in columns) if columns else "*"
         sql = f"SELECT {col_str} FROM {table}"
