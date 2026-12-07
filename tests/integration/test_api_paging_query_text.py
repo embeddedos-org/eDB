@@ -1,0 +1,48 @@
+"""The paged GET routes refuse a limit or offset that is not a whole number (eDB#302).
+
+A query string is always text; "1.0" was read as 1, so ?limit=1.0 meant a
+limit of 1. The JSON bodies already refuse 1.0 (eDB#299); the query strings now
+refuse it too, and every whole number is accepted as before.
+"""
+
+import pytest
+
+ROUTES = ["/sql/tables/numbers", "/admin/audit", "/kv/keys", "/graph/nodes"]
+
+
+@pytest.fixture
+def h(admin_token):
+    return {"Authorization": f"Bearer {admin_token}"}
+
+
+@pytest.fixture
+def numbers(app_client, h):
+    resp = app_client.post(
+        "/sql/tables",
+        json={"name": "numbers", "columns": [{"name": "n", "col_type": "INTEGER"}]},
+        headers=h,
+    )
+    assert resp.status_code == 200
+
+
+@pytest.mark.parametrize("path", ROUTES)
+@pytest.mark.parametrize("field", ["limit", "offset"])
+@pytest.mark.parametrize("text", ["1.0", "5.", "1e2", "0x10", " 5", "five"])
+def test_text_that_is_not_a_whole_number_is_refused(app_client, h, numbers, path, field, text):
+    resp = app_client.get(path, params={field: text}, headers=h)
+    assert resp.status_code == 422, resp.text
+    [error] = resp.json()["detail"]
+    assert error["loc"] == ["query", field]
+
+
+@pytest.mark.parametrize("path", ROUTES)
+def test_a_whole_number_is_still_accepted(app_client, h, numbers, path):
+    assert app_client.get(path, params={"limit": "5", "offset": "0"}, headers=h).status_code == 200
+
+
+@pytest.mark.parametrize("path", ROUTES)
+def test_a_negative_offset_still_gets_the_range_error(app_client, h, numbers, path):
+    resp = app_client.get(path, params={"offset": "-1"}, headers=h)
+    assert resp.status_code == 422
+    [error] = resp.json()["detail"]
+    assert error["type"] == "greater_than_equal"

@@ -372,6 +372,11 @@
   `POST /sql/tables/{table_name}/select` and `POST /docs/{collection}/find` refuse `true`, `false`, `1.0`
   and `"2"` with 422; they were converted, so `"limit": true` returned one row and `"offset": "1"`
   skipped one (#299). Query strings are unchanged: `GET` routes still read `?limit=2`.
+- **Behavior change: the paged GET routes refuse a `limit` or `offset` that is not a whole number**
+  (#302). `GET /sql/tables/{table_name}`, `GET /kv/keys`, `GET /admin/audit` and `GET /graph/nodes`
+  read `?limit=1.0` as 1 and `?offset= 5` (with a space) as 5; both are now refused with 422, as the
+  JSON bodies refuse `1.0` (#299). A whole number, with an optional minus sign, is accepted as before,
+  and a negative one still gets the range error.
 - **Behavior change: `GET /kv/keys` returns one page of keys.** It takes `limit` (1 to 1000, default
   100) and `offset`, like the other GET routes, and returns keys in key order; it returned every key
   in one response and ignored both. A client that read every key in one call must now page with an

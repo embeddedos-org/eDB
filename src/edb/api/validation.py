@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import re
 from typing import Annotated, Any
 
-from pydantic import AfterValidator, Field
+from pydantic import AfterValidator, BeforeValidator, Field
 
 from edb.core.json_limits import check_json_value
 from edb.core.paging import MAX_PAGE_LIMIT, MAX_PAGE_OFFSET
@@ -19,8 +20,26 @@ FiniteJSON = Annotated[Any, AfterValidator(check_json_value)]
 # a bare FiniteJSON value before being rejected.
 FiniteJSONObject = Annotated[dict[str, Any], AfterValidator(check_json_value)]
 
+_WHOLE_NUMBER = re.compile(r"-?[0-9]+")
+
+
+def _whole_number_text(value: Any) -> Any:
+    """Refuse text that is not a whole number, before it is read as an int.
+
+    A query string is always text, and pydantic reads "1.0" (or "5.", "1e2") as
+    an int, so ?limit=1.0 meant limit=1 (eDB#302). strict=True, which the JSON
+    bodies use (eDB#299), would refuse ?limit=5 too, so the text itself is
+    checked here: an optional minus sign and digits. A minus is allowed so a
+    negative value still gets the range error below. Anything that is not text
+    is passed on unchanged, so model fields and defaults are not affected.
+    """
+    if isinstance(value, str) and not _WHOLE_NUMBER.fullmatch(value):
+        raise ValueError("must be a whole number")
+    return value
+
+
 # Paging bounds shared by every route that takes limit/offset (eDB#216), from
 # edb.core.paging, which the query layer uses too (eDB#280). Usable as a query
 # parameter and as a model field.
-PageLimit = Annotated[int, Field(ge=1, le=MAX_PAGE_LIMIT)]
-PageOffset = Annotated[int, Field(ge=0, le=MAX_PAGE_OFFSET)]
+PageLimit = Annotated[int, Field(ge=1, le=MAX_PAGE_LIMIT), BeforeValidator(_whole_number_text)]
+PageOffset = Annotated[int, Field(ge=0, le=MAX_PAGE_OFFSET), BeforeValidator(_whole_number_text)]
