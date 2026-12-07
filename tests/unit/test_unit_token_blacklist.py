@@ -204,10 +204,11 @@ class TestOneCutoffMarkerPerUser:
         # The upgrade case #337 is about: an old database full of markers,
         # opened while the index could not be created. Measured on CPython
         # 3.11.7 / SQLite 3.41.2, arm64 macOS: the previous correlated MAX()
-        # per row took 25.75 s for these 20,000 markers, this query 0.10 s
-        # (srpatcha measured 0.017 s against 24.9 s on Linux). The 5 s bound is
-        # about 50x the new time and 5x below the old: if it fails, either the
-        # runner is extremely slow or the quadratic query is back.
+        # per row took 26.6 s for these 20,000 markers, this query 0.014 s
+        # (measured independently on x86_64 Linux, CPython 3.14 / SQLite 3.46:
+        # 0.017 s against 24.9 s). The 5 s bound is far above the new time and
+        # 5x below the old: if it fails, either the runner is extremely slow
+        # or the quadratic query is back.
         engine = StorageEngine(":memory:")
         bl = TokenBlacklist(engine)
         engine.execute(f'DROP INDEX "idx{BLACKLIST_TABLE}_user"')

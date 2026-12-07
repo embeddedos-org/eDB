@@ -114,9 +114,10 @@ class TokenBlacklist:
         single MAX() aggregate, the bare ``rowid`` comes from the row holding
         the maximum. A correlated MAX() per row was quadratic when the
         (user_id, revoked_at) index is missing, which is exactly the case of an
-        old database opened while an older process holds the lock: about 4 s
-        for 8,000 markers, against 85 ms for 100,000 with this query
-        (CPython 3.11, SQLite 3.41.2, in-memory, index absent). A marker
+        old database opened while an older process holds the lock. In one run
+        (CPython 3.11.7, SQLite 3.41.2, arm64 macOS, in-memory, index absent),
+        20,000 markers took 26.6 s with that query and 0.014 s with this one,
+        and 100,000 took 0.088 s: linear in the number of markers. A marker
         without a user_id is never kept by the unscoped prune that
         cleanup_expired() runs, since is_revoked_for_user() cannot read it; a
         prune scoped to one user_id leaves such markers alone.
