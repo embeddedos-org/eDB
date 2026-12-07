@@ -9,14 +9,20 @@ from dataclasses import asdict
 from typing import Annotated, Any, cast
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
 from edb.api.dependencies import (
     AppState,
     get_app_state,
     require_permission,
 )
-from edb.api.validation import FiniteJSONObject, PageLimit, PageOffset
+from edb.api.validation import (
+    BodyPageLimit,
+    BodyPageOffset,
+    FiniteJSONObject,
+    PageLimit,
+    PageOffset,
+)
 from edb.auth.models import Permission
 
 router = APIRouter()
@@ -192,8 +198,8 @@ class SelectRequest(BaseModel):
     # Strict: an int only. Without it a JSON true, 1.0 or "2" was converted and
     # passed the range check (eDB#299). Only in request bodies: a query string is
     # always text, so a strict int would refuse ?limit=5 on the GET routes.
-    limit: Annotated[PageLimit, Field(strict=True)] | None = None
-    offset: Annotated[PageOffset, Field(strict=True)] | None = None
+    limit: BodyPageLimit | None = None
+    offset: BodyPageOffset | None = None
 
 
 @router.post("/execute")

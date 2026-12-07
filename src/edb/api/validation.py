@@ -39,7 +39,13 @@ def _whole_number_text(value: Any) -> Any:
 
 
 # Paging bounds shared by every route that takes limit/offset (eDB#216), from
-# edb.core.paging, which the query layer uses too (eDB#280). Usable as a query
-# parameter and as a model field.
+# edb.core.paging, which the query layer uses too (eDB#280). PageLimit and
+# PageOffset are for query parameters, which arrive as text.
 PageLimit = Annotated[int, Field(ge=1, le=MAX_PAGE_LIMIT), BeforeValidator(_whole_number_text)]
 PageOffset = Annotated[int, Field(ge=0, le=MAX_PAGE_OFFSET), BeforeValidator(_whole_number_text)]
+
+# The same bounds for JSON bodies, which take a JSON integer only (eDB#299).
+# Without the text check, so a string such as "2.0" gets the standard
+# "valid integer" error rather than "must be a whole number".
+BodyPageLimit = Annotated[int, Field(ge=1, le=MAX_PAGE_LIMIT, strict=True)]
+BodyPageOffset = Annotated[int, Field(ge=0, le=MAX_PAGE_OFFSET, strict=True)]
