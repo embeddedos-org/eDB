@@ -312,6 +312,12 @@
   run under the same check, so a trigger created that way that reaches an internal table (deleting
   audit entries, copying password hashes) makes the write fail with 403, audited as
   `sql_table_refused`, instead of running.
+- `DocumentStore.insert_many()` writes every document or none (#360). Each document was inserted
+  and committed on its own, so one that could not be stored (a `set` or `bytes` value) left the
+  documents before it written, and inside `Database.transaction()` a caller that caught the error
+  committed them. Every document is now encoded before anything is written, and the batch goes in
+  one transaction, rolled back on any error, an interrupt included; inside `Database.transaction()`
+  it runs in a savepoint of the caller's transaction.
 - `StorageEngine.close()` (and `Database.close()`) closes the connections of every thread, not only
   the calling thread's. A thread that uses the engine afterwards opens a new connection; for
   `:memory:` that is a new, empty database.

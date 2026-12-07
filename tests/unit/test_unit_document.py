@@ -99,6 +99,63 @@ def test_insert_many_empty_list(store):
     assert store.count("c") == 0
 
 
+# insert_many() writes every document or none (eDB#360).
+
+
+def test_insert_many_with_an_unstorable_document_writes_nothing(store):
+    with pytest.raises(TypeError):
+        store.insert_many("c", [{"a": 1}, {"b": 2}, {"bad": {1, 2}}])
+    assert store.find("c") == []
+
+
+def test_an_interrupted_insert_many_writes_nothing_and_leaves_no_transaction(store, monkeypatch):
+    real_execute = StorageEngine.execute
+    seen = {"inserts": 0}
+
+    def execute(engine, sql, params=()):
+        if sql.startswith("INSERT INTO _documents"):
+            seen["inserts"] += 1
+            if seen["inserts"] == 2:
+                raise KeyboardInterrupt
+        return real_execute(engine, sql, params)
+
+    monkeypatch.setattr(StorageEngine, "execute", execute)
+    with pytest.raises(KeyboardInterrupt):
+        store.insert_many("c", [{"a": 1}, {"b": 2}, {"c": 3}])
+    monkeypatch.undo()
+    assert store.find("c") == []
+    assert not store._e.conn.in_transaction
+
+
+def test_a_failed_insert_many_is_undone_inside_the_callers_transaction(tmp_path):
+    # The caller catches the error and commits: none of the batch may be kept.
+    db = Database(str(tmp_path / "d.db"))
+    with db.transaction():
+        db.docs.insert("c", {"keep": 1})
+        with pytest.raises(TypeError):
+            db.docs.insert_many("c", [{"a": 1}, {"bad": {1}}])
+        db.docs.insert("c", {"keep": 2})
+    assert [d.data for d in db.docs.find("c")] == [{"keep": 1}, {"keep": 2}]
+    db.close()
+
+
+def test_insert_many_inside_a_transaction_joins_it(tmp_path):
+    db = Database(str(tmp_path / "d.db"))
+    with pytest.raises(RuntimeError), db.transaction():
+        db.docs.insert_many("c", [{"a": 1}, {"b": 2}])
+        raise RuntimeError("abort")
+    assert db.docs.find("c") == []
+    with db.transaction():
+        db.docs.insert_many("c", [{"a": 1}, {"b": 2}])
+    assert [d.data for d in db.docs.find("c")] == [{"a": 1}, {"b": 2}]
+    db.close()
+
+
+def test_insert_many_creates_the_collection(store):
+    store.insert_many("fresh", [{"a": 1}])
+    assert "fresh" in store.list_collections()
+
+
 # --- find_by_id / find -------------------------------------------------------
 
 
