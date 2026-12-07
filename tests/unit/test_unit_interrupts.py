@@ -38,16 +38,17 @@ def _keys_seen_elsewhere(path):
         other.close()
 
 
-def _interrupt_on(monkeypatch, sql_prefix, after=0):
+def _interrupt_on(monkeypatch, sql_prefix, after=0, once=False):
     """Make the engine raise KeyboardInterrupt on a statement starting with
-    ``sql_prefix``, after letting ``after`` of them through."""
+    ``sql_prefix``, after letting ``after`` of them through; with ``once``,
+    only on the first such statement after those."""
     real_execute = StorageEngine.execute
     seen = {"n": 0}
 
     def execute(engine, sql, params=()):
         if sql.startswith(sql_prefix):
             seen["n"] += 1
-            if seen["n"] > after:
+            if seen["n"] > after and not (once and seen["n"] > after + 1):
                 raise KeyboardInterrupt
         return real_execute(engine, sql, params)
 
@@ -78,12 +79,19 @@ def test_an_interrupt_in_set_many_undoes_the_batch(db, path, monkeypatch):
 
 def test_an_interrupt_in_get_many_cleanup_is_raised_and_undone(db, path, monkeypatch):
     db.kv.set("live", 1)
-    db.kv.set("expired", 2, ttl=0.001)
-    time.sleep(0.01)
-    _interrupt_on(monkeypatch, "DELETE FROM _kv WHERE key IN")
+    db.kv.set("expired", 2, ttl=10)
+    # Read 60 s later instead of sleeping, so "expired" is expired whatever
+    # the clock or the scheduler does.
+    later = time.time() + 60
+    monkeypatch.setattr("edb.core.keyvalue.time.time", lambda: later)
+    # Interrupt once the cleanup DELETE has run, on the RELEASE that would
+    # commit it, so the rollback has a deleted row to restore.
+    _interrupt_on(monkeypatch, "RELEASE SAVEPOINT", once=True)
     with pytest.raises(KeyboardInterrupt):
         db.kv.get_many(["live", "expired"])
     monkeypatch.undo()
     assert not db.engine.conn.in_transaction
+    # Rolled back, not released: the deleted row is back.
+    assert db.engine.execute("SELECT key FROM _kv WHERE key = 'expired'").fetchone() is not None
     db.kv.set("after", 3)
-    assert "after" in _keys_seen_elsewhere(path)
+    assert _keys_seen_elsewhere(path) == ["after", "expired", "live"]
