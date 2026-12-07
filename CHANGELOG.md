@@ -394,8 +394,10 @@
   check `limit` and `offset` the same way. eBot's rule-based translator sets neither, so through
   `POST /ebot/query` only the first page can be read; `truncated` says when more matches exist.
   `RelationalStore.select()` and `DocumentStore.find()` are unchanged: without `limit` they still
-  return every match. This changes the response of a published route, a breaking change
-  under Semantic Versioning.
+  return every match. A `find` page bounds the response, not the work: `DocumentStore.find()` still
+  reads and filters the whole collection before it pages, and a `raw` query is not paged
+  (#353). This changes the response of a published route, a breaking change under Semantic
+  Versioning.
 
 ## [3.0.1] - 2026-05-16
 
