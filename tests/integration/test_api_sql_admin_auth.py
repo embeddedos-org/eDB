@@ -657,6 +657,14 @@ class TestAdminAudit:
         [error] = resp.json()["detail"]
         assert (error["loc"], error["type"]) == (["query", "last_id"], error_type)
 
+    def test_verify_reports_only_the_range_error_when_both_checks_fail(self, app_client, h):
+        # last_id out of range and no head: the field check runs first, so the
+        # range error is the one reported (it was "must be given together").
+        resp = app_client.get("/admin/audit/verify", params={"last_id": 0}, headers=h)
+        assert resp.status_code == 422
+        [error] = resp.json()["detail"]
+        assert (error["loc"], error["type"]) == (["query", "last_id"], "greater_than_equal")
+
     def test_failed_verification_returns_no_checkpoint(self, app_client, h):
         # A checkpoint from a log that failed verification must never be recorded.
         engine = app_client.app.state.edb.database.engine

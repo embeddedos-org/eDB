@@ -138,7 +138,9 @@ class CheckpointQuery(BaseModel):
 
     Both fields or neither. Checked here rather than in the route, so a bad
     value gets FastAPI's standard 422 with its list of errors, like every other
-    422 from this API, instead of a string detail (eDB#350).
+    422 from this API, instead of a string detail (eDB#350). The field range
+    is checked first: a last_id out of range is reported on its own, without
+    the both-or-neither error.
     """
 
     last_id: int | None = Field(default=None, ge=1, le=MAX_ENTRY_ID)
