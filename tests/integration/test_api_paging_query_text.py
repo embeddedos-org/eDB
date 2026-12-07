@@ -46,3 +46,17 @@ def test_a_negative_offset_still_gets_the_range_error(app_client, h, numbers, pa
     assert resp.status_code == 422
     [error] = resp.json()["detail"]
     assert error["type"] == "greater_than_equal"
+
+
+# The JSON bodies keep their own rule (eDB#299): a JSON integer only. The text
+# check is for query strings, so a string in a body gets the standard
+# "valid integer" error, not "must be a whole number".
+@pytest.mark.parametrize("path", ["/sql/tables/numbers/select", "/docs/numbers/find"])
+@pytest.mark.parametrize("field", ["limit", "offset"])
+@pytest.mark.parametrize("value", ["2", "2.0", "five"])
+def test_a_string_in_a_body_gets_the_integer_error(app_client, h, numbers, path, field, value):
+    resp = app_client.post(path, json={field: value}, headers=h)
+    assert resp.status_code == 422, resp.text
+    [error] = resp.json()["detail"]
+    assert error["type"] == "int_type"
+    assert error["loc"] == ["body", field]

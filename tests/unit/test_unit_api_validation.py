@@ -122,20 +122,3 @@ def test_page_types_refuse_text_that_is_not_a_whole_number():
         for text in ("1.0", "1e2", "5."):
             with pytest.raises(ValidationError, match="must be a whole number"):
                 adapter.validate_python(text)
-
-
-class TestBodyPagingKeepsTheIntegerError:
-    """A JSON body takes a JSON integer only; text gets the standard error (eDB#302)."""
-
-    @pytest.mark.parametrize("value", ["2", "2.0", "five"])
-    def test_a_string_limit_or_offset_in_a_body_gets_int_type(self, value):
-        from pydantic import ValidationError
-
-        from edb.api.routes.documents import DocumentFilterRequest
-        from edb.api.routes.sql import SelectRequest
-
-        for model in (DocumentFilterRequest, SelectRequest):
-            for field in ("limit", "offset"):
-                with pytest.raises(ValidationError) as exc:
-                    model.model_validate_json(json.dumps({field: value}))
-                assert [e["type"] for e in exc.value.errors()] == ["int_type"]
