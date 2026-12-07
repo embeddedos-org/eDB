@@ -135,6 +135,11 @@ class DocumentStore:
             )
             try:
                 result = self._insert_many(collection, encoded)
+                # Inside the try, so a failed release is undone too and the
+                # batch cannot stay pending in the caller's transaction.
+                self._e.execute(  # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query
+                    f"RELEASE SAVEPOINT {savepoint}"
+                )
             except BaseException:
                 # Best effort, so the caller gets the error that failed the batch.
                 with suppress(Exception):
@@ -146,9 +151,6 @@ class DocumentStore:
                         f"RELEASE SAVEPOINT {savepoint}"
                     )
                 raise
-            self._e.execute(  # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query
-                f"RELEASE SAVEPOINT {savepoint}"
-            )
             return result
         try:
             # Inside the try, so an interrupt just after BEGIN still rolls back.

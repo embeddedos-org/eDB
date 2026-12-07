@@ -27,6 +27,7 @@ Behaviour pinned as the code implements it:
 """
 
 import itertools
+import sqlite3
 import threading
 
 import pytest
@@ -135,6 +136,34 @@ def test_a_failed_insert_many_is_undone_inside_the_callers_transaction(tmp_path)
         with pytest.raises(TypeError):
             db.docs.insert_many("c", [{"a": 1}, {"bad": {1}}])
         db.docs.insert("c", {"keep": 2})
+    assert [d.data for d in db.docs.find("c")] == [{"keep": 1}, {"keep": 2}]
+    db.close()
+
+
+def test_a_write_that_fails_mid_batch_is_undone_inside_the_callers_transaction(
+    tmp_path, monkeypatch
+):
+    # The second document's INSERT fails after the first is written, so the
+    # savepoint has a row to undo; the caller catches the error and commits.
+    db = Database(str(tmp_path / "d.db"))
+    real_execute = StorageEngine.execute
+    seen = {"n": 0}
+
+    def execute(engine, sql, params=()):
+        if sql.startswith("INSERT INTO _documents"):
+            seen["n"] += 1
+            if seen["n"] == 2:
+                raise sqlite3.OperationalError("disk I/O error")
+        return real_execute(engine, sql, params)
+
+    with db.transaction():
+        db.docs.insert("c", {"keep": 1})
+        monkeypatch.setattr(StorageEngine, "execute", execute)
+        with pytest.raises(sqlite3.OperationalError):
+            db.docs.insert_many("c", [{"a": 1}, {"b": 2}, {"c": 3}])
+        monkeypatch.undo()
+        db.docs.insert("c", {"keep": 2})
+    assert seen["n"] == 2
     assert [d.data for d in db.docs.find("c")] == [{"keep": 1}, {"keep": 2}]
     db.close()
 
