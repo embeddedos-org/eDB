@@ -100,8 +100,9 @@
   moment, it starts without the cleanup and logs a warning. Cutoff markers have no expiry, but a
   user keeps only the newest one (#337): only it is read, and it revokes every token an older one
   did, so `revoke_all_for_user()` deletes the user's older markers and the startup cleanup removes
-  those already stored. The table grows with the number of users, not with every password change
-  and reactivation.
+  those already stored, in one pass that does not depend on the index, so a large old table is
+  pruned in well under a second even when the index could not be created at that start. The table
+  grows with the number of users, not with every password change and reactivation.
 - `POST /auth/refresh` and every route that needs a login reject a token without a `jti` with 401.
   `POST /auth/logout` could not revoke such a token, although it answered `Logged out successfully`, and
   a refresh token without one was not single-use. Every token eDB has issued since logout revocation

@@ -7,6 +7,7 @@ cleanup_expired.
 """
 
 import sqlite3
+import time
 from datetime import UTC, datetime, timedelta
 
 from edb.api.dependencies import AppState
@@ -198,6 +199,49 @@ class TestOneCutoffMarkerPerUser:
         assert bl.revoke_all_for_user("u1") == 1
         assert bl.is_revoked_for_user("u1", 0) is True
         assert "Could not prune older revocation markers" in caplog.text
+
+    def test_cleanup_without_the_index_keeps_each_users_newest_and_is_fast(self):
+        # The upgrade case #337 is about: an old database full of markers,
+        # opened while the index could not be created. A correlated MAX() per
+        # row took about 25 s here for 20,000 markers; one pass takes
+        # milliseconds, so the bound below is far from either.
+        engine = StorageEngine(":memory:")
+        bl = TokenBlacklist(engine)
+        engine.execute(f'DROP INDEX "idx{BLACKLIST_TABLE}_user"')
+        users = [f"u{n}" for n in range(2000)]
+        start = datetime(2026, 1, 1, tzinfo=UTC)
+        engine.executemany(
+            f'INSERT INTO "{BLACKLIST_TABLE}" (token_jti, user_id, revoked_at) VALUES (?, ?, ?)',
+            [
+                (f"user_revoke_{u}_{i}", u, (start + timedelta(minutes=i)).isoformat())
+                for u in users
+                for i in range(10)
+            ],
+        )
+        engine.commit()
+        began = time.perf_counter()
+        assert bl.cleanup_expired() == 2000 * 9
+        assert time.perf_counter() - began < 5
+        newest = (start + timedelta(minutes=9)).isoformat()
+        assert _markers(engine, "u0") == [newest]
+        assert _markers(engine, "u1999") == [newest]
+
+    def test_a_marker_without_a_user_is_removed(self):
+        # Never read (is_revoked_for_user() filters on user_id), so never kept.
+        engine = StorageEngine(":memory:")
+        bl = TokenBlacklist(engine)
+        engine.execute(
+            f'INSERT INTO "{BLACKLIST_TABLE}" (token_jti, user_id, revoked_at) VALUES (?, ?, ?)',
+            ("user_revoke_orphan", None, "2026-01-01T00:00:00+00:00"),
+        )
+        engine.commit()
+        bl.revoke_all_for_user("u1")
+        assert bl.cleanup_expired() == 1
+        assert _markers(engine, "u1") != []
+        orphans = engine.fetchone(
+            f'SELECT COUNT(*) AS n FROM "{BLACKLIST_TABLE}" WHERE user_id IS NULL'
+        )
+        assert orphans["n"] == 0
 
     def test_starting_the_app_prunes_stacked_markers(self, tmp_path):
         config = EDBConfig(db_path=str(tmp_path / "edb.db"), jwt_secret="x" * 40)

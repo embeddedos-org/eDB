@@ -109,17 +109,27 @@ class TokenBlacklist:
         By ``revoked_at``, not by when this runs, so markers written out of
         order or under a clock that moved back still leave exactly the one
         is_revoked_for_user() reads. With ``user_id``, only that user's.
+
+        One pass that keeps the rows SQLite picks as each user's newest: with a
+        single MAX() aggregate, the bare ``rowid`` comes from the row holding
+        the maximum. A correlated MAX() per row was quadratic when the
+        (user_id, revoked_at) index is missing, which is exactly the case of an
+        old database opened while an older process holds the lock (about 4 s
+        for 8,000 markers, against 85 ms here for 100,000). A marker without a
+        user_id is never kept: is_revoked_for_user() cannot read it.
         """
         only_user = "AND user_id = ?" if user_id is not None else ""
         cursor = self._engine.execute(  # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query
             f"""DELETE FROM "{BLACKLIST_TABLE}"
             WHERE token_jti GLOB 'user_revoke_*' {only_user}
-            AND revoked_at < (
-                SELECT MAX(newest.revoked_at) FROM "{BLACKLIST_TABLE}" AS newest
-                WHERE newest.user_id = "{BLACKLIST_TABLE}".user_id
-                AND newest.token_jti GLOB 'user_revoke_*'
+            AND rowid NOT IN (
+                SELECT rowid FROM (
+                    SELECT rowid, MAX(revoked_at) FROM "{BLACKLIST_TABLE}"
+                    WHERE token_jti GLOB 'user_revoke_*' AND user_id IS NOT NULL {only_user}
+                    GROUP BY user_id
+                )
             )""",
-            (user_id,) if user_id is not None else (),
+            (user_id, user_id) if user_id is not None else (),
         )
         self._engine.commit()
         return int(cursor.rowcount)
