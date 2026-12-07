@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from pydantic import BaseModel, Field, model_validator
 
 from edb.api.dependencies import (
     AppState,
@@ -133,12 +133,29 @@ def get_audit_logs(
     return {"logs": logs, "count": len(logs)}
 
 
+class CheckpointQuery(BaseModel):
+    """A recorded audit checkpoint, given to GET /admin/audit/verify to check.
+
+    Both fields or neither. Checked here rather than in the route, so a bad
+    value gets FastAPI's standard 422 with its list of errors, like every other
+    422 from this API, instead of a string detail (eDB#350).
+    """
+
+    last_id: int | None = Field(default=None, ge=1, le=MAX_ENTRY_ID)
+    head: str | None = None
+
+    @model_validator(mode="after")
+    def _both_or_neither(self) -> CheckpointQuery:
+        if (self.last_id is None) != (self.head is None):
+            raise ValueError("last_id and head must be given together")
+        return self
+
+
 @router.get("/audit/verify")
 def verify_audit_chain(
     state: Annotated[AppState, Depends(get_app_state)],
     user: Annotated[dict[str, Any], Depends(require_permission(Permission.ADMIN_AUDIT))],
-    last_id: int | None = None,
-    head: str | None = None,
+    checkpoint: Annotated[CheckpointQuery, Query()],
 ) -> dict[str, Any]:
     """Verify audit log hash chain integrity (admin only).
 
@@ -147,10 +164,7 @@ def verify_audit_chain(
     verification fails the checkpoint is null: one taken from a log that failed
     must never be recorded, or later checks would start trusting the tampered log.
     """
-    if (last_id is None) != (head is None):
-        raise HTTPException(status_code=422, detail="last_id and head must be given together")
-    if last_id is not None and not 1 <= last_id <= MAX_ENTRY_ID:
-        raise HTTPException(status_code=422, detail=f"last_id must be 1 to {MAX_ENTRY_ID}")
+    last_id, head = checkpoint.last_id, checkpoint.head
     # Read before the chain is checked, then confirmed still present below, so an
     # entry deleted during the call is reported rather than returned as a head to trust.
     current = state.audit.checkpoint()

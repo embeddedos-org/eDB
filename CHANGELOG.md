@@ -319,6 +319,11 @@
   `GET /kv/keys` lists keys, so an entry under the key `keys` could be written and deleted but not
   read back (#316). The key is reserved for writes over HTTP; `DELETE /kv/keys` still removes an
   entry stored before, and `keys/...` keys are unaffected. The store and eBot queries are unchanged.
+- `GET /admin/audit/verify` answers a bad `last_id` or `head` with the standard 422 body, a list of
+  errors with `loc`, `type` and `msg`, like every other 422 from the API (#350). Its two own checks
+  (both or neither of `last_id` and `head`; `last_id` from 1 to 2^63 - 1) raised 422 with a plain
+  string `detail`, which a client handling 422s generically would iterate character by character.
+  The status code and the checks are the same.
 - The API rate limiter: a 429 now carries the CORS headers, so a browser app on an allowed origin can
   read it instead of seeing a CORS error; browser preflight (`OPTIONS`) requests no longer count
   against the limit; and setting the system clock back no longer keeps clients locked out, since the
