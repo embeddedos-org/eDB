@@ -1,0 +1,220 @@
+"""Views and triggers that reach eDB's internal tables are reported (eDB#334).
+
+POST /sql/execute refuses to create them (eDB#328), but one made another way
+(the edb shell, an older release, any SQLite tool) stays in the file. These
+tests create srpatcha's two cases from #328 -- a view over _edb_users and a
+trigger that empties the audit log -- directly with sqlite3, then check that
+find_internal_reach(), `edb check` and the API's startup report them, and that
+ordinary views and triggers are not reported.
+"""
+
+import logging
+import sqlite3
+import sys
+
+import pytest
+
+import edb.cli as cli_mod
+from edb.api.dependencies import AppState
+from edb.config import EDBConfig
+from edb.core.schema_check import InternalReach, find_internal_reach
+
+SECRET = "x" * 40
+
+
+@pytest.fixture
+def path(tmp_path):
+    """An eDB database file with its internal tables, and a user table."""
+    db_path = str(tmp_path / "edb.db")
+    state = AppState(EDBConfig(db_path=db_path, jwt_secret=SECRET))
+    state.database.close()
+    conn = sqlite3.connect(db_path)
+    conn.execute("CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT)")
+    conn.commit()
+    conn.close()
+    return db_path
+
+
+def _create(path, *statements):
+    conn = sqlite3.connect(path)
+    for sql in statements:
+        conn.execute(sql)
+    conn.commit()
+    conn.close()
+
+
+def _find(path):
+    conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    try:
+        return find_internal_reach(conn)
+    finally:
+        conn.close()
+
+
+# --- find_internal_reach() ---------------------------------------------------
+
+
+def test_a_clean_database_reports_nothing(path):
+    assert _find(path) == []
+
+
+def test_srpatchas_view_and_trigger_are_reported(path):
+    _create(
+        path,
+        "CREATE VIEW staff AS SELECT username, password_hash, role FROM _edb_users",
+        "CREATE TRIGGER wipe AFTER INSERT ON items BEGIN DELETE FROM _edb_audit_log; END",
+    )
+    assert _find(path) == [
+        InternalReach("view", "staff", ("_edb_users",)),
+        InternalReach("trigger", "wipe", ("_edb_audit_log",)),
+    ]
+
+
+def test_quoted_names_are_found(path):
+    # Searching the SQL text for "_edb_users" would miss neither of these by
+    # luck alone; the authorizer sees the table SQLite actually resolves.
+    _create(
+        path,
+        'CREATE VIEW "my ""view""" AS SELECT * FROM "_EDB_USERS"',
+        'CREATE TRIGGER "t 1" AFTER DELETE ON items BEGIN UPDATE "_kv" SET value = 0; END',
+    )
+    assert _find(path) == [
+        InternalReach("view", 'my "view"', ("_edb_users",)),
+        InternalReach("trigger", "t 1", ("_kv",)),
+    ]
+
+
+def test_a_view_over_such_a_view_is_reported_too(path):
+    _create(
+        path,
+        "CREATE VIEW staff AS SELECT username FROM _edb_users",
+        "CREATE VIEW names AS SELECT * FROM staff",
+    )
+    assert [(r.name, r.tables) for r in _find(path)] == [
+        ("names", ("_edb_users",)),
+        ("staff", ("_edb_users",)),
+    ]
+
+
+def test_update_and_instead_of_triggers_are_reported(path):
+    _create(
+        path,
+        "CREATE TRIGGER upd AFTER UPDATE OF name ON items BEGIN"
+        " INSERT INTO _edb_token_blacklist (token_jti) VALUES ('x'); END",
+        "CREATE VIEW item_names AS SELECT name FROM items",
+        "CREATE TRIGGER promote INSTEAD OF INSERT ON item_names BEGIN"
+        " UPDATE _edb_users SET role = 'admin'; END",
+    )
+    assert _find(path) == [
+        InternalReach("trigger", "promote", ("_edb_users",)),
+        InternalReach("trigger", "upd", ("_edb_token_blacklist",)),
+    ]
+
+
+def test_a_trigger_on_an_internal_table_is_reported(path):
+    _create(path, "CREATE TRIGGER watch AFTER INSERT ON _edb_users BEGIN SELECT 1; END")
+    assert _find(path) == [InternalReach("trigger", "watch", ("_edb_users",))]
+
+
+def test_ordinary_views_and_triggers_are_not_reported(path):
+    _create(
+        path,
+        "CREATE TABLE log (id INTEGER)",
+        "CREATE VIEW item_names AS SELECT name FROM items",
+        "CREATE TRIGGER keep AFTER DELETE ON items BEGIN INSERT INTO log VALUES (old.id); END",
+        "CREATE VIEW broken AS SELECT * FROM log",
+        "DROP TABLE log",
+    )
+    assert _find(path) == []
+
+
+def test_nothing_is_run_and_the_authorizer_is_removed(path):
+    _create(path, "CREATE TRIGGER wipe AFTER INSERT ON items BEGIN DELETE FROM _edb_audit_log; END")
+    conn = sqlite3.connect(path)
+    before = conn.execute("SELECT count(*) FROM _edb_audit_log").fetchone()
+    assert len(find_internal_reach(conn)) == 1
+    assert conn.execute("SELECT count(*) FROM items").fetchone() == (0,)
+    assert conn.execute("SELECT count(*) FROM _edb_audit_log").fetchone() == before
+    # Without an authorizer left behind, a statement it would have seen runs.
+    conn.execute("CREATE TABLE after_check (x)")
+    conn.close()
+
+
+# --- edb check ---------------------------------------------------------------
+
+
+def _check(monkeypatch, path):
+    monkeypatch.setattr(sys, "argv", ["edb", "check", "--db", path])
+    cli_mod.main()
+
+
+def test_check_passes_a_clean_database(path, monkeypatch, capsys):
+    _check(monkeypatch, path)
+    assert "No view or trigger" in capsys.readouterr().out
+
+
+def test_check_lists_each_one_and_exits_1(path, monkeypatch, capsys):
+    _create(
+        path,
+        "CREATE VIEW staff AS SELECT password_hash FROM _edb_users",
+        "CREATE TRIGGER wipe AFTER INSERT ON items BEGIN DELETE FROM _edb_audit_log; END",
+    )
+    with pytest.raises(SystemExit) as exc:
+        _check(monkeypatch, path)
+    assert exc.value.code == 1
+    out = capsys.readouterr().out
+    assert "view 'staff' reaches _edb_users" in out
+    assert "trigger 'wipe' reaches _edb_audit_log" in out
+    assert "2 view(s) or trigger(s)" in out
+
+
+def test_check_does_not_create_a_missing_database(tmp_path, monkeypatch, capsys):
+    missing = str(tmp_path / "nope.db")
+    with pytest.raises(SystemExit) as exc:
+        _check(monkeypatch, missing)
+    assert exc.value.code == 2
+    assert "No database at" in capsys.readouterr().out
+    assert not (tmp_path / "nope.db").exists()
+
+
+def test_check_reports_a_file_that_is_not_a_database(tmp_path, monkeypatch, capsys):
+    bad = tmp_path / "bad.db"
+    bad.write_bytes(b"not a database" * 100)
+    with pytest.raises(SystemExit) as exc:
+        _check(monkeypatch, str(bad))
+    assert exc.value.code == 2
+    assert "Could not check" in capsys.readouterr().out
+
+
+# --- API startup ---------------------------------------------------------------
+
+
+def test_startup_logs_each_one_and_still_starts(path, caplog):
+    _create(path, "CREATE VIEW staff AS SELECT password_hash FROM _edb_users")
+    with caplog.at_level(logging.WARNING, logger="edb.api"):
+        state = AppState(EDBConfig(db_path=path, jwt_secret=SECRET))
+    try:
+        assert "The view 'staff' reaches eDB's internal tables (_edb_users)" in caplog.text
+        # The authorizer is gone: the API's own writes still work.
+        state.database.kv.set("k", 1)
+        assert state.database.kv.get("k") == 1
+    finally:
+        state.database.close()
+
+
+def test_startup_logs_nothing_for_a_clean_database(path, caplog):
+    with caplog.at_level(logging.WARNING, logger="edb.api"):
+        state = AppState(EDBConfig(db_path=path, jwt_secret=SECRET))
+    state.database.close()
+    assert "internal tables" not in caplog.text
+
+
+def test_startup_survives_a_failed_check(path, caplog, monkeypatch):
+    def fail(conn):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr("edb.api.dependencies.find_internal_reach", fail)
+    with caplog.at_level(logging.WARNING, logger="edb.api"):
+        state = AppState(EDBConfig(db_path=path, jwt_secret=SECRET))
+    state.database.close()
+    assert "Could not check views and triggers at startup" in caplog.text

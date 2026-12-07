@@ -4,6 +4,15 @@
 
 ### Added
 
+- `edb check` and a startup warning for views and triggers that reach eDB's internal tables (#334).
+  `POST /sql/execute` refuses to create them (#328), but one made another way (the `edb shell`, an
+  earlier release, any SQLite tool) stays in the file: a view over `_edb_users` shows password hashes
+  to anyone who may read it, and a trigger runs on every write to its table, through any route.
+  `edb check --db PATH` lists each one with the internal tables it reaches and exits 1 if there is
+  any (0 if not, 2 if the file cannot be checked); it opens the database read-only. The API logs a
+  warning for each one at startup and still starts. Nothing is dropped or refused. They are found by
+  preparing, never running, a statement through each one under a SQLite authorizer, so quoted names
+  and views over views are found too.
 - `AuditLogger.checkpoint()` and `verify_checkpoint()`, and a `checkpoint` (`last_id`, `head`) in the
   `GET /admin/audit/verify` response. Recorded outside the database and passed back as
   `?last_id=...&head=...`, it shows whether entries up to it were deleted, which `verify_chain()` alone

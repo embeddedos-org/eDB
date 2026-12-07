@@ -17,6 +17,7 @@ from edb.auth.token_blacklist import TokenBlacklist
 from edb.auth.users import UserManager
 from edb.config import EDBConfig
 from edb.core.database import Database
+from edb.core.schema_check import find_internal_reach
 from edb.security.audit import AuditLogger
 from edb.security.encryption import EncryptionManager
 from edb.security.input_validation import InputValidator
@@ -71,10 +72,31 @@ class AppState:
             self.token_blacklist.cleanup_expired()
         except sqlite3.Error as e:
             logger.warning("Skipped removing expired revoked tokens at startup: %s", e)
+        self._warn_about_internal_reach()
         self.rbac = RBACManager()
         self.audit = AuditLogger(self.database.engine, key=self.config.audit_key or None)
         self.encryption = EncryptionManager(self.config.encryption_key)
         self.validator = InputValidator()
+
+    def _warn_about_internal_reach(self) -> None:
+        """Log each view and trigger that reaches eDB's internal tables (eDB#334).
+
+        Report only: the API still starts. POST /sql/execute refuses to create
+        such objects (eDB#328), so these were made another way.
+        """
+        try:
+            found = find_internal_reach(self.database.engine.conn)
+        except sqlite3.Error as e:
+            logger.warning("Could not check views and triggers at startup: %s", e)
+            return
+        for item in found:
+            logger.warning(
+                "The %s %r reaches eDB's internal tables (%s); run `edb check` and drop it "
+                "unless it was created on purpose",
+                item.kind,
+                item.name,
+                ", ".join(item.tables),
+            )
 
 
 def get_app_state(request: Request) -> AppState:

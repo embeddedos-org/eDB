@@ -1,6 +1,6 @@
 """eDB CLI entry point.
 
-Provides commands: serve, init, shell, backup, restore, admin, version
+Provides commands: serve, init, shell, backup, restore, check, admin, version
 """
 
 from __future__ import annotations
@@ -42,6 +42,17 @@ def main() -> None:
     )
     restore_p.add_argument("--db", default="edb_data.db", help="Target database path")
 
+    check_p = subparsers.add_parser(
+        "check",
+        help="Report views and triggers that reach eDB's internal tables",
+        description=(
+            "List every view and trigger that reads or writes one of eDB's internal tables "
+            "(a name starting with _ or sqlite_). Exits 1 if there is any, 0 if not. "
+            "The database is opened read-only and nothing is changed."
+        ),
+    )
+    check_p.add_argument("--db", default="edb_data.db")
+
     admin_p = subparsers.add_parser("admin", help="Admin user management")
     admin_sub = admin_p.add_subparsers(dest="admin_command", help="Admin commands")
     admin_create_p = admin_sub.add_parser("create", help="Create an admin user")
@@ -63,6 +74,8 @@ def main() -> None:
         _cmd_backup(args)
     elif args.command == "restore":
         _cmd_restore(args)
+    elif args.command == "check":
+        _cmd_check(args)
     elif args.command == "admin":
         if args.admin_command == "create":
             _cmd_admin_create(args)
@@ -285,6 +298,41 @@ def _cmd_restore(args: argparse.Namespace) -> None:
         if os.path.exists(args.db + suffix):
             os.remove(args.db + suffix)
     print(f"✅ Database restored from {args.source} to {args.db}")
+
+
+def _cmd_check(args: argparse.Namespace) -> None:
+    import os
+    import sqlite3
+    from urllib.request import pathname2url
+
+    from edb.core.schema_check import find_internal_reach
+
+    # As in _cmd_backup(): opening a missing file would create an empty one.
+    if not os.path.isfile(args.db):
+        print(f"❌ No database at {args.db}; nothing was checked.")
+        raise SystemExit(2)
+    # Read-only, so the check cannot change the file it reports on (eDB#334).
+    uri = "file:" + pathname2url(os.path.abspath(args.db)) + "?mode=ro"
+    try:
+        conn = sqlite3.connect(uri, uri=True)
+        try:
+            found = find_internal_reach(conn)
+        finally:
+            conn.close()
+    except sqlite3.Error as e:
+        print(f"❌ Could not check {args.db}: {e}")
+        raise SystemExit(2) from None
+    if not found:
+        print(f"✅ No view or trigger in {args.db} reaches eDB's internal tables.")
+        return
+    for item in found:
+        print(f"⚠️  {item.kind} {item.name!r} reaches {', '.join(item.tables)}")
+    print(
+        f"❌ {len(found)} view(s) or trigger(s) reach eDB's internal tables. A view can show "
+        "their rows (password hashes included) to anyone who may read it, and a trigger runs "
+        "on every write to its table. Drop any you did not create on purpose."
+    )
+    raise SystemExit(1)
 
 
 def _cmd_version() -> None:
