@@ -25,6 +25,20 @@ CREATE TABLE IF NOT EXISTS _documents (
 CREATE INDEX IF NOT EXISTS idx_doc_coll ON _documents(collection);
 """
 
+# find() reads a collection in batches of this many rows, in rowid order, each
+# batch read in full before its documents are decoded and filtered (eDB#353).
+_FIND_BATCH = 256
+# The newest rowid when find() starts: rows added during the scan are not read.
+_FIND_LAST_SQL = "SELECT MAX(rowid) AS last FROM _documents WHERE collection = ?"
+_FIND_FIRST_SQL = (
+    "SELECT rowid AS pos, doc_id, data, created_at FROM _documents"
+    " WHERE collection = ? AND rowid <= ? ORDER BY rowid LIMIT ?"
+)
+_FIND_NEXT_SQL = (
+    "SELECT rowid AS pos, doc_id, data, created_at FROM _documents"
+    " WHERE collection = ? AND rowid > ? AND rowid <= ? ORDER BY rowid LIMIT ?"
+)
+
 
 @dataclass
 class Document:
@@ -115,6 +129,11 @@ class DocumentStore:
     def find(self, collection: str, filter_dict: dict[str, Any] | None = None,
              filter_fn: Callable[[dict], bool] | None = None,
              limit: int | None = None, offset: int | None = None) -> list[Document]:
+        # Whole numbers only: a fractional offset never reaches 0 below, so it
+        # would skip every document, and a fractional limit is never reached.
+        for name, value in (("limit", limit), ("offset", offset)):
+            if value is not None and (isinstance(value, bool) or not isinstance(value, int)):
+                raise TypeError(f"{name} must be an int or None, not {type(value).__name__}")
         # Slicing with a negative number counts from the end of the list, which
         # would silently return the wrong documents.
         if (limit is not None and limit < 0) or (offset is not None and offset < 0):
@@ -131,20 +150,27 @@ class DocumentStore:
         # needs pages to be stable against concurrent writes needs a cursor, not
         # an offset.
         #
-        # Rows are read one at a time and the scan stops once the page is full
+        # Rows are read in batches and the scan stops once the page is full
         # (eDB#353): a find() for 10 documents used to read, decode and filter
         # the whole collection before it took the page. The result is the same;
-        # the work is the documents up to the end of the page, not all of them.
+        # the work is the batches up to the end of the page, not all of them.
+        # Each batch is read in full before filter_fn runs, so no read is held
+        # open while caller code runs: a writer on another connection is not
+        # kept waiting by a slow filter_fn, and a filter_fn that writes to the
+        # collection does not change rows under an open statement. Only rows
+        # that existed when the scan began are read, so one that filter_fn
+        # adds cannot extend it.
         docs: list[Document] = []
         if limit == 0:
             return docs
+        head = self._e.fetchone(_FIND_LAST_SQL, (collection,))
+        last = head["last"] if head is not None else None
+        if last is None:
+            return docs
         to_skip = offset or 0
-        cursor = self._e.execute(
-            "SELECT * FROM _documents WHERE collection = ? ORDER BY rowid",
-            (collection,),
-        )
-        try:
-            for row in cursor:
+        rows = self._e.fetchall(_FIND_FIRST_SQL, (collection, last, _FIND_BATCH))
+        while rows:
+            for row in rows:
                 doc = self._to_doc(row, collection)
                 if filter_dict and not all(doc.data.get(k) == v for k, v in filter_dict.items()):
                     continue
@@ -155,11 +181,12 @@ class DocumentStore:
                     continue
                 docs.append(doc)
                 if limit is not None and len(docs) == limit:
-                    break
-        finally:
-            # Release the read at once, rather than when the cursor is
-            # collected, when the loop stops before the last row.
-            cursor.close()
+                    return docs
+            if len(rows) < _FIND_BATCH:
+                break
+            rows = self._e.fetchall(
+                _FIND_NEXT_SQL, (collection, rows[-1]["pos"], last, _FIND_BATCH)
+            )
         return docs
 
     def update(self, collection: str, doc_id: str, data: dict[str, Any],

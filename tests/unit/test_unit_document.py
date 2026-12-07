@@ -31,6 +31,7 @@ import threading
 
 import pytest
 
+from edb.core import document as document_module
 from edb.core.database import Database
 from edb.core.document import Document, DocumentStore
 from edb.core.engine import StorageEngine
@@ -496,28 +497,70 @@ def test_find_returns_what_reading_everything_returned(thirty, filter_dict, filt
         assert [d.id for d in got] == [d.id for d in want], (limit, offset)
 
 
-def test_find_stops_reading_once_the_page_is_full(store):
+def _count_reads(store, monkeypatch):
+    """Record the SELECTs on _documents and the rows decoded by find()."""
+    reads: dict = {"selects": [], "decoded": 0}
+    store._e.conn.set_trace_callback(
+        lambda sql: (
+            reads["selects"].append(sql)
+            if sql.startswith("SELECT") and "_documents" in sql
+            else None
+        )
+    )
+    real_to_doc = DocumentStore._to_doc
+
+    def to_doc(row, collection):
+        reads["decoded"] += 1
+        return real_to_doc(row, collection)
+
+    monkeypatch.setattr(DocumentStore, "_to_doc", staticmethod(to_doc))
+    return reads
+
+
+def test_find_stops_reading_once_the_page_is_full(store, monkeypatch):
     for i in range(1000):
         store.insert("big", {"i": i}, doc_id=f"d{i:04}")
-    seen = []
-
-    def counting(data):
-        seen.append(data["i"])
-        return True
-
-    page = store.find("big", filter_fn=counting, limit=10, offset=20)
+    monkeypatch.setattr(document_module, "_FIND_BATCH", 8)
+    reads = _count_reads(store, monkeypatch)
+    page = store.find("big", limit=10, offset=20)
     assert [d.data["i"] for d in page] == list(range(20, 30))
-    # The first 30 documents were looked at, not all 1,000.
-    assert seen == list(range(30))
+    # The newest rowid, then 4 batches of 8 rows: 32 rows read, 30 decoded,
+    # not all 1,000.
+    assert len(reads["selects"]) == 1 + 4
+    assert reads["decoded"] == 30
 
 
-def test_find_with_limit_zero_reads_nothing(store):
+def test_find_with_limit_zero_reads_nothing(store, monkeypatch):
     store.insert("big", {"i": 0})
-    seen = []
+    reads = _count_reads(store, monkeypatch)
+    assert store.find("big", limit=0) == []
+    assert reads == {"selects": [], "decoded": 0}
 
-    def counting(data):
-        seen.append(data)
+
+def test_find_reads_every_batch_when_the_page_needs_them(store, monkeypatch):
+    for i in range(20):
+        store.insert("c", {"i": i})
+    monkeypatch.setattr(document_module, "_FIND_BATCH", 8)
+    assert [d.data["i"] for d in store.find("c")] == list(range(20))
+    assert [d.data["i"] for d in store.find("c", offset=7, limit=3)] == [7, 8, 9]
+    assert [d.data["i"] for d in store.find("c", offset=8, limit=8)] == list(range(8, 16))
+
+
+def test_a_filter_fn_that_adds_documents_does_not_extend_the_scan(store, monkeypatch):
+    for i in range(5):
+        store.insert("c", {"i": i})
+    monkeypatch.setattr(document_module, "_FIND_BATCH", 2)
+
+    def adds_one(data):
+        store.insert("c", {"i": 100 + data["i"]})
         return True
 
-    assert store.find("big", filter_fn=counting, limit=0) == []
-    assert seen == []
+    assert [d.data["i"] for d in store.find("c", filter_fn=adds_one)] == list(range(5))
+
+
+@pytest.mark.parametrize("bad", [1.0, 0.5, "2", True])
+def test_find_refuses_a_limit_or_offset_that_is_not_an_int(store, bad):
+    store.insert("c", {"i": 0})
+    for kwargs in ({"limit": bad}, {"offset": bad}):
+        with pytest.raises(TypeError, match="must be an int or None"):
+            store.find("c", **kwargs)

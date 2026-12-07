@@ -328,9 +328,12 @@
   durations on the monotonic clock too.
 - `DocumentStore.find()` stops reading once its page is full (#353): it read, decoded and filtered
   every document in the collection before it took `offset` and `limit`, so a page of 10 from a large
-  collection cost as much as reading all of it. It now reads documents in order, applies the filters
-  to each, and stops after `offset` + `limit` matches; `limit=0` reads nothing. The results are the
-  same. This applies to `POST /docs/{collection}/find`, eBot's `find` and the query planner.
+  collection cost as much as reading all of it. It now reads documents in order, in batches of 256
+  through the collection index, applies the filters to each, and stops after `offset` + `limit`
+  matches; `limit=0` reads nothing. The results are the same. Each batch is read in full before
+  `filter_fn` runs, and only documents that existed when the call began are read. A `limit` or
+  `offset` that is not an `int` raises `TypeError`. This applies to `POST /docs/{collection}/find`,
+  eBot's `find` and the query planner.
 - `FullTextSearch` no longer lets an index name reach another index whose name differs only in case.
   SQLite table names ignore case, so `Articles` and `articles` shared one table: `drop_index("articles")`
   deleted the documents of `Articles`, `delete_document("articles", ...)` deleted from it, and
