@@ -202,9 +202,12 @@ class TestOneCutoffMarkerPerUser:
 
     def test_cleanup_without_the_index_keeps_each_users_newest_and_is_fast(self):
         # The upgrade case #337 is about: an old database full of markers,
-        # opened while the index could not be created. A correlated MAX() per
-        # row took about 25 s here for 20,000 markers; one pass takes
-        # milliseconds, so the bound below is far from either.
+        # opened while the index could not be created. Measured on CPython
+        # 3.11.7 / SQLite 3.41.2, arm64 macOS: the previous correlated MAX()
+        # per row took 25.75 s for these 20,000 markers, this query 0.10 s
+        # (srpatcha measured 0.017 s against 24.9 s on Linux). The 5 s bound is
+        # about 50x the new time and 5x below the old: if it fails, either the
+        # runner is extremely slow or the quadratic query is back.
         engine = StorageEngine(":memory:")
         bl = TokenBlacklist(engine)
         engine.execute(f'DROP INDEX "idx{BLACKLIST_TABLE}_user"')
@@ -225,6 +228,21 @@ class TestOneCutoffMarkerPerUser:
         newest = (start + timedelta(minutes=9)).isoformat()
         assert _markers(engine, "u0") == [newest]
         assert _markers(engine, "u1999") == [newest]
+
+    def test_two_markers_at_the_newest_time_leave_one(self):
+        # Both carry the same cutoff, so keeping either revokes the same tokens.
+        engine = StorageEngine(":memory:")
+        bl = TokenBlacklist(engine)
+        same = "2026-01-01T00:00:00+00:00"
+        for jti in ("user_revoke_u1_a", "user_revoke_u1_b"):
+            engine.execute(
+                f'INSERT INTO "{BLACKLIST_TABLE}" (token_jti, user_id, revoked_at) VALUES (?, ?, ?)',
+                (jti, "u1", same),
+            )
+        engine.commit()
+        assert bl.cleanup_expired() == 1
+        assert _markers(engine, "u1") == [same]
+        assert bl.is_revoked_for_user("u1", 0) is True
 
     def test_a_marker_without_a_user_is_removed(self):
         # Never read (is_revoked_for_user() filters on user_id), so never kept.

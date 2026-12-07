@@ -114,9 +114,12 @@ class TokenBlacklist:
         single MAX() aggregate, the bare ``rowid`` comes from the row holding
         the maximum. A correlated MAX() per row was quadratic when the
         (user_id, revoked_at) index is missing, which is exactly the case of an
-        old database opened while an older process holds the lock (about 4 s
-        for 8,000 markers, against 85 ms here for 100,000). A marker without a
-        user_id is never kept: is_revoked_for_user() cannot read it.
+        old database opened while an older process holds the lock: about 4 s
+        for 8,000 markers, against 85 ms for 100,000 with this query
+        (CPython 3.11, SQLite 3.41.2, in-memory, index absent). A marker
+        without a user_id is never kept: is_revoked_for_user() cannot read it.
+        If two markers share the newest revoked_at, one is kept; both carry
+        the same cutoff, so no token's status changes.
         """
         only_user = "AND user_id = ?" if user_id is not None else ""
         cursor = self._engine.execute(  # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query
