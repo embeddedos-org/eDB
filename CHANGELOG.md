@@ -48,7 +48,14 @@
   ordinary character of an unquoted value, as it was, and no longer swallows the pairs after it:
   `add name='Ada, city='Paris' into users` inserts both fields instead of dropping `city`. An unquoted
   value still ends at the first space, comma or quote. A quoted value has no escape for its own quote;
-  `name='Ada''s book'` still reads `Ada` (#341).
+  since #341 a value that one would cut short, such as `name='Ada''s book'`, is refused.
+- An eBot insert value that a quote would cut short is refused instead of stored short (#341).
+  `insert name='Ada''s book' into books`, `name='Ada\'s book'`, `name=Ada's` and
+  `title="The ""Best"" one"` each stored only the text before the inner quote (`Ada`, `The`) and
+  dropped the rest without an error. They now insert nothing and answer with an error that names
+  the field and says to wrap the value in the other quote (`name="Ada's book"`), which already
+  worked. There is no escape syntax. A quote that is not closed before a comma or at the end reads
+  as before (`name='Ada, city='Paris'` is still two pairs).
 - `POST /ebot/query` no longer takes quadratic time over insert data. Reading `key=value` pairs
   re-tried a run of word characters from every offset when no `=` followed it, so a 16,000-character
   insert took 1.7s of CPU and a longer one proportionally more (CodeQL `py/polynomial-redos`). The

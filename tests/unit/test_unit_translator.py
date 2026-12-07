@@ -130,6 +130,43 @@ class TestNLQueryTranslator:
         assert r.translated_query["action"] == "insert"
         assert r.translated_query["data"] == expected
 
+    @pytest.mark.parametrize(
+        ("query", "key", "quote", "other"),
+        [
+            # Each stored {"name": "Ada"} and dropped the rest without an error.
+            ("insert name='Ada''s book' into books", "name", "'", '"'),
+            ("insert name='Ada\\'s book' into books", "name", "'", '"'),
+            ("insert name=Ada's into books", "name", "'", '"'),
+            ('insert title="The ""Best"" one" into books', "title", '"', "'"),
+            ("insert name='Ada Lovelace's book' into books", "name", "'", '"'),
+            # The pairs before the cut-short one do not make it through either.
+            ("add year=1843, name='Ada''s book' into books", "name", "'", '"'),
+        ],
+    )
+    def test_insert_refuses_a_value_a_quote_would_cut_short(self, query, key, quote, other):
+        r = self.t.translate(query)
+        assert r.translated_query is None
+        assert r.error.startswith(f"The value of '{key}' has a {quote} inside it")
+        assert "nothing was inserted" in r.error
+        assert f"Wrap the value in {other} instead" in r.error
+
+    @pytest.mark.parametrize(
+        ("query", "expected"),
+        [
+            # The other quote holds this one, as before (eDB#341).
+            ('insert name="Ada\'s book" into books', {"name": "Ada's book"}),
+            ("insert note='say \"hi\"' into notes", {"note": 'say "hi"'}),
+            # A quote that is not closed, before a comma or at the end, still
+            # reads as before; only one that would drop text is refused.
+            ("add name='Ada, city='Paris' into users", {"name": "Ada", "city": "Paris"}),
+            ("insert name='Ada age=3 into t", {"name": "Ada", "age": "3"}),
+        ],
+    )
+    def test_the_other_quote_still_holds_a_quote(self, query, expected):
+        r = self.t.translate(query)
+        assert r.error is None
+        assert r.translated_query["data"] == expected
+
     def test_delete_where_keeps_case_of_value(self):
         r = self.t.translate("Delete from users where name='Ada'")
         assert r.translated_query["where"] == {"name": "Ada"}

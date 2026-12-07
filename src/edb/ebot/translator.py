@@ -148,6 +148,25 @@ def _skip_spaces(text: str, pos: int) -> int:
     return run.end() if run is not None else pos
 
 
+class _CutShortValueError(ValueError):
+    """An unquoted insert value stopped at a quote inside it (eDB#341).
+
+    ``name='Ada''s book'`` or ``name=Ada's book`` used to store just ``Ada``
+    and drop the rest without a word. There is no escape for a quote inside a
+    value wrapped in the same quote; the other quote works
+    (``name="Ada's book"``), so the insert is refused with that advice instead
+    of storing a shortened value.
+    """
+
+    def __init__(self, key: str, quote: str) -> None:
+        other = '"' if quote == "'" else "'"
+        super().__init__(
+            f"The value of '{key}' has a {quote} inside it, which would cut it short, "
+            f"so nothing was inserted. Wrap the value in {other} instead, "
+            f"for example {key}={other}...{quote}...{other}"
+        )
+
+
 def _read_value(text: str, pos: int) -> tuple[str | None, int]:
     """Read one insert value at *pos*; return it and the offset after it.
 
@@ -425,7 +444,10 @@ class NLQueryTranslator:
                     continue
                 # The regex committed to this first split, so an unparseable
                 # data string falls through to the next rule, as it did before.
-                data = self._parse_simple_data(data_str)
+                try:
+                    data = self._parse_simple_data(data_str)
+                except _CutShortValueError as e:
+                    return TranslationResult(original_text=text, error=str(e))
                 if data:
                     return TranslationResult(
                         original_text=text,
@@ -476,7 +498,10 @@ class NLQueryTranslator:
 
         A value wrapped in matching quotes is taken whole, so
         ``name='Ada Lovelace'`` keeps its space and ``note="a, b"`` its comma.
-        An unquoted value ends at the first space, comma or quote.
+        An unquoted value ends at the first space, comma or quote. If a quote
+        ends it with more of the value straight after (``name='Ada''s book'``,
+        ``name=Ada's``), _CutShortValueError is raised instead of keeping the
+        part before the quote and dropping the rest (eDB#341).
 
         Walked by hand rather than with one ``finditer`` pattern. ``(\w+)\s*=``
         has to re-try a whole run of word characters once per starting offset
@@ -488,6 +513,9 @@ class NLQueryTranslator:
         data: dict[str, str] = {}
         pos = 0
         size = len(data_str)
+        # Where each quote last appears, found once so the check below stays
+        # O(1) per pair and the whole walk linear.
+        last_quote = {"'": data_str.rfind("'"), '"': data_str.rfind('"')}
         while pos < size:
             key = _WORD_RUN.match(data_str, pos)
             if key is None:
@@ -498,10 +526,30 @@ class NLQueryTranslator:
                 # Not a pair: step over the whole word, never back into it.
                 pos = key.end()
                 continue
-            value, after_value = _read_value(data_str, _skip_spaces(data_str, after_key + 1))
+            value_start = _skip_spaces(data_str, after_key + 1)
+            value, after_value = _read_value(data_str, value_start)
             if value is None:
                 pos = key.end()
                 continue
+            # A quoted value always ends where a value may end; an unquoted
+            # one that does not was stopped by a quote mid-value. The run stops
+            # only at a space, comma or quote, and takes one quote after it, so
+            # the character before after_value is that quote.
+            if not _ends_value(data_str, after_value):
+                raise _CutShortValueError(key.group(0), data_str[after_value - 1])
+            # A value that opens a quote it does not close, stops at a space,
+            # and has that quote again further on was meant to run on to it:
+            # title="The ""Best"" one" stored just "The". Stopping at a comma
+            # or the end is left alone: name='Ada, city='Paris' reads two pairs.
+            opened = data_str[value_start] if value_start < size else ""
+            if (
+                opened in ("'", '"')
+                and data_str[after_value - 1] != opened
+                and after_value < size
+                and data_str[after_value].isspace()
+                and last_quote[opened] > after_value
+            ):
+                raise _CutShortValueError(key.group(0), opened)
             data[key.group(0)] = value
             pos = after_value
         return data or None
