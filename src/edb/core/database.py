@@ -104,7 +104,11 @@ class Database:
                     "any write made after that is outside this transaction and was saved"
                 )
             conn.execute(f'RELEASE SAVEPOINT {sp}')
-        except Exception:
+        except BaseException:
+            # BaseException, so an interrupt (KeyboardInterrupt, SystemExit)
+            # rolls the block back too: otherwise the savepoint stays open and
+            # every later write on this connection is never committed
+            # (eDB#359, as eDB#267).
             # current_conn, not conn: reading conn would open a new connection,
             # and an error from that would replace the one on its way out.
             if self._engine.current_conn is not conn:

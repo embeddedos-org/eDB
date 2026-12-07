@@ -308,6 +308,12 @@ class KeyValueStore:
                     exc_info=True,
                 )
                 self._rollback_batch()
+            except BaseException:
+                # An interrupt is not swallowed like the errors above, but the
+                # savepoint is still undone first: left open, every later write
+                # on this connection would never be committed (eDB#359).
+                self._rollback_batch()
+                raise
 
         return result
 
@@ -323,9 +329,11 @@ class KeyValueStore:
             for args in batch:
                 self._e.execute("INSERT OR REPLACE INTO _kv (key, value, expires_at) VALUES (?, ?, ?)", args)
             self._e.execute(_RELEASE_SAVEPOINT_SQL)
-        except Exception as e:
+        except BaseException:
+            # BaseException, so an interrupt mid-batch undoes the batch too and
+            # does not leave the savepoint open (eDB#359).
             self._rollback_batch()
-            raise e
+            raise
 
         return [KVEntry(key=k, value=v, expires_at=expires_at) for k, v in mapping.items()]
 

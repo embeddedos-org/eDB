@@ -315,6 +315,12 @@
 - `StorageEngine.close()` (and `Database.close()`) closes the connections of every thread, not only
   the calling thread's. A thread that uses the engine afterwards opens a new connection; for
   `:memory:` that is a new, empty database.
+- An interrupt (`KeyboardInterrupt`, `SystemExit`) inside `Database.transaction()`,
+  `KeyValueStore.set_many()` or the expired-key cleanup in `KeyValueStore.get_many()` rolls the work
+  back and is re-raised (#359). They rolled back only on `Exception`, so an interrupt left the
+  connection inside its savepoint: the interrupted writes stayed visible on that connection, and
+  every later write on it looked saved and was never committed (the state #267 describes). The
+  other stores already handled this.
 - `PUT /kv/keys` returns 409 instead of storing an entry that could never be read over HTTP:
   `GET /kv/keys` lists keys, so an entry under the key `keys` could be written and deleted but not
   read back (#316). The key is reserved for writes over HTTP; `DELETE /kv/keys` still removes an
