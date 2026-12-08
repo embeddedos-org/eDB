@@ -54,8 +54,8 @@
   `title="The ""Best"" one"` each stored only the text before the inner quote (`Ada`, `The`) and
   dropped the rest without an error. They now insert nothing and answer with an error that names
   the field and says to wrap the value in the other quote (`name="Ada's book"`), which already
-  worked. There is no escape syntax. A quote that is not closed before a comma or at the end reads
-  as before (`name='Ada, city='Paris'` is still two pairs).
+  worked. There is no escape syntax. A quote that is not closed before a comma, at the end or before
+  the next pair reads as before (`name='Ada, city='Paris'` and `a='x b='y'` are still two pairs).
 - `POST /ebot/query` no longer takes quadratic time over insert data. Reading `key=value` pairs
   re-tried a run of word characters from every offset when no `=` followed it, so a 16,000-character
   insert took 1.7s of CPU and a longer one proportionally more (CodeQL `py/polynomial-redos`). The

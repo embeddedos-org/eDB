@@ -139,6 +139,7 @@ class TestNLQueryTranslator:
             ("insert name=Ada's into books", "name", "'", '"'),
             ('insert title="The ""Best"" one" into books', "title", '"', "'"),
             ("insert name='Ada Lovelace's book' into books", "name", "'", '"'),
+            ('add title="The ""Best"" one", year=1990 into books', "title", '"', "'"),
             # The pairs before the cut-short one do not make it through either.
             ("add year=1843, name='Ada''s book' into books", "name", "'", '"'),
         ],
@@ -160,6 +161,8 @@ class TestNLQueryTranslator:
             # reads as before; only one that would drop text is refused.
             ("add name='Ada, city='Paris' into users", {"name": "Ada", "city": "Paris"}),
             ("insert name='Ada age=3 into t", {"name": "Ada", "age": "3"}),
+            # The quote after the next "=" is the next pair's, not this one's.
+            ("insert a='x b='y' into t", {"a": "x", "b": "y"}),
         ],
     )
     def test_the_other_quote_still_holds_a_quote(self, query, expected):

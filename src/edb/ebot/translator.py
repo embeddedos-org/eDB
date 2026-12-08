@@ -167,6 +167,20 @@ class _CutShortValueError(ValueError):
         )
 
 
+def _quote_before_next_pair(text: str, pos: int, quote: str, last_quote: dict[str, int]) -> bool:
+    """Does *quote* appear at or after *pos*, before the next ``=``?
+
+    Only the text up to the next ``=`` is searched, and the walk in
+    _parse_simple_data() goes on to read that text anyway, so the search adds
+    no more than a constant factor and the parse stays linear. With no ``=``
+    left, the last position of the quote, found once, answers it.
+    """
+    equals = text.find("=", pos)
+    if equals == -1:
+        return last_quote[quote] >= pos
+    return text.find(quote, pos, equals) != -1
+
+
 def _read_value(text: str, pos: int) -> tuple[str | None, int]:
     """Read one insert value at *pos*; return it and the offset after it.
 
@@ -513,8 +527,8 @@ class NLQueryTranslator:
         data: dict[str, str] = {}
         pos = 0
         size = len(data_str)
-        # Where each quote last appears, found once so the check below stays
-        # O(1) per pair and the whole walk linear.
+        # Where each quote last appears, found once, for a value with no "="
+        # after it (see below).
         last_quote = {"'": data_str.rfind("'"), '"': data_str.rfind('"')}
         while pos < size:
             key = _WORD_RUN.match(data_str, pos)
@@ -538,16 +552,18 @@ class NLQueryTranslator:
             if not _ends_value(data_str, after_value):
                 raise _CutShortValueError(key.group(0), data_str[after_value - 1])
             # A value that opens a quote it does not close, stops at a space,
-            # and has that quote again further on was meant to run on to it:
-            # title="The ""Best"" one" stored just "The". Stopping at a comma
-            # or the end is left alone: name='Ada, city='Paris' reads two pairs.
+            # and has that quote again before the next pair was meant to run
+            # on to it: title="The ""Best"" one" stored just "The". A quote
+            # after the next "=" belongs to a later pair, so a='x b='y' still
+            # reads two pairs, and stopping at a comma or the end is left
+            # alone: name='Ada, city='Paris' reads two pairs too.
             opened = data_str[value_start] if value_start < size else ""
             if (
                 opened in ("'", '"')
                 and data_str[after_value - 1] != opened
                 and after_value < size
                 and data_str[after_value].isspace()
-                and last_quote[opened] > after_value
+                and _quote_before_next_pair(data_str, after_value, opened, last_quote)
             ):
                 raise _CutShortValueError(key.group(0), opened)
             data[key.group(0)] = value
