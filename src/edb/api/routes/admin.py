@@ -154,7 +154,12 @@ def reactivate_user(
 def _revoke_and_reactivate(state: AppState, user_id: str) -> tuple[bool, bool]:
     """Check the user again, then revoke its tokens and reactivate it.
 
-    Runs inside a transaction that holds the write lock (see reactivate_user()).
+    Runs inside a transaction: from reactivate_user()'s BEGIN IMMEDIATE branch,
+    which holds the write lock, or from a caller's transaction, which takes the
+    lock only at its first write (a Database.transaction() savepoint is
+    deferred). There, a concurrent reactivation between the check and the
+    revocation fails the write with "database is locked" rather than revoking
+    twice.
     Returns (found, reactivated): whether the user exists, and whether this call
     reactivated it, False if another request already had.
     """
