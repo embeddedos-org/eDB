@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sqlite3
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -103,31 +104,49 @@ def reactivate_user(
     # /auth/refresh read the account before the cutoff, so no request can see the
     # account active without the cutoff.
     #
-    # The check, the revocation and the reactivation are one transaction, and
-    # BEGIN IMMEDIATE takes the write lock before the check (eDB#375). Two
-    # requests for the same user used to both see it inactive; the second then
-    # revoked the tokens of a login made after the first had reactivated it, and
-    # answered "already active". Now the second waits for the first, up to the
-    # busy timeout, and then sees the user active and revokes nothing. The
-    # stores' own commit() does nothing inside the transaction, so their writes
-    # are committed together by the COMMIT below.
+    # A request that changes nothing (no such user, or already active) is
+    # answered from a plain read, without waiting for the write lock. Otherwise
+    # the revocation and the reactivation are one transaction, and BEGIN
+    # IMMEDIATE takes the write lock before the user is checked again (eDB#375).
+    # Two requests for the same user used to both see it inactive; the second
+    # then revoked the tokens of a login made after the first had reactivated
+    # it, and answered "already active". Now the second waits for the first, up
+    # to the busy timeout, and then sees the user active and revokes nothing.
+    # The stores' own commit() does nothing inside the transaction, so their
+    # writes are committed together by the COMMIT below.
+    target = state.user_manager.get_by_id(user_id)
+    if target is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    if target.is_active:
+        return {"message": "User is already active"}
     engine = state.database.engine
-    engine.execute("BEGIN IMMEDIATE")
+    found = reactivated = False
     try:
+        # Inside the try, so an interrupt just after BEGIN still rolls back.
+        engine.execute("BEGIN IMMEDIATE")
         target = state.user_manager.get_by_id(user_id)
-        reactivated: bool | None = None
-        if target is not None:
-            reactivated = False
-            if not target.is_active:
-                state.token_blacklist.revoke_all_for_user(user_id)
-                reactivated = state.user_manager.reactivate_user(user_id)
+        found = target is not None
+        if target is not None and not target.is_active:
+            state.token_blacklist.revoke_all_for_user(user_id)
+            if not engine.conn.in_transaction:
+                # Some SQLite errors (a full disk, an I/O error) roll back the
+                # whole transaction. revoke_all_for_user() logs a failure while
+                # pruning and goes on, so check that the cutoff is still part of
+                # this transaction: reactivating now would commit is_active on
+                # its own, without the cutoff, and bring the old tokens back.
+                raise sqlite3.OperationalError(
+                    "the transaction was rolled back while revoking the user's tokens; "
+                    "the user was not reactivated"
+                )
+            reactivated = state.user_manager.reactivate_user(user_id)
         engine.execute("COMMIT")
     except BaseException:
         # BaseException, so an interrupt does not leave the connection in the
-        # transaction (eDB#267, eDB#359).
+        # transaction (eDB#267, eDB#359); harmless if BEGIN itself failed.
         engine.rollback()
         raise
-    if reactivated is None:
+    if not found:
+        # Deleted by another request since the first read.
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
     if not reactivated:
         return {"message": "User is already active"}

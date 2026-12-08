@@ -127,8 +127,9 @@ def _old_session(app_client, monkeypatch):
 
 
 def test_old_token_is_refused_at_every_step_of_reactivation(app_client, h, bob, monkeypatch):
-    # The route writes the revocation cutoff and sets is_active in two commits;
-    # a request landing between them must still be refused.
+    # The route writes the revocation cutoff and then sets is_active, in one
+    # transaction (eDB#375); a request that reads the account at any step,
+    # before or after either write, must still be refused.
     old = _old_session(app_client, monkeypatch)
     assert app_client.delete(f"/admin/users/{bob.id}", headers=h).status_code == 200
     state = app_client.app.state.edb
