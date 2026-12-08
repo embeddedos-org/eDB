@@ -334,7 +334,7 @@ Create a table.
 
 `col_type` is one of `INTEGER`, `REAL`, `TEXT`, `BLOB`, `BOOLEAN` and `JSON`. Two of them are stored as another SQLite type, which is what reads return:
 
-- `JSON` columns are `TEXT`. A JSON object or array in an insert or update is stored as its JSON text; any other value, such as a string that already holds JSON, is stored as it is. Reads return the text, not a parsed value.
+- `JSON` columns are `TEXT`. A JSON object or array in an insert or update is stored as its JSON text; any other value, such as a string that already holds JSON, is stored as it is, and a number or `true`/`false` reads back as text (`"1.5"`, `"1"`). Reads return the text, not a parsed value; `null` is stored as SQL `NULL` and reads back as `null`.
 - `BOOLEAN` columns are `INTEGER`. `true` and `false` are stored as `1` and `0`, and read back as `1` and `0`.
 
 ### `GET /sql/tables`
@@ -526,7 +526,7 @@ Deactivate a user.
 400 `Cannot deactivate yourself`; 409 `Cannot remove the last active admin`; 404 `User not found`.
 
 ### `PUT /admin/users/{user_id}/activate`
-Reactivate a deactivated user (admin only). Every token issued to the user before the reactivation is revoked, so they log in again.
+Reactivate a deactivated user (admin only). Every token issued to the user before the second of the reactivation is revoked, so they log in again; tokens carry whole-second times, so one issued earlier in that same second stays valid.
 
 200 `User reactivated; they must log in again`, or 200 `User is already active` if the user was not deactivated (nothing changes); 404 `User not found`.
 

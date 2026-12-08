@@ -391,7 +391,7 @@ db.sql.drop_table("products")
 | `REAL` | `float` | REAL | Floating point |
 | `TEXT` | `str` | TEXT | Strings |
 | `BOOLEAN` | `bool` | INTEGER | `True`/`False`, stored and read back as `1`/`0` |
-| `JSON` | `dict`, `list` | TEXT | A dict or list is stored as JSON text; any other value as it is. Reads return the text, not a parsed value |
+| `JSON` | `dict`, `list`, `tuple` | TEXT | A dict, list or tuple is stored as JSON text (a tuple as an array); any other value as it is. Reads return the text, not a parsed value; `None` stays `None` |
 | `BLOB` | `bytes` | BLOB | Binary data |
 
 There is no timestamp type: store a date or time as `TEXT`, for example an ISO 8601 string.
@@ -797,7 +797,7 @@ be removed.
 | GET | `/admin/users` | List users |
 | PUT | `/admin/users/{id}/role` | Update user role |
 | DELETE | `/admin/users/{id}` | Deactivate user |
-| PUT | `/admin/users/{id}/activate` | Reactivate a deactivated user (earlier tokens revoked) |
+| PUT | `/admin/users/{id}/activate` | Reactivate a deactivated user (tokens from earlier seconds revoked) |
 | GET | `/admin/stats` | Database statistics |
 
 ## 10.7 eBot Endpoint
