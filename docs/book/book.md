@@ -577,7 +577,7 @@ db.kv.persist("session:abc123")
 
 ## 8.1 Overview
 
-The query engine runs one query format across all three data models. A query is a dict (or the same JSON over HTTP) with a `type` and an `action`; `QueryParser` checks it and turns it into a typed `UnifiedQuery`, and `QueryPlanner` runs that against the right store and returns a `UnifiedQueryResult`. It is the format eBot translates natural language into (Chapter 14) and the one `POST /ebot/query` runs. It is not a SQL parser: SQL text goes to the relational store directly (`db.sql.execute_raw()`) or through the `raw` action below.
+The query engine runs one query format across all three data models. A query is a dict (or the same JSON over HTTP) with a `type` and an `action`; `QueryParser` checks it and turns it into a typed `UnifiedQuery`, and `QueryPlanner` runs that against the right store and returns a `UnifiedQueryResult`. It is the format eBot translates natural language into (Chapter 14): `POST /ebot/query` takes text (`{"text": "show all users", "execute": true}`), not this format, and runs the query it translates to. It is not a SQL parser: SQL text goes to the relational store directly (`db.sql.execute_raw()`) or through the `raw` action below.
 
 ```python
 from edb.core.database import Database
@@ -613,6 +613,8 @@ result.data     # {"table_created": "products"}
 | `sql` (`relational`) | `select`, `insert`, `update`, `delete`, `raw`, `create_table`, `drop_table` | `table`, except for `raw`, which takes `raw_sql` and optional `params` |
 | `document` (`doc`, `nosql`) | `find`, `find_by_id`, `insert`, `update`, `delete`, `count`, `list_collections` | `collection`, except for `list_collections` |
 | `kv` (`key_value`, `keyvalue`) | `get`, `set`, `delete`, `list`, `exists`, `count` | `key` for `get`, `set`, `delete` and `exists`; without it the query parses, and running it reports an error such as `Get requires 'key'` |
+
+The parser checks only `type`, `action`, `table`/`collection` and the types of the fields given. A field an action needs to run, such as `data` for `insert`, `doc_id` for `find_by_id` or `raw_sql` for `raw`, is checked when the query runs: the result then has `success` False and an error such as `Insert requires 'data'`.
 
 The other fields are those of the store call each action makes: for `sql`, `columns`, `where` (a dict of column to value), `order_by`, `limit`, `offset` and `data` (the row for `insert`, the new values for `update`); for `document`, `filter`, `data`, `doc_id`, `merge`, `limit` and `offset`; for `kv`, `value`, `ttl`, `prefix`, `limit` (1 to 1000, default 100) and `offset`.
 
@@ -911,13 +913,13 @@ good for a single use. Store the new refresh token in place of the old one.
 
 ## 11.2 Role-Based Access Control (RBAC)
 
-Each role is a set of permissions (`edb.auth.models.ROLE_PERMISSIONS`), and every route requires one of them. Permissions are per operation, not per data model: `db:read` covers reading SQL tables, documents, key-value entries and graph data alike.
+Each role is a set of permissions (`edb.auth.models.ROLE_PERMISSIONS`), and every route that reads or changes data requires one of them. `POST /auth/register`, `/auth/login`, `/auth/refresh` and `GET /health` are public, `/auth/me`, `/auth/password` and `/auth/logout` need only a login, and `/auth/register` always creates a `read_only` account: only an admin can raise a role. Permissions are per operation, not per data model: `db:read` covers reading SQL tables, documents, key-value entries and graph data alike.
 
 | Permission | What it allows | `admin` | `read_write` | `read_only` |
 |---|---|---|---|---|
 | `db:read` | read tables, documents, keys and the graph | Yes | Yes | Yes |
 | `db:write` | insert and update | Yes | Yes | No |
-| `db:delete` | delete rows, documents and keys | Yes | Yes | No |
+| `db:delete` | delete rows, documents, keys, and graph nodes and edges | Yes | Yes | No |
 | `db:create_table` | create SQL tables | Yes | Yes | No |
 | `db:drop_table` | a `drop_table` query through eBot (there is no drop route) | Yes | No | No |
 | `db:raw_sql` | `POST /sql/execute`, including `DROP TABLE` | Yes | No | No |
@@ -935,8 +937,9 @@ from edb.core.database import Database
 db = Database("my_app.db")
 users = UserManager(db.engine)
 
-# Create a user: 8 to 128 characters, with an uppercase letter, a lowercase
-# letter, a digit and a special character, or create_user() raises ValueError
+# Create a user: the password needs 12 characters to 72 bytes (bcrypt's limit),
+# with an uppercase letter, a lowercase letter, a digit and a special
+# character, or create_user() raises ValueError
 alice = users.create_user(
     UserCreate(username="alice", password="Secure-Password-123!", role=Role.READ_WRITE)
 )
@@ -953,7 +956,7 @@ users.deactivate_user(alice.id)
 users.get_by_id(alice.id).is_active  # False
 ```
 
-The last active admin cannot be demoted or deactivated: `update_role()` and `deactivate_user()` raise `LastAdminError` instead, so the database always keeps an admin.
+The last active admin cannot be demoted or deactivated: `update_role()` and `deactivate_user()` raise `LastAdminError` instead, so once there is an active admin, there always is one. No admin is created for you: make the first with `edb admin create`.
 
 Over HTTP the same operations are `GET /admin/users`, `PUT /admin/users/{id}/role`, `DELETE /admin/users/{id}` (deactivate) and `PUT /admin/users/{id}/activate` (Chapter 10.6).
 
@@ -968,9 +971,10 @@ Over HTTP the same operations are `GET /admin/users`, `PUT /admin/users/{id}/rol
 ```python
 from edb.security.encryption import EncryptionManager
 
-# A string key is a passphrase (the AES key is derived from it); bytes are used
-# as the key itself; with no key, a random one is generated, which is lost when
-# the process ends.
+# A string key is a passphrase (a 256-bit AES key is derived from it); bytes
+# are used as the key itself, so they must be 32 bytes for AES-256 (16 or 24
+# bytes give AES-128 or AES-192); with no key, a random 256-bit one is
+# generated, which is lost when the process ends.
 enc = EncryptionManager(encryption_key="my-secret-passphrase")
 
 ciphertext = enc.encrypt("sensitive data")  # base64 text
@@ -987,7 +991,7 @@ enc.decrypt_dict_fields(record, fields=["ssn"])  # {'name': 'Alice', 'ssn': '123
 
 ## 12.2 Input Validation
 
-What protects the stores is that eDB never builds SQL from values: every value is bound as a parameter, and the SQL store's table and column names must be plain identifiers (letters, digits and `_`, not starting with a digit) or the call raises `ValueError`. Document collections and keys are values, so they are bound too. On top of that, `InputValidator` (`edb.security.input_validation`) flags suspicious input, and `POST /sql/execute` refuses SQL it flags; `PromptSanitizer` (`edb.ebot.sanitizer`) does the same for eBot's natural-language text.
+What protects the stores is that eDB never builds SQL from values: every value passed to a store call (`insert`, `select`, `update`, `delete` and the document and key-value calls) is bound as a parameter, and the SQL store's table and column names must be plain identifiers (letters, digits and `_`, not starting with a digit) or the call raises `ValueError`. Raw SQL is the exception: `db.sql.execute_raw()`, the query engine's `raw` action and `POST /sql/execute` run the SQL text as given, so put a `?` placeholder in it for each value and pass the values as `params`, never format them into the text. On top of that, `InputValidator` (`edb.security.input_validation`) flags suspicious input, and `POST /sql/execute` refuses SQL it flags; `PromptSanitizer` (`edb.ebot.sanitizer`) does the same for eBot's natural-language text.
 
 ```python
 from edb.ebot.sanitizer import PromptSanitizer
