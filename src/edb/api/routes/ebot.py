@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+import sqlite3
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -19,6 +21,7 @@ from edb.query.parser import QueryParser
 from edb.query.planner import QueryPlanner
 
 router = APIRouter()
+logger = logging.getLogger("edb.api")
 
 
 class EbotQueryRequest(BaseModel):
@@ -49,7 +52,17 @@ def ebot_query(
         )
 
     translator = NLQueryTranslator(provider=state.config.ebot_provider)
-    translation = translator.translate(sanitized_text)
+    # The SQL tables, so "how many <name>" counts a table as a table rather
+    # than a document collection of that name (eDB#384). Only a hint for
+    # translation: if they cannot be read (the database locked past the busy
+    # timeout), the request goes on without them, as before this hint.
+    try:
+        tables = state.database.sql.list_tables()
+    except sqlite3.Error as e:
+        logger.warning("eBot could not list the SQL tables; counting documents: %s", e)
+        tables = []
+    context = {"tables": tables}
+    translation = translator.translate(sanitized_text, context)
 
     if translation.error:
         return {

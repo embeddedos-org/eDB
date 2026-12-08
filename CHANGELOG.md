@@ -68,6 +68,15 @@
   `BEGIN`. They opened their own transaction with `BEGIN`, which raised `cannot start a transaction
   within a transaction` there and rolled back the caller's whole transaction. They now use a savepoint,
   which nests; outside a transaction they still commit on their own.
+- eBot reads the name after filler words, and counts a SQL table as a table (#384). The translator
+  took the first word after the verb as the name, so "Show me all users" queried a table called `me`,
+  "list the users" one called `the`, and "count all users" counted a collection called `all`; words
+  such as `me`, `the`, `all`, `every` and `my` are now skipped. `count <name>` and `how many <name>`
+  always counted a document collection, so "how many users" answered 0 for a SQL table of users; when
+  the name is a SQL table, `POST /ebot/query` now counts its rows. For this, the query engine gains a
+  SQL `count` action (`{"type": "sql", "action": "count", "table": ..., "where": ...}`, answering
+  `{"count": n}` like a document count) and `RelationalStore.count(table, where=None)`. Text that is
+  only filler words ("show all") is no longer read as a table name.
 - `KeyValueStore.get_many()` raises instead of returning when it cannot undo its own expired-key
   cleanup. Deleting an expired key can abort the whole transaction -- a trigger running
   `RAISE(ROLLBACK, ...)` does -- which destroys the savepoint, so the caller's transaction ends and

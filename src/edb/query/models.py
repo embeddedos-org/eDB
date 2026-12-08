@@ -29,7 +29,7 @@ class SQLQuery(BaseModel):
     """A SQL-style query."""
 
     type: QueryType = QueryType.SQL
-    action: str  # select, insert, update, delete, raw
+    action: str  # select, insert, update, delete, raw, count, ...
     table: str
     columns: list[str] | None = None
     data: _StoredObject | None = None
