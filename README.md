@@ -61,8 +61,11 @@ edb serve                    # start the FastAPI server (default 127.0.0.1:8000)
 edb shell                    # interactive SQL shell
 ```
 
-Other CLI commands: `backup`, `restore`, `admin create`, `version`
-(run `edb --help`).
+Other CLI commands: `backup`, `restore`, `check`, `admin create`, `version`
+(run `edb --help`). `edb check --db PATH` reports views and triggers that reach eDB's
+internal tables. It opens the file read-only, and exits 0 if there are none, 1 if
+there are any (or one cannot be checked), and 2 if the file is missing or cannot
+be opened.
 
 ### Library use
 
