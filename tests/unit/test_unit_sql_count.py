@@ -34,7 +34,8 @@ def _run(db, query):
 
 def test_the_sql_count_action_has_the_document_count_shape(db):
     result = _run(db, {"type": "sql", "action": "count", "table": "users"})
-    assert (result.success, result.data, result.row_count) == (True, {"count": 3}, 1)
+    # row_count is the count too, as for a document or key-value count.
+    assert (result.success, result.data, result.row_count) == (True, {"count": 3}, 3)
     result = _run(db, {"type": "sql", "action": "count", "table": "users", "where": {"age": 25}})
     assert result.data == {"count": 1}
 

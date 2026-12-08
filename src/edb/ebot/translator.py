@@ -412,13 +412,16 @@ class NLQueryTranslator:
             # A SQL table is counted as a table: counting a document
             # collection of that name answered 0 (eDB#384). The caller passes
             # the table names as context["tables"]; without them, a document
-            # collection is counted, as before.
-            if target in (context or {}).get("tables", ()):
+            # collection is counted, as before. SQLite table names ignore case,
+            # so "Users" is the table "users", named as the table spells it.
+            tables = {name.lower(): name for name in (context or {}).get("tables", ())}
+            table = tables.get(target.lower())
+            if table is not None:
                 return TranslationResult(
                     original_text=text,
-                    translated_query={"type": "sql", "action": "count", "table": target},
+                    translated_query={"type": "sql", "action": "count", "table": table},
                     confidence=0.6,
-                    explanation=f"Count rows in table '{target}'",
+                    explanation=f"Count rows in table '{table}'",
                 )
             return TranslationResult(
                 original_text=text,

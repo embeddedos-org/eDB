@@ -77,3 +77,14 @@ def test_a_long_run_of_filler_words_is_read_once(t):
     # finish with a backtracking pattern, but must give the right name.
     text = "show " + "the " * 20000 + "users"
     assert t.translate(text).translated_query["table"] == "users"
+
+
+def test_a_table_name_matches_whatever_its_case(t):
+    # SQLite table names ignore case, so "Users" is the table "users", and the
+    # query names it as the table is spelled.
+    context = {"tables": ["users"]}
+    assert t.translate("how many Users", context).translated_query == {
+        "type": "sql",
+        "action": "count",
+        "table": "users",
+    }

@@ -43,3 +43,19 @@ def test_a_collection_is_still_counted_as_a_collection(app_client, h):
     body = _ask(app_client, h, "how many events")
     assert body["translated_query"]["type"] == "document"
     assert body["result"]["data"] == {"count": 1}
+
+
+def test_a_table_list_that_cannot_be_read_falls_back_to_a_document_count(
+    app_client, h, users, monkeypatch, caplog
+):
+    import sqlite3
+
+    state = app_client.app.state.edb
+
+    def locked():
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(state.database.sql, "list_tables", locked)
+    body = _ask(app_client, h, "how many users")
+    assert body["translated_query"]["type"] == "document"
+    assert "eBot could not list the SQL tables" in caplog.text
