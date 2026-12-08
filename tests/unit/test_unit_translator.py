@@ -157,10 +157,14 @@ class TestNLQueryTranslator:
             # The other quote holds this one, as before (eDB#341).
             ('insert name="Ada\'s book" into books', {"name": "Ada's book"}),
             ("insert note='say \"hi\"' into notes", {"note": 'say "hi"'}),
-            # A quote that is not closed, before a comma or at the end, still
-            # reads as before; only one that would drop text is refused.
+            # A quote that is not closed still reads as before (#332); only one
+            # that reappears before the next "=" is refused, since that is what
+            # shows the value was meant to run on. An unclosed quote with no
+            # second one still ends the value at a space, and the words after
+            # it are skipped, as on master (srpatcha, review of #370).
             ("add name='Ada, city='Paris' into users", {"name": "Ada", "city": "Paris"}),
             ("insert name='Ada age=3 into t", {"name": "Ada", "age": "3"}),
+            ("insert name='Ada Lovelace into t", {"name": "Ada"}),
             # The quote after the next "=" is the next pair's, not this one's.
             ("insert a='x b='y' into t", {"a": "x", "b": "y"}),
         ],
