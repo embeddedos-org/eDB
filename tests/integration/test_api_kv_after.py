@@ -36,9 +36,13 @@ def test_a_cursor_walk_over_http_returns_every_key_once(app_client, h, keys):
     assert seen == keys
 
 
-def test_without_after_the_route_is_unchanged(app_client, h, keys):
+def test_without_after_the_keys_are_unchanged_and_the_page_says_more_follow(app_client, h, keys):
+    # The call every existing client makes: the same keys as before, and the
+    # two fields added with after.
     resp = app_client.get("/kv/keys", params={"limit": 2, "offset": 1}, headers=h)
-    assert resp.json()["keys"] == ["k001", "k002"]
+    assert resp.json() == {"keys": ["k001", "k002"], "truncated": True, "next_after": "k002"}
+    resp = app_client.get("/kv/keys", params={"offset": 249}, headers=h)
+    assert resp.json() == {"keys": ["k249"], "truncated": False, "next_after": None}
 
 
 def test_a_walk_ends_on_the_last_full_page_without_an_empty_request(app_client, h, keys):
