@@ -164,11 +164,11 @@ schema = TableSchema(name="users", columns=[
 ])
 db.sql.create_table(schema)
 db.sql.insert("users", {"id": 1, "name": "Alice", "email": "alice@example.com"})
-results = db.sql.query("SELECT * FROM users")
+users = db.sql.select("users", where={"name": "Alice"}).rows  # [{"id": 1, ...}]
 
 # Documents
 db.docs.insert("logs", {"event": "login", "user": "Alice", "timestamp": "2026-04-25"})
-logs = db.docs.find("logs", {"user": "Alice"})
+logs = db.docs.find("logs", {"user": "Alice"})  # a list of Document; .data holds the dict
 
 # Key-Value
 db.kv.set("session:abc", {"user_id": 1, "role": "admin"}, ttl=3600)
@@ -331,24 +331,29 @@ CREATE TABLE users (
     email TEXT UNIQUE
 );
 
--- Document collections use a JSON storage table
-CREATE TABLE _edb_docs (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    collection TEXT NOT NULL,
-    document TEXT NOT NULL,  -- JSON
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+-- Documents: one row per document, the data as JSON text
+CREATE TABLE _doc_collections (
+    name TEXT PRIMARY KEY
 );
-CREATE INDEX idx_docs_collection ON _edb_docs(collection);
+CREATE TABLE _documents (
+    doc_id     TEXT NOT NULL,
+    collection TEXT NOT NULL,
+    data       TEXT NOT NULL,  -- JSON
+    created_at REAL,           -- Unix time, seconds
+    PRIMARY KEY (doc_id, collection)
+);
+CREATE INDEX idx_doc_coll ON _documents(collection);
 
 -- Key-value store
-CREATE TABLE _edb_kv (
-    key TEXT PRIMARY KEY,
-    value TEXT NOT NULL,     -- JSON
-    ttl_expires TIMESTAMP,  -- NULL for no expiry
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+CREATE TABLE _kv (
+    key        TEXT PRIMARY KEY,
+    value      TEXT NOT NULL,  -- JSON
+    expires_at REAL            -- Unix time, seconds; NULL for no expiry
 );
+CREATE INDEX _kv_expires_at_idx ON _kv(expires_at);
 ```
+
+These are the statements eDB runs, as `sqlite_master` holds them. All of eDB's own tables start with `_`: besides these, `_graph_nodes`, `_graph_edges` and `_fts_meta` (plus one FTS5 table per full-text index) hold the graph and search data, and the API adds `_edb_users`, `_edb_audit_log` and `_edb_token_blacklist`. `edb.core.tables` lists them. They are internal: the API refuses SQL that touches them, and their layout can change between releases.
 
 ---
 
@@ -455,8 +460,8 @@ The document store provides schema-free JSON document storage organized in colle
 ## 6.2 Collection Operations
 
 ```python
-# Insert document
-doc_id = db.docs.insert("logs", {
+# Insert document: returns a Document with a new id (or pass doc_id=...)
+doc = db.docs.insert("logs", {
     "event": "login",
     "user": "Alice",
     "ip": "192.168.1.100",
@@ -467,18 +472,20 @@ doc_id = db.docs.insert("logs", {
     }
 })
 
-# Find documents
+# Find documents: a list of Document, in insertion order; .data holds the dict
 results = db.docs.find("logs", {"user": "Alice"})
-results = db.docs.find("logs", {"event": "login", "metadata.os": "Linux"})
+results = db.docs.find("logs", {"event": "login", "user": "Alice"})  # every field must match
+results = db.docs.find("logs", filter_fn=lambda d: d.get("metadata", {}).get("os") == "Linux")
+page = db.docs.find("logs", limit=10, offset=20)
 
-# Find one
-doc = db.docs.find_one("logs", {"_id": doc_id})
+# Find one by id
+same = db.docs.find_by_id("logs", doc.id)  # None if there is no such document
 
-# Update document
-db.docs.update("logs", doc_id, {"event": "logout"})
+# Update document: merges the fields (merge=False replaces the whole document)
+db.docs.update("logs", doc.id, {"event": "logout"})
 
-# Delete document
-db.docs.delete("logs", doc_id)
+# Delete document: True if it existed
+db.docs.delete("logs", doc.id)
 
 # List collections
 collections = db.docs.list_collections()
@@ -490,19 +497,11 @@ count = db.docs.count("logs", {"user": "Alice"})
 
 ## 6.3 Query Operators
 
-| Operator | Description | Example |
-|---|---|---|
-| Equality | Exact match | `{"name": "Alice"}` |
-| Nested field | Dot notation | `{"metadata.os": "Linux"}` |
-| Array contains | Value in array | `{"tags": "important"}` |
+A filter dict matches by exact equality on top-level fields, every field it names: `{"name": "Alice"}` matches a document whose `name` is `"Alice"`. There is no dot notation for nested fields and no array matching; `{"metadata.os": "Linux"}` looks for a top-level field literally named `metadata.os`. For anything else, pass `filter_fn`, a function that takes a document's data and returns `True` to keep it, as in the `metadata` example above. Both can be combined, and `limit`/`offset` apply after them.
 
-## 6.4 Document Indexing
+## 6.4 Indexing
 
-```python
-# Create index on a field
-db.docs.create_index("logs", "user")
-db.docs.create_index("logs", "timestamp")
-```
+Documents are stored as JSON text and filtered in Python, so there are no per-field indexes: only the collection is indexed, and a `find()` reads the collection's documents and checks each one. For data you query by field, a SQL table (Chapter 5) with its own indexes is the better fit.
 
 ---
 
@@ -531,8 +530,9 @@ exists = db.kv.exists("config:theme")  # True
 # Delete
 db.kv.delete("session:abc123")
 
-# List keys by prefix
-keys = db.kv.keys("session:*")
+# List keys by prefix (a plain prefix, not a pattern), in key order
+keys = db.kv.list_keys("session:")
+keys = db.kv.list_keys(limit=100, offset=0)  # one page of every key
 
 # Set multiple
 db.kv.set_many({
@@ -541,25 +541,30 @@ db.kv.set_many({
     "config:timezone": "UTC",
 })
 
-# Get multiple
+# Get multiple: a dict of the keys that exist and have not expired
 values = db.kv.get_many(["config:theme", "config:language"])
 
-# Clear expired keys
-db.kv.cleanup_expired()
+# Count live keys, and remove expired ones (reads already skip them)
+total = db.kv.count()
+removed = db.kv.prune_expired()
 ```
 
 ## 7.3 TTL Management
 
+There are no separate TTL calls: `set()` writes the value and its expiry together, and every `set()` replaces both.
+
 ```python
-# Set TTL on existing key
-db.kv.set_ttl("session:abc123", ttl=7200)
+# Change the TTL: set the value again with the new one
+db.kv.set("session:abc123", {"user_id": 1, "role": "admin"}, ttl=7200)
 
-# Get remaining TTL
-remaining = db.kv.ttl("session:abc123")  # seconds remaining
+# Make a key persistent: set it again without a TTL
+entry = db.kv.set("session:abc123", {"user_id": 1, "role": "admin"})
 
-# Remove TTL (make persistent)
-db.kv.persist("session:abc123")
+# When does it expire? set() returns a KVEntry
+entry.expires_at  # Unix time in seconds, or None for no expiry
 ```
+
+`ttl` is in seconds. The HTTP API (`PUT /kv/{key}`) requires a number greater than 0; the library takes it as given, so `0` or less makes the key expire at once. An expired key reads as missing (`get()` returns `None`) and is deleted when it is next read or by `prune_expired()`.
 
 ## 7.4 Use Cases
 
