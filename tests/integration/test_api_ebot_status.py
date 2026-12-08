@@ -84,3 +84,7 @@ def test_the_published_schema_lists_each_status(app_client):
     for code in ("200", "400"):
         schema = responses[code]["content"]["application/json"]["schema"]
         assert schema["type"] == "object"
+    # A 422 is FastAPI's validation error or the eBot body; both are declared.
+    shapes = responses["422"]["content"]["application/json"]["schema"]["anyOf"]
+    assert {"$ref": "#/components/schemas/HTTPValidationError"} in shapes
+    assert {"type": "object", "additionalProperties": True} in shapes
