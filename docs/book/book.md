@@ -559,8 +559,9 @@ There are no separate TTL calls: `set()` writes the value and its expiry togethe
 # Change the TTL: set the value again with the new one
 db.kv.set("session:abc123", {"user_id": 1, "role": "admin"}, ttl=7200)
 
-# Make a key persistent: set it again without a TTL. Keep a TTL on anything
-# that must expire, such as a session.
+# Make a key persistent: set it without a TTL (also removes one it had). Keep
+# a TTL on anything that must expire, such as a session.
+db.kv.set("cache:report", {"rows": 42}, ttl=300)
 entry = db.kv.set("cache:report", {"rows": 42})
 
 # When does it expire? set() returns a KVEntry
