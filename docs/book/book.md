@@ -353,7 +353,7 @@ CREATE TABLE _kv (
 CREATE INDEX _kv_expires_at_idx ON _kv(expires_at);
 ```
 
-These are the statements eDB runs, as `sqlite_master` holds them. All of eDB's own tables start with `_`: besides these, `_graph_nodes`, `_graph_edges` and `_fts_meta` (plus one FTS5 table per full-text index) hold the graph and search data, and the API adds `_edb_users`, `_edb_audit_log` and `_edb_token_blacklist`. `edb.core.tables` lists them. They are internal: the API refuses SQL that touches them, and their layout can change between releases.
+These are the statements eDB runs, as `sqlite_master` holds them. All of eDB's own tables start with `_`: besides these, `_graph_nodes`, `_graph_edges` and `_fts_meta` (plus one FTS5 table per full-text index) hold the graph and search data, and the API adds `_edb_users`, `_edb_audit_log` and `_edb_token_blacklist`. `edb.core.tables` lists them. They are internal, and their layout can change between releases. The HTTP API refuses SQL that touches them (`POST /sql/execute` and the table routes reject any table whose name starts with `_` or `sqlite_`), but the Python library does not guard them: `db.sql.execute_raw()` can read or even drop them, so leave them alone.
 
 ---
 
