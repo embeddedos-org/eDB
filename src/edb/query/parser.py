@@ -30,6 +30,7 @@ class QueryParser:
         "raw",
         "create_table",
         "drop_table",
+        "count",
     }
     VALID_DOC_ACTIONS: ClassVar[set[str]] = {
         "find",

@@ -49,7 +49,10 @@ def ebot_query(
         )
 
     translator = NLQueryTranslator(provider=state.config.ebot_provider)
-    translation = translator.translate(sanitized_text)
+    # The SQL tables, so "how many <name>" counts a table as a table rather
+    # than a document collection of that name (eDB#384).
+    context = {"tables": state.database.sql.list_tables()}
+    translation = translator.translate(sanitized_text, context)
 
     if translation.error:
         return {

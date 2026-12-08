@@ -142,6 +142,12 @@ class QueryPlanner:
             store.drop_table(q.table)
             return UnifiedQueryResult(query_type=QueryType.SQL, data={"table_dropped": q.table})
 
+        elif q.action == "count":
+            # The same shape as a document count (eDB#384), so a caller
+            # reads data["count"] whichever store answered.
+            n = store.count(q.table, q.where)
+            return UnifiedQueryResult(query_type=QueryType.SQL, data={"count": n}, row_count=1)
+
         return UnifiedQueryResult(
             success=False, query_type=QueryType.SQL, error=f"Unknown SQL action: {q.action}"
         )

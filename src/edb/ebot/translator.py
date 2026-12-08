@@ -55,6 +55,34 @@ _WORD_RUN = re.compile(r"\w+")
 _NON_SPACE_RUN = re.compile(r"\S+")
 _INSERT_KEYWORDS = ("into", "to", "in")
 
+# Words people put between the verb and the name: "show me all users", "list
+# the orders", "count all users". Skipped, so the name is the first other word
+# (eDB#384). A table or collection with one of these names cannot be named
+# this way; the query format (Chapter 8 of the book) still reaches it.
+_FILLER_WORDS = frozenset({"me", "the", "all", "every", "my", "from", "of"})
+_SELECT_VERB = re.compile(r"(?:show|list|get|display|find)\s+", re.IGNORECASE)
+_COUNT_VERB = re.compile(r"(?:count|how\s+many)\s+", re.IGNORECASE)
+
+
+def _name_after_fillers(text: str, pos: int) -> str | None:
+    """Return the first word at or after *pos* that is not a filler word.
+
+    One pass, left to right: each word is matched once and then either skipped
+    or returned, so the scan is linear (CodeQL py/polynomial-redos, eDB#332).
+    Stops at the first character that is neither a word nor a space, so a name
+    is only taken from the words right after the verb.
+    """
+    while True:
+        word = _WORD_RUN.match(text, pos)
+        if word is None:
+            return None
+        if word.group(0).lower() not in _FILLER_WORDS:
+            return word.group(0)
+        gap = _WS_RUN.match(text, word.end())
+        if gap is None:
+            return None
+        pos = gap.end()
+
 
 def _insert_table(text: str, pos: int) -> str | None:
     r"""Match ``\s+(?:into|to|in)\s+(\w+)`` at *pos*; return the table name.
@@ -363,13 +391,9 @@ class NLQueryTranslator:
                 )
 
         # "show all/list <table>" → SELECT
-        match = re.match(
-            r"(?:show|list|get|display|find)\s+(?:all\s+)?(?:from\s+)?(\w+)",
-            text,
-            re.IGNORECASE,
-        )
-        if match:
-            table = match.group(1)
+        verb = _SELECT_VERB.match(text)
+        table = _name_after_fillers(text, verb.end()) if verb else None
+        if table is not None:
             return TranslationResult(
                 original_text=text,
                 translated_query={
@@ -382,9 +406,20 @@ class NLQueryTranslator:
             )
 
         # "count <collection/table>" → COUNT
-        match = re.match(r"(?:count|how many)\s+(\w+)", text, re.IGNORECASE)
-        if match:
-            target = match.group(1)
+        verb = _COUNT_VERB.match(text)
+        target = _name_after_fillers(text, verb.end()) if verb else None
+        if target is not None:
+            # A SQL table is counted as a table: counting a document
+            # collection of that name answered 0 (eDB#384). The caller passes
+            # the table names as context["tables"]; without them, a document
+            # collection is counted, as before.
+            if target in (context or {}).get("tables", ()):
+                return TranslationResult(
+                    original_text=text,
+                    translated_query={"type": "sql", "action": "count", "table": target},
+                    confidence=0.6,
+                    explanation=f"Count rows in table '{target}'",
+                )
             return TranslationResult(
                 original_text=text,
                 translated_query={

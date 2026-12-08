@@ -351,6 +351,32 @@ class RelationalStore:
         cols_out = list(result_rows[0].keys()) if result_rows else []
         return QueryResult(rows=result_rows, affected_rows=len(result_rows), columns=cols_out)
 
+    def count(self, table: str, where: dict[str, Any] | None = None) -> int:
+        """Return how many rows of ``table`` match ``where`` (every row without it).
+
+        Counted by SQLite (``SELECT COUNT(*)``), so no row is read into Python.
+
+        Args:
+            table: The table, a plain SQL identifier.
+            where: Column-to-value equality conditions, as for select().
+
+        Returns:
+            The number of matching rows.
+
+        Example::
+
+            store.count("users")                       # 2
+            store.count("users", where={"age": 30})    # 1
+        """
+        sql = f"SELECT COUNT(*) AS n FROM {_ident(table)}"
+        params: list[Any] = []
+        if where:
+            where_clause, where_params = _where(where)
+            sql += " WHERE " + where_clause
+            params.extend(where_params)
+        row = self._e.fetchone(sql, tuple(params))
+        return int(row["n"]) if row is not None else 0
+
     def update(self, table: str, data: dict[str, Any], where: dict[str, Any]) -> QueryResult:
         # Both dicts belong to the caller and are read more than once below: the
         # SET column list comes from data's keys and its parameters from data's
