@@ -332,6 +332,11 @@ Create a table.
 }
 ```
 
+`col_type` is one of `INTEGER`, `REAL`, `TEXT`, `BLOB`, `BOOLEAN` and `JSON`. Two of them are stored as another SQLite type, which is what reads return:
+
+- `JSON` columns are `TEXT`. A JSON object or array in an insert or update is stored as its JSON text; any other value, such as a string that already holds JSON, is stored as it is. Reads return the text, not a parsed value.
+- `BOOLEAN` columns are `INTEGER`. `true` and `false` are stored as `1` and `0`, and read back as `1` and `0`.
+
 ### `GET /sql/tables`
 List all tables.
 
@@ -430,7 +435,9 @@ Values must be valid JSON; `NaN` and infinities, at any depth, and values nested
 
 **Body:** `{"value": {"theme": "dark"}, "ttl": 3600}`
 
-`ttl`: seconds, optional; must be positive and finite. `0`, negative or non-finite values return 422.
+`ttl`: seconds, optional; a JSON number greater than 0 and finite. `0`, negative numbers, `NaN`, infinities, `true`, `false` and strings such as `"5"` return 422.
+
+The key `keys` is reserved: `PUT /kv/keys` returns 409, because `GET /kv/keys` is the key-listing route and a value stored under it could not be read back. `DELETE /kv/keys` still removes an entry stored before this was enforced.
 
 ### `DELETE /kv/{key}`
 Delete key.
@@ -517,6 +524,11 @@ Update user role.
 Deactivate a user.
 
 400 `Cannot deactivate yourself`; 409 `Cannot remove the last active admin`; 404 `User not found`.
+
+### `PUT /admin/users/{user_id}/activate`
+Reactivate a deactivated user (admin only). Every token issued to the user before the reactivation is revoked, so they log in again.
+
+200 `User reactivated; they must log in again`, or 200 `User is already active` if the user was not deactivated (nothing changes); 404 `User not found`.
 
 ### `GET /admin/audit?event_type=auth&limit=100&offset=0`
 Get audit logs. `limit`: integer, 1 to 1000 (default 100); `offset`: integer, 0 to 9223372036854775807 (2**63 - 1), default 0. Out-of-range values return 422.
