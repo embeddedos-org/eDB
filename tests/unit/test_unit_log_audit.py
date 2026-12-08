@@ -33,7 +33,8 @@ def test_a_database_error_is_logged_and_answered_with_0(state, monkeypatch, capl
         assert state.log_audit(event_type="admin", action="role_updated", user_id="u9") == 0
     record = next(r for r in caplog.records if "Audit entry not written" in r.getMessage())
     assert record.levelno == logging.ERROR
-    assert "'role_updated'" in record.getMessage() and "'u9'" in record.getMessage()
+    assert "'role_updated'" in record.getMessage()
+    assert "u9" not in record.getMessage()  # no personal data in the application log
     assert record.exc_info is not None
 
 

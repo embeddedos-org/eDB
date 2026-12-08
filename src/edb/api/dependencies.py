@@ -98,14 +98,19 @@ class AppState:
         details: dict[str, Any] | None = None,
         ip_address: str | None = None,
     ) -> int:
-        """Write a route's audit entry; a database error is logged, not raised (eDB#367).
+        """Write the audit entry for a change already committed; a database error is logged, not raised (eDB#367).
 
         A route writes its entry after its change is committed, so an entry
         that cannot be written (the database locked past the busy timeout, or
         full) must not turn the finished change into a 500, which a client
         would retry, making the change twice. The failure is logged at ERROR
-        with the action and user, and the request goes on. Any other error is
-        a bug, and is raised.
+        with the event type and action (not the user: no personal data in the
+        application log), and the request goes on. Any other error is a bug,
+        and is raised.
+
+        Only for a committed change. An event that changes no data (a login,
+        a refusal) is written with ``self.audit.log()``, so a failed write is
+        an error rather than a missing security record.
 
         Args:
             event_type, action, user_id, username, details, ip_address: As for
@@ -131,10 +136,9 @@ class AppState:
             )
         except sqlite3.Error:
             logger.error(
-                "Audit entry not written (event_type=%r, action=%r, user_id=%r)",
+                "Audit entry not written for a committed change (event_type=%r, action=%r)",
                 event_type,
                 action,
-                user_id,
                 exc_info=True,
             )
             return 0

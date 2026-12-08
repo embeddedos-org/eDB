@@ -61,7 +61,7 @@ def login(
     """Authenticate and get access/refresh tokens."""
     user = state.user_manager.authenticate(credentials.username, credentials.password)
     if user is None:
-        state.log_audit(
+        state.audit.log(
             event_type="auth",
             action="login_failed",
             details={"username": credentials.username},
@@ -72,7 +72,7 @@ def login(
         )
 
     tokens = state.jwt_handler.create_token_pair(user.id, user.username, user.role.value)
-    state.log_audit(
+    state.audit.log(
         event_type="auth",
         action="login_success",
         user_id=user.id,

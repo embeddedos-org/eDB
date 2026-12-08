@@ -83,7 +83,7 @@ def ebot_query(
     sanitized_text, warnings = sanitizer.sanitize_input(request.text)
 
     if warnings:
-        state.log_audit(
+        state.audit.log(
             event_type="security",
             action="ebot_injection_attempt",
             user_id=user.get("sub"),

@@ -158,7 +158,7 @@ def _table_route_error(
     """The HTTP error for a failed table-route call: 403, audited, if refused."""
     if guard.refused is None:
         return HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(error))
-    state.log_audit(
+    state.audit.log(
         event_type="query",
         action="sql_table_refused",
         user_id=user.get("sub"),
@@ -239,7 +239,7 @@ def execute_sql(
         if guard.refused is not None:
             # A refusal is worth a record more than a success: the authorizer
             # is already removed, so this write is not refused itself.
-            state.log_audit(
+            state.audit.log(
                 event_type="query",
                 action="sql_execute_refused",
                 user_id=user.get("sub"),
