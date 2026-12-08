@@ -120,31 +120,23 @@ def reactivate_user(
     if target.is_active:
         return {"message": "User is already active"}
     engine = state.database.engine
-    found = reactivated = False
-    try:
-        # Inside the try, so an interrupt just after BEGIN still rolls back.
-        engine.execute("BEGIN IMMEDIATE")
-        target = state.user_manager.get_by_id(user_id)
-        found = target is not None
-        if target is not None and not target.is_active:
-            state.token_blacklist.revoke_all_for_user(user_id)
-            if not engine.conn.in_transaction:
-                # Some SQLite errors (a full disk, an I/O error) roll back the
-                # whole transaction. revoke_all_for_user() logs a failure while
-                # pruning and goes on, so check that the cutoff is still part of
-                # this transaction: reactivating now would commit is_active on
-                # its own, without the cutoff, and bring the old tokens back.
-                raise sqlite3.OperationalError(
-                    "the transaction was rolled back while revoking the user's tokens; "
-                    "the user was not reactivated"
-                )
-            reactivated = state.user_manager.reactivate_user(user_id)
-        engine.execute("COMMIT")
-    except BaseException:
-        # BaseException, so an interrupt does not leave the connection in the
-        # transaction (eDB#267, eDB#359); harmless if BEGIN itself failed.
-        engine.rollback()
-        raise
+    if engine.conn.in_transaction:
+        # Inside a caller's transaction (Database.transaction(); an HTTP
+        # request never has one open) BEGIN would fail, so the caller's
+        # transaction is used, as DocumentStore.update() does, and the caller
+        # commits or rolls back the revocation and the reactivation together.
+        found, reactivated = _revoke_and_reactivate(state, user_id)
+    else:
+        try:
+            # Inside the try, so an interrupt just after BEGIN still rolls back.
+            engine.execute("BEGIN IMMEDIATE")
+            found, reactivated = _revoke_and_reactivate(state, user_id)
+            engine.execute("COMMIT")
+        except BaseException:
+            # BaseException, so an interrupt does not leave the connection in
+            # the transaction (eDB#267, eDB#359); harmless if BEGIN failed.
+            engine.rollback()
+            raise
     if not found:
         # Deleted by another request since the first read.
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
@@ -157,6 +149,32 @@ def reactivate_user(
         details={"target_user": user_id},
     )
     return {"message": "User reactivated; they must log in again"}
+
+
+def _revoke_and_reactivate(state: AppState, user_id: str) -> tuple[bool, bool]:
+    """Check the user again, then revoke its tokens and reactivate it.
+
+    Runs inside a transaction that holds the write lock (see reactivate_user()).
+    Returns (found, reactivated): whether the user exists, and whether this call
+    reactivated it, False if another request already had.
+    """
+    target = state.user_manager.get_by_id(user_id)
+    if target is None:
+        return False, False
+    if target.is_active:
+        return True, False
+    state.token_blacklist.revoke_all_for_user(user_id)
+    if not state.database.engine.conn.in_transaction:
+        # Some SQLite errors (a full disk, an I/O error) roll back the whole
+        # transaction. revoke_all_for_user() logs a failure while pruning and
+        # goes on, so check that the cutoff is still part of this transaction:
+        # reactivating now would commit is_active on its own, without the
+        # cutoff, and bring the old tokens back.
+        raise sqlite3.OperationalError(
+            "the transaction was rolled back while revoking the user's tokens; "
+            "the user was not reactivated"
+        )
+    return True, state.user_manager.reactivate_user(user_id)
 
 
 @router.get("/audit")

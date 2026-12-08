@@ -154,3 +154,29 @@ def test_a_user_who_is_already_active_is_answered_without_the_write_lock(
     resp = app_client.put(f"/admin/users/{bob.id}/activate", headers=h)
     assert resp.json()["message"] == "User is already active"
     assert app_client.put("/admin/users/no-such-id/activate", headers=h).status_code == 404
+
+
+def _reactivate_inside_a_transaction(state, user_id):
+    # Not reachable over HTTP, where no transaction is open, so the handler is
+    # called directly: inside Database.transaction() it must not BEGIN again.
+    from edb.api.routes.admin import reactivate_user
+
+    answer = reactivate_user(user_id, state, {"sub": "admin-id"})
+    assert answer == {"message": "User reactivated; they must log in again"}
+
+
+def test_inside_a_callers_transaction_the_route_commits_with_it(app_client, bob):
+    state = app_client.app.state.edb
+    with state.database.transaction():
+        _reactivate_inside_a_transaction(state, bob.id)
+    assert state.user_manager.get_by_id(bob.id).is_active
+    assert len(_cutoffs(state, bob.id)) == 1
+
+
+def test_inside_a_callers_transaction_a_rollback_discards_both_writes(app_client, bob):
+    state = app_client.app.state.edb
+    with pytest.raises(RuntimeError, match="the caller rolls back"), state.database.transaction():
+        _reactivate_inside_a_transaction(state, bob.id)
+        raise RuntimeError("the caller rolls back")
+    assert not state.user_manager.get_by_id(bob.id).is_active
+    assert _cutoffs(state, bob.id) == []
