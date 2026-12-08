@@ -497,7 +497,7 @@ count = db.docs.count("logs", {"user": "Alice"})
 
 ## 6.3 Query Operators
 
-A filter dict matches by exact equality on top-level fields, every field it names: `{"name": "Alice"}` matches a document whose `name` is `"Alice"`. There is no dot notation for nested fields and no array matching; `{"metadata.os": "Linux"}` looks for a top-level field literally named `metadata.os`. For anything else, pass `filter_fn`, a function that takes a document's data and returns `True` to keep it, as in the `metadata` example above. Both can be combined, and `limit`/`offset` apply after them.
+A filter dict matches by exact equality on top-level fields, every field it names: `{"name": "Alice"}` matches a document whose `name` is `"Alice"`. There is no dot notation for nested fields and no array matching; `{"metadata.os": "Linux"}` looks for a top-level field literally named `metadata.os`. For anything else, pass `filter_fn`, a function that takes a document's data and returns `True` to keep it, as in the `metadata` example above. Both can be combined, and `limit`/`offset` apply after them. Each `find()` reads the collection as it is then, so a document inserted or deleted between two pages shifts the later ones: a page-by-page walk can skip or repeat a document if the collection changes meanwhile.
 
 ## 6.4 Indexing
 
@@ -533,6 +533,8 @@ db.kv.delete("session:abc123")
 # List keys by prefix (a plain prefix, not a pattern), in key order
 keys = db.kv.list_keys("session:")
 keys = db.kv.list_keys(limit=100, offset=0)  # one page of every key
+# Each page reads the store as it is then: a key written, deleted or expired
+# between two pages can make a page-by-page walk skip or repeat a key.
 
 # Set multiple
 db.kv.set_many({
@@ -557,14 +559,17 @@ There are no separate TTL calls: `set()` writes the value and its expiry togethe
 # Change the TTL: set the value again with the new one
 db.kv.set("session:abc123", {"user_id": 1, "role": "admin"}, ttl=7200)
 
-# Make a key persistent: set it again without a TTL
-entry = db.kv.set("session:abc123", {"user_id": 1, "role": "admin"})
+# Make a key persistent: set it again without a TTL. Keep a TTL on anything
+# that must expire, such as a session.
+entry = db.kv.set("cache:report", {"rows": 42})
 
 # When does it expire? set() returns a KVEntry
 entry.expires_at  # Unix time in seconds, or None for no expiry
 ```
 
-`ttl` is in seconds. The HTTP API (`PUT /kv/{key}`) requires a number greater than 0; the library takes it as given, so `0` or less makes the key expire at once. An expired key reads as missing (`get()` returns `None`) and is deleted when it is next read or by `prune_expired()`.
+Because `set()` writes the whole value, changing a TTL this way also writes the value you pass: if another writer changed the key after you read it, its change is replaced, so coordinate with anything else that writes the same key.
+
+`ttl` is in seconds. The HTTP API (`PUT /kv/{key}`) requires a number greater than 0; the library takes it as given, so `0` or less makes the key expire at once. An expired key reads as missing everywhere: `get()` returns `None`, and `get_many()`, `exists()`, `list_keys()` and `count()` leave it out. `get()` and `get_many()` also delete the expired keys they read; `exists()`, `list_keys()` and `count()` only skip them, and `prune_expired()` deletes every expired key.
 
 ## 7.4 Use Cases
 
