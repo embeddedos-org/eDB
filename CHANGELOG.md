@@ -10,7 +10,9 @@
   to anyone who may read it, and a trigger runs on every write to its table, through any route.
   `edb check --db PATH` lists each one with the internal tables it reaches and exits 1 if there is
   any (0 if not, 2 if the file cannot be checked); it opens the database read-only. The API logs a
-  warning for each one at startup and still starts. Nothing is dropped or refused. They are found by
+  warning for each one at startup and still starts. Nothing is dropped or refused. An object SQLite
+  cannot prepare is reported too, not skipped: one over an internal table that does not exist yet
+  (a file eDB has not initialised) is reported as reaching it, and any other as unchecked. They are found by
   preparing, never running, a statement through each one under a SQLite authorizer, so quoted names
   and views over views are found too.
 - `AuditLogger.checkpoint()` and `verify_checkpoint()`, and a `checkpoint` (`last_id`, `head`) in the

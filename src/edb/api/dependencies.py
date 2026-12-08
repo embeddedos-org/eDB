@@ -93,6 +93,15 @@ class AppState:
             logger.warning("Could not check views and triggers at startup: %s", e)
             return
         for item in found:
+            if item.unchecked is not None:
+                logger.warning(
+                    "The %s %r could not be checked for reaching eDB's internal tables (%r); "
+                    "run `edb check`",
+                    item.kind,
+                    item.name,
+                    item.unchecked,
+                )
+                continue
             logger.warning(
                 "The %s %r reaches eDB's internal tables (%s); run `edb check` and drop it "
                 "unless it was created on purpose",

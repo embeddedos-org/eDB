@@ -47,7 +47,8 @@ def main() -> None:
         help="Report views and triggers that reach eDB's internal tables",
         description=(
             "List every view and trigger that reads or writes one of eDB's internal tables "
-            "(a name starting with _ or sqlite_). Exits 1 if there is any, 0 if not. "
+            "(a name starting with _ or sqlite_), or that cannot be checked. Exits 1 if "
+            "there is any, 0 if not. "
             "The database is opened read-only and nothing is changed."
         ),
     )
@@ -325,16 +326,28 @@ def _cmd_check(args: argparse.Namespace) -> None:
     if not found:
         print(f"✅ No view or trigger in {args.db} reaches eDB's internal tables.")
         return
-    for item in found:
-        # repr(), so a name holding a newline or a terminal control character
-        # is printed escaped and cannot fake or rewrite a line of this report.
+    # repr(), so a name holding a newline or a terminal control character is
+    # printed escaped and cannot fake or rewrite a line of this report.
+    reaching = [item for item in found if item.unchecked is None]
+    unchecked = [item for item in found if item.unchecked is not None]
+    for item in reaching:
         tables = ", ".join(repr(table) for table in item.tables)
         print(f"⚠️  {item.kind} {item.name!r} reaches {tables}")
-    print(
-        f"❌ {len(found)} view(s) or trigger(s) reach eDB's internal tables. A view can show "
-        "their rows (password hashes included) to anyone who may read it, and a trigger runs "
-        "on every write to its table. Drop any you did not create on purpose."
-    )
+    for item in unchecked:
+        print(f"⚠️  {item.kind} {item.name!r} could not be checked: {item.unchecked!r}")
+    if reaching:
+        print(
+            f"❌ {len(reaching)} view(s) or trigger(s) reach eDB's internal tables. A view can "
+            "show their rows (password hashes included) to anyone who may read it, and a "
+            "trigger runs on every write to its table. Drop any you did not create on purpose."
+        )
+    if unchecked:
+        # Not "nothing found": an object SQLite cannot prepare today can reach
+        # an internal table once a table it names exists (eDB#369 review).
+        print(
+            f"❌ {len(unchecked)} view(s) or trigger(s) could not be checked, so what they reach "
+            "is unknown. Fix or drop them, then run the check again."
+        )
     raise SystemExit(1)
 
 

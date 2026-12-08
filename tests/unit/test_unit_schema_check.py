@@ -122,10 +122,58 @@ def test_ordinary_views_and_triggers_are_not_reported(path):
         "CREATE TABLE log (id INTEGER)",
         "CREATE VIEW item_names AS SELECT name FROM items",
         "CREATE TRIGGER keep AFTER DELETE ON items BEGIN INSERT INTO log VALUES (old.id); END",
+        "CREATE VIEW log_view AS SELECT * FROM log",
+    )
+    assert _find(path) == []
+
+
+def test_objects_over_a_missing_user_table_are_reported_unchecked(path):
+    # What they reach is unknown until the table exists again, so they are
+    # not "nothing to report".
+    _create(
+        path,
+        "CREATE TABLE log (id INTEGER)",
+        "CREATE TRIGGER keep AFTER DELETE ON items BEGIN INSERT INTO log VALUES (old.id); END",
         "CREATE VIEW broken AS SELECT * FROM log",
         "DROP TABLE log",
     )
-    assert _find(path) == []
+    assert _find(path) == [
+        InternalReach("view", "broken", (), unchecked="no such table: main.log"),
+        InternalReach("trigger", "keep", (), unchecked="no such table: main.log"),
+    ]
+
+
+def test_objects_planted_before_the_internal_tables_exist_are_found(tmp_path):
+    # srpatcha's case from the review of #369: a file that eDB has not
+    # initialised yet. Both objects become live once eDB creates the tables,
+    # so they are reported now, not skipped.
+    path = str(tmp_path / "planted.db")
+    _create(
+        path,
+        "CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT)",
+        "CREATE VIEW staff AS SELECT username, password_hash, role FROM _edb_users",
+        "CREATE TRIGGER wipe AFTER INSERT ON items BEGIN DELETE FROM _edb_audit_log; END",
+    )
+    assert _find(path) == [
+        InternalReach("view", "staff", ("_edb_users",)),
+        InternalReach("trigger", "wipe", ("_edb_audit_log",)),
+    ]
+
+
+def test_a_failed_probe_on_a_table_with_several_triggers_marks_each_unchecked(path):
+    # The error does not say which trigger failed, so neither is blamed for
+    # reaching anything; both are reported for the operator to look at.
+    _create(
+        path,
+        "CREATE TRIGGER a AFTER INSERT ON items BEGIN DELETE FROM _edb_audit_log; END",
+        "CREATE TABLE gone (x)",
+        "CREATE TRIGGER b AFTER INSERT ON items BEGIN INSERT INTO gone VALUES (1); END",
+        "DROP TABLE gone",
+    )
+    assert _find(path) == [
+        InternalReach("trigger", "a", (), unchecked="no such table: main.gone"),
+        InternalReach("trigger", "b", (), unchecked="no such table: main.gone"),
+    ]
 
 
 def test_nothing_is_run_and_the_authorizer_is_removed(path):
@@ -168,6 +216,35 @@ def test_check_lists_each_one_and_exits_1(path, monkeypatch, capsys):
     assert "2 view(s) or trigger(s)" in out
 
 
+def test_check_exits_1_for_an_object_it_could_not_check(path, monkeypatch, capsys):
+    _create(
+        path,
+        "CREATE TABLE log (id INTEGER)",
+        "CREATE VIEW broken AS SELECT * FROM log",
+        "DROP TABLE log",
+    )
+    with pytest.raises(SystemExit) as exc:
+        _check(monkeypatch, path)
+    assert exc.value.code == 1
+    out = capsys.readouterr().out
+    assert "view 'broken' could not be checked: 'no such table: main.log'" in out
+    assert "1 view(s) or trigger(s) could not be checked" in out
+    assert "No view or trigger" not in out
+
+
+def test_check_finds_objects_planted_before_initialisation(tmp_path, monkeypatch, capsys):
+    path = str(tmp_path / "planted.db")
+    _create(
+        path,
+        "CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT)",
+        "CREATE VIEW staff AS SELECT username, password_hash, role FROM _edb_users",
+    )
+    with pytest.raises(SystemExit) as exc:
+        _check(monkeypatch, path)
+    assert exc.value.code == 1
+    assert "view 'staff' reaches '_edb_users'" in capsys.readouterr().out
+
+
 def test_check_does_not_create_a_missing_database(tmp_path, monkeypatch, capsys):
     missing = str(tmp_path / "nope.db")
     with pytest.raises(SystemExit) as exc:
@@ -207,6 +284,19 @@ def test_startup_logs_nothing_for_a_clean_database(path, caplog):
         state = AppState(EDBConfig(db_path=path, jwt_secret=SECRET))
     state.database.close()
     assert "internal tables" not in caplog.text
+
+
+def test_startup_logs_an_object_it_could_not_check(path, caplog):
+    _create(
+        path,
+        "CREATE TABLE log (id INTEGER)",
+        "CREATE VIEW broken AS SELECT * FROM log",
+        "DROP TABLE log",
+    )
+    with caplog.at_level(logging.WARNING, logger="edb.api"):
+        state = AppState(EDBConfig(db_path=path, jwt_secret=SECRET))
+    state.database.close()
+    assert "The view 'broken' could not be checked" in caplog.text
 
 
 def test_startup_survives_a_failed_check(path, caplog, monkeypatch):

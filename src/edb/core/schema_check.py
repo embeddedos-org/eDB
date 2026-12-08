@@ -13,12 +13,25 @@ Instead SQLite prepares a statement through each object -- SELECT from a view;
 INSERT, UPDATE and DELETE on a table that has triggers -- under an authorizer
 that records every table read or written and the view or trigger responsible.
 Each statement is prefixed with EXPLAIN, so it is prepared but never run.
+
+A statement SQLite cannot prepare is not taken as "nothing to report": a view
+can be created over a table that does not exist yet, and it becomes live once
+the table is created (srpatcha, review of eDB#369). If the missing table is an
+internal one, the object is reported as reaching it; any other failure is
+reported as unchecked, with SQLite's error.
 """
 
 from __future__ import annotations
 
+import re
 import sqlite3
 from dataclasses import dataclass
+
+# SQLite's error for a table a statement names that does not exist.
+_NO_SUCH_TABLE = re.compile(r"no such table: (?:main\.)?(.+)")
+# The error for an INSERT, UPDATE or DELETE on a view without an INSTEAD OF
+# trigger for it: expected when probing a view's other triggers, not a finding.
+_VIEW_NOT_MODIFIABLE = re.compile(r"cannot modify .* because it is a view")
 
 # The authorizer actions whose first argument is a table being read or written.
 _TABLE_ACTIONS = frozenset(
@@ -28,11 +41,17 @@ _TABLE_ACTIONS = frozenset(
 
 @dataclass(frozen=True)
 class InternalReach:
-    """A view or trigger, and the internal tables it reads or writes."""
+    """A view or trigger, and the internal tables it reads or writes.
+
+    ``unchecked`` is SQLite's error when a statement through the object could
+    not be prepared for a reason other than a missing internal table, so what
+    it reaches is unknown; ``tables`` is then empty.
+    """
 
     kind: str  # "view" or "trigger"
     name: str
     tables: tuple[str, ...]
+    unchecked: str | None = None
 
 
 def is_internal_table(name: str) -> bool:
@@ -74,9 +93,12 @@ def find_internal_reach(conn: sqlite3.Connection) -> list[InternalReach]:
     through other views too. A trigger is reported with the internal tables
     its body reads or writes, and with its own table if that is internal. A
     trigger whose body only reaches internal tables through a view is not
-    reported itself; the view is. A statement SQLite cannot prepare (a view
-    over a table that no longer exists, an UPDATE on a view without an INSTEAD
-    OF UPDATE trigger) is skipped, since it cannot run either.
+    reported itself; the view is. If a statement cannot be prepared because an
+    internal table does not exist yet, the object is reported as reaching it;
+    for any other failure it is reported with ``unchecked`` set. A failed
+    statement on a table with several triggers cannot be pinned on one of
+    them, so each is reported unchecked. An UPDATE or DELETE on a view that
+    has no INSTEAD OF trigger for it fails as expected and is not reported.
 
     The connection's authorizer is replaced while this runs and removed after.
 
@@ -84,8 +106,8 @@ def find_internal_reach(conn: sqlite3.Connection) -> list[InternalReach]:
         conn: A connection to the database to check; read-only is enough.
 
     Returns:
-        One InternalReach per view or trigger found, views first, each group
-        in name order. Empty if there is none.
+        One InternalReach per view or trigger found or unchecked, views
+        first, each group in name order. Empty if there is none.
 
     Example::
 
@@ -112,49 +134,78 @@ def find_internal_reach(conn: sqlite3.Connection) -> list[InternalReach]:
             seen.append((arg1, source))
         return sqlite3.SQLITE_OK
 
-    def prepare(sql: str) -> None:
-        # Names are quoted with _quote(); EXPLAIN only prepares the statement.
-        # A statement that fails to prepare cannot run either, so what the
-        # authorizer saw before the failure is dropped, not reported.
+    def prepare(sql: str) -> str | None:
+        """Prepare *sql*; return SQLite's error if it fails, else None.
+
+        Names are quoted with _quote(); EXPLAIN only prepares the statement.
+        What the authorizer saw before a failure is dropped: the failure is
+        reported instead.
+        """
         mark = len(seen)
         try:
             conn.execute(  # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query
                 "EXPLAIN " + sql
             ).fetchall()
-        except sqlite3.Error:
+        except sqlite3.Error as e:
             del seen[mark:]
+            return str(e)
+        return None
 
     found: dict[tuple[str, str], set[str]] = {}
+    unchecked: dict[tuple[str, str], str] = {}
+
+    def failed(key: tuple[str, str], error: str | None) -> None:
+        if error is None or _VIEW_NOT_MODIFIABLE.fullmatch(error):
+            return
+        missing = _NO_SUCH_TABLE.fullmatch(error)
+        if missing and is_internal_table(missing.group(1)):
+            found.setdefault(key, set()).add(missing.group(1))
+        else:
+            unchecked.setdefault(key, error)
+
     conn.set_authorizer(record)
     try:
         for view in views:
             seen.clear()
-            prepare(f"SELECT * FROM main.{_quote(view)}")
+            error = prepare(f"SELECT * FROM main.{_quote(view)}")
             reached = {table for table, _ in seen if is_internal_table(table)}
             if reached:
                 found[("view", view)] = reached
+            failed(("view", view), error)
         for table, names in triggers.items():
             seen.clear()
             columns = _columns(conn, table)
             target = f"main.{_quote(table)}"
-            prepare(f"INSERT INTO {target} DEFAULT VALUES")
-            # Every table and view has a column, so this is never empty.
+            # Every table and view has a column, so the SET list is never empty.
             assignments = ", ".join(f"{_quote(c)} = {_quote(c)}" for c in columns)
-            prepare(f"UPDATE {target} SET {assignments}")
-            prepare(f"DELETE FROM {target}")
+            errors = [
+                prepare(f"INSERT INTO {target} DEFAULT VALUES"),
+                prepare(f"UPDATE {target} SET {assignments}"),
+                prepare(f"DELETE FROM {target}"),
+            ]
+            for error in errors:
+                if len(names) == 1:
+                    failed(("trigger", names[0]), error)
+                elif error is not None and not _VIEW_NOT_MODIFIABLE.fullmatch(error):
+                    for name in names:
+                        unchecked.setdefault(("trigger", name), error)
             for name in names:
                 reached = {t for t, source in seen if source == name and is_internal_table(t)}
                 if is_internal_table(table):
                     reached.add(table)
                 if reached:
-                    found[("trigger", name)] = reached
+                    found.setdefault(("trigger", name), set()).update(reached)
     finally:
         conn.set_authorizer(None)
 
     order = {"view": 0, "trigger": 1}
-    return [
+    report = [
         InternalReach(kind=kind, name=name, tables=tuple(sorted(tables)))
-        for (kind, name), tables in sorted(
-            found.items(), key=lambda item: (order[item[0][0]], item[0][1])
-        )
+        for (kind, name), tables in found.items()
     ]
+    report += [
+        InternalReach(kind=kind, name=name, tables=(), unchecked=error)
+        for (kind, name), error in unchecked.items()
+        if (kind, name) not in found
+    ]
+    return sorted(report, key=lambda item: (order[item.kind], item.name))
