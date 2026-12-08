@@ -290,10 +290,9 @@ class RelationalStore:
         return result
 
     def _insert_many(self, table: str, rows: list[dict[str, Any]], keys: list[str]) -> QueryResult:
-        # insert_many() has checked table, rows and keys. Inside a transaction,
-        # the commit() below does nothing: the caller commits.
-        if not rows:
-            return QueryResult()
+        # insert_many() has checked table, rows and keys, and returned for an
+        # empty batch. Inside a transaction, the commit() below does nothing:
+        # the caller commits.
         cols = ", ".join(keys)
         placeholders = ", ".join(["?"] * len(keys))
         # Bind each row's values in the column order of the first row, not

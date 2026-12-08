@@ -53,14 +53,13 @@ class QueryParser:
         # A field of the wrong type (e.g. "limit": "ten") fails the query model's
         # validation; report it as a parse error like every other bad query.
         try:
+            # _resolve_type() returns one of the three types or raises, so
+            # the last branch is KV.
             if query_type == QueryType.SQL:
                 return self._parse_sql(query_dict)
-            elif query_type == QueryType.DOCUMENT:
+            if query_type == QueryType.DOCUMENT:
                 return self._parse_document(query_dict)
-            elif query_type == QueryType.KV:
-                return self._parse_kv(query_dict)
-            else:
-                raise QueryParseError(f"Unknown query type: {query_dict.get('type')}")
+            return self._parse_kv(query_dict)
         except ValidationError as e:
             raise QueryParseError(f"Invalid query fields: {e}") from e
 
