@@ -54,7 +54,7 @@ def insert_document(
 ) -> dict[str, Any]:
     """Insert a document into a collection."""
     doc = state.database.docs.insert(collection, request.data, request.doc_id)
-    state.audit.log(
+    state.log_audit(
         event_type="query",
         action="doc_insert",
         user_id=user.get("sub"),
@@ -109,7 +109,7 @@ def update_document(
     doc = state.database.docs.update(collection, doc_id, request.data, request.merge)
     if doc is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
-    state.audit.log(
+    state.log_audit(
         event_type="query",
         action="doc_update",
         user_id=user.get("sub"),
@@ -129,7 +129,7 @@ def delete_document(
     deleted = state.database.docs.delete(collection, doc_id)
     if not deleted:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
-    state.audit.log(
+    state.log_audit(
         event_type="query",
         action="doc_delete",
         user_id=user.get("sub"),

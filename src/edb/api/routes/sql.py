@@ -158,7 +158,7 @@ def _table_route_error(
     """The HTTP error for a failed table-route call: 403, audited, if refused."""
     if guard.refused is None:
         return HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(error))
-    state.audit.log(
+    state.log_audit(
         event_type="query",
         action="sql_table_refused",
         user_id=user.get("sub"),
@@ -223,7 +223,7 @@ def execute_sql(
             # open transaction, silently swallowing every later commit on it.
             state.database.engine.rollback()
             raise ValueError("Transaction control statements are not allowed via /sql/execute")
-        state.audit.log(
+        state.log_audit(
             event_type="query",
             action="sql_execute",
             user_id=user.get("sub"),
@@ -239,7 +239,7 @@ def execute_sql(
         if guard.refused is not None:
             # A refusal is worth a record more than a success: the authorizer
             # is already removed, so this write is not refused itself.
-            state.audit.log(
+            state.log_audit(
                 event_type="query",
                 action="sql_execute_refused",
                 user_id=user.get("sub"),
@@ -264,7 +264,7 @@ def create_table(
         columns = [ColumnDefinition(**col) for col in request.columns]
         schema = TableSchema(name=request.name, columns=columns)
         state.database.sql.create_table(schema)
-        state.audit.log(
+        state.log_audit(
             event_type="schema",
             action="table_created",
             user_id=user.get("sub"),
@@ -346,7 +346,7 @@ def insert_into_table(
     try:
         with _guarded(state, guard):
             result = state.database.sql.insert(table_name, request.data)
-        state.audit.log(
+        state.log_audit(
             event_type="query",
             action="sql_insert",
             user_id=user.get("sub"),
@@ -371,7 +371,7 @@ def update_table(
     try:
         with _guarded(state, guard):
             result = state.database.sql.update(table_name, request.data, request.where)
-        state.audit.log(
+        state.log_audit(
             event_type="query",
             action="sql_update",
             user_id=user.get("sub"),
@@ -396,7 +396,7 @@ def delete_from_table(
     try:
         with _guarded(state, guard):
             result = state.database.sql.delete(table_name, request.where)
-        state.audit.log(
+        state.log_audit(
             event_type="query",
             action="sql_delete",
             user_id=user.get("sub"),

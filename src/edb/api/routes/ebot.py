@@ -83,7 +83,7 @@ def ebot_query(
     sanitized_text, warnings = sanitizer.sanitize_input(request.text)
 
     if warnings:
-        state.audit.log(
+        state.log_audit(
             event_type="security",
             action="ebot_injection_attempt",
             user_id=user.get("sub"),
@@ -144,7 +144,7 @@ def ebot_query(
         # bug or an outage, and is left to become a 500.
         result = planner.execute(parsed)
         response["result"] = result.model_dump(mode="json")
-        state.audit.log(
+        state.log_audit(
             event_type="ebot",
             action="nl_query_executed",
             user_id=user.get("sub"),
