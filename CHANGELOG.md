@@ -42,7 +42,10 @@
   when keys are written or expire between pages, and every page is an index seek; an `offset` walk can
   repeat or skip a key when the store changes, and reads every skipped key again. It is not a
   snapshot: a key that expires before the walk reaches it is not returned, nor is one written behind
-  the cursor. `prefix`, `limit` and `offset` work as before and combine with `after`.
+  the cursor. `prefix`, `limit` and `offset` work as before and combine with `after`. The response
+  also has `truncated` (more keys follow this page) and `next_after` (the `after` for the next page,
+  `null` on the last), as the `kv list` query reports `truncated` (#280), so a walk ends on its last
+  page instead of asking for an empty one.
 
 ### Fixed
 

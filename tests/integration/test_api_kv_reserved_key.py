@@ -23,13 +23,13 @@ def test_put_keys_is_refused_and_stores_nothing(app_client, h, kv):
     assert resp.status_code == 409
     assert resp.json()["detail"] == "The key 'keys' is reserved: GET /kv/keys lists keys"
     assert not kv.exists("keys")
-    assert app_client.get("/kv/keys", headers=h).json() == {"keys": []}
+    assert app_client.get("/kv/keys", headers=h).json()["keys"] == []
 
 
 def test_keys_below_it_and_the_listing_still_work(app_client, h):
     assert app_client.put("/kv/keys/a", json={"value": "v"}, headers=h).status_code == 200
     assert app_client.get("/kv/keys/a", headers=h).json() == {"key": "keys/a", "value": "v"}
-    assert app_client.get("/kv/keys", headers=h).json() == {"keys": ["keys/a"]}
+    assert app_client.get("/kv/keys", headers=h).json()["keys"] == ["keys/a"]
 
 
 def test_an_entry_stored_before_can_still_be_deleted(app_client, h, kv):
