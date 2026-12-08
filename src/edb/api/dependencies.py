@@ -72,7 +72,15 @@ class AppState:
         except sqlite3.Error as e:
             logger.warning("Skipped removing expired revoked tokens at startup: %s", e)
         self.rbac = RBACManager()
-        self.audit = AuditLogger(self.database.engine, key=self.config.audit_key or None)
+        self.audit = AuditLogger(
+            self.database.engine,
+            key=self.config.audit_key or None,
+            enabled=self.config.audit_enabled,
+        )
+        if not self.config.audit_enabled:
+            logger.warning(
+                "Audit logging is disabled (EDB_AUDIT_ENABLED=false): no audit entries are written"
+            )
         self.encryption = EncryptionManager(self.config.encryption_key)
         self.validator = InputValidator()
 
