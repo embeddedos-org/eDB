@@ -1087,12 +1087,12 @@ The patterns are tried in this order, case-insensitively; the three `list`/`show
 | `list keys` | "list keys" | KV `list` (one page) |
 | `find [in] <collection> where <field> = <value>` | "find in logs where user = Alice" | document `find` with `filter: {"user": "Alice"}` |
 | `get key <key>` | "get key config:theme" | KV `get` |
-| `show`/`list`/`get`/`display`/`find` `[all] [from] <table>` | "show all users" | SQL `select` on `users` |
-| `count <name>` / `how many <name>` | "count orders" | document `count` on the collection `orders` |
+| `show`/`list`/`get`/`display`/`find` `[me] [all] [the] [from] <table>` | "show me all users" | SQL `select` on `users` |
+| `count <name>` / `how many <name>` | "count orders" | SQL `count` if `orders` is a table, otherwise document `count` on the collection `orders` |
 | `insert`/`add`/`create` `<key>=<value>, ...` `into`/`to`/`in` `<table>` | "insert name='Ada', age=36 into users" | SQL `insert` |
 | `delete`/`remove` `[from] <table> where <column> = <value>` | "delete from users where id = 3" | SQL `delete` |
 
-The table name is the first word after the verb, so "show me all users" reads the table `me`: start with the verb and the name. `count` and `how many` always count a document collection, even when the name is a SQL table. In a `find` filter a number is matched as a number (`age = 36` finds `36`, not `"36"`); in `insert` and `delete` values stay text, which SQLite stores as a number in a numeric column. There are no conditions beyond one `=`, and no sorting, limits or aggregates: for those, write the query in the dict format (Chapter 8) or SQL.
+The name is the first word after the verb that is not a filler word (`me`, `the`, `all`, `every`, `my`, `from`, `of`), so "show me all users" and "how many of the orders" both find their name. `count` and `how many` count a SQL table when the name is one (case-insensitively, so "count Users" counts the table `users`) and otherwise a document collection. `POST /ebot/query` passes the table names for this; a direct `translate()` call does not unless you pass `context={"tables": db.sql.list_tables()}`, so without it the count is always of a document collection. In a `find` filter a number is matched as a number (`age = 36` finds `36`, not `"36"`); in `insert` and `delete` values stay text, which SQLite stores as a number in a numeric column. There are no conditions beyond one `=`, and no sorting, limits or aggregates: for those, write the query in the dict format (Chapter 8) or SQL.
 
 ## 14.4 Prompt Injection Protection
 
@@ -1465,10 +1465,12 @@ There is no restore call in the library: restoring replaces the database file, s
 | `EDB_RATE_LIMIT_REQUESTS` | `100` | Requests allowed per window |
 | `EDB_RATE_LIMIT_WINDOW_SECONDS` | `60` | Length of the rate-limit window |
 | `EDB_EBOT_PROVIDER` | `rule_based` | eBot translator; only `rule_based` works (14.5) |
+| `EDB_AUDIT_ENABLED` | `true` | Write audit log entries. With `false`, the API logs a warning at startup and writes none, and `GET /admin/audit/verify` checks only the entries already there. |
+| `EDB_API_RELOAD` | `false` | Restart `edb serve` when the source changes, as `--reload` does |
 
 With several worker processes (`uvicorn --workers N`), each counts on its own, so a client can make up to the limit per worker.
 
-`EDB_AUDIT_ENABLED`, `EDB_EBOT_ENABLED`, `EDB_CREATE_ADMIN`, `EDB_API_RELOAD`, `EDB_EBOT_OPENAI_API_KEY` and `EDB_EBOT_OPENAI_MODEL` are accepted by `EDBConfig` but nothing reads them yet, so setting them has no effect: audit logging and eBot are always on, `edb serve --reload` enables reload, and `edb admin create` creates an admin.
+`EDB_EBOT_ENABLED`, `EDB_CREATE_ADMIN`, `EDB_EBOT_OPENAI_API_KEY` and `EDB_EBOT_OPENAI_MODEL` are accepted by `EDBConfig` but nothing reads them yet, so setting them has no effect: eBot is always on, and `edb admin create` creates an admin.
 
 ## 20.2 `.env` File
 
