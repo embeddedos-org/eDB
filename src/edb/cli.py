@@ -103,7 +103,9 @@ def _cmd_serve(args: argparse.Namespace) -> None:
         "edb.api.app:create_app",
         host=host,
         port=port,
-        reload=args.reload,
+        # --reload turns it on; so does EDB_API_RELOAD=true, read like the
+        # other settings above (eDB#383).
+        reload=args.reload or config.api_reload,
         factory=True,
     )
 

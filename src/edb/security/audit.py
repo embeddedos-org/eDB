@@ -63,8 +63,18 @@ def _check_page_arg(name: str, value: object, minimum: int) -> None:
 class AuditLogger:
     """Append-only audit log with hash chain verification."""
 
-    def __init__(self, engine: StorageEngine, key: str | None = None) -> None:
+    def __init__(self, engine: StorageEngine, key: str | None = None, enabled: bool = True) -> None:
+        """Open the audit log on ``engine``, creating its table if needed.
+
+        Args:
+            engine: The storage engine holding the audit table.
+            key: The secret for keyed entry hashes (EDB_AUDIT_KEY), or None.
+            enabled: False makes log() write nothing (EDB_AUDIT_ENABLED,
+                eDB#383); reading and verifying the entries already stored
+                work either way.
+        """
         self._engine = engine
+        self._enabled = enabled
         # With a key, new entries are written as version 3 (keyed); without one
         # as version 2, and a log holding version 3 entries cannot be verified.
         self._key = key.encode("utf-8") if key else None
@@ -118,7 +128,9 @@ class AuditLogger:
         details: dict[str, Any] | None = None,
         ip_address: str | None = None,
     ) -> int:
-        """Log an audit event. Returns the entry ID."""
+        """Log an audit event. Returns the entry ID, or 0 if logging is disabled."""
+        if not self._enabled:
+            return 0
         details_json = json.dumps(details) if details else None
         with self._lock:
             timestamp = datetime.now(UTC).isoformat()
