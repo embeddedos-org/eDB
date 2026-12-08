@@ -558,6 +558,40 @@ def test_a_filter_fn_that_adds_documents_does_not_extend_the_scan(store, monkeyp
     assert [d.data["i"] for d in store.find("c", filter_fn=adds_one)] == list(range(5))
 
 
+def test_a_document_that_reuses_a_deleted_newest_rowid_can_be_read(store, monkeypatch):
+    # The bound is the newest rowid when find() starts, not a snapshot:
+    # _documents has no AUTOINCREMENT, so after the newest document is
+    # deleted the next insert gets its rowid and falls inside the bound. The
+    # CHANGELOG says so; this pins it. A batch of 2 lets filter_fn run before
+    # the last rows are read.
+    for i in range(5):
+        store.insert("c", {"i": i}, doc_id=f"d{i}")
+    monkeypatch.setattr(document_module, "_FIND_BATCH", 2)
+    swapped = []
+
+    def swap_newest(data):
+        if not swapped:
+            swapped.append(True)
+            store.delete("c", "d4")
+            store.insert("c", {"i": 777}, doc_id="new")
+        return True
+
+    assert [d.data["i"] for d in store.find("c", filter_fn=swap_newest)] == [0, 1, 2, 3, 777]
+
+
+def test_a_corrupt_document_after_the_page_is_not_read(store):
+    # Rows past the end of the page are not decoded, so a corrupt one there
+    # does not raise; a page that reaches it still does (CHANGELOG, #353).
+    for i in range(8):
+        store.insert("c", {"i": i}, doc_id=f"d{i}")
+    store._e.execute("UPDATE _documents SET data = '{not json' WHERE doc_id = 'd7'")
+    store._e.commit()
+    assert [d.data["i"] for d in store.find("c", limit=3)] == [0, 1, 2]
+    # json.JSONDecodeError is a ValueError.
+    with pytest.raises(ValueError, match="Expecting property name"):
+        store.find("c", limit=10)
+
+
 @pytest.mark.parametrize("bad", [1.0, 0.5, "2", True])
 def test_find_refuses_a_limit_or_offset_that_is_not_an_int(store, bad):
     store.insert("c", {"i": 0})
