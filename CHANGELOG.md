@@ -64,6 +64,15 @@
   re-tried a run of word characters from every offset when no `=` followed it, so a 16,000-character
   insert took 1.7s of CPU and a longer one proportionally more (CodeQL `py/polynomial-redos`). The
   pairs are now read in a single pass: the same input takes 0.6ms.
+- Two `PUT /admin/users/{user_id}/activate` requests for the same user at the same time no longer
+  revoke a login made in between (#375). Each read the user, revoked its tokens and reactivated it as
+  separate steps, so both could see the user inactive; the second then revoked the tokens of a login
+  made after the first had reactivated the user, and answered `User is already active`. The
+  revocation and the reactivation are now one transaction that takes the write lock and checks the
+  user again, so the second request waits for the first, up to the 5 s busy timeout, and then finds
+  the user active and revokes nothing; a request that changes nothing (no such user, or already
+  active) is answered without the lock. If SQLite rolls the transaction back while the tokens are
+  revoked (a full disk, an I/O error), the user is not reactivated.
 - `KeyValueStore.set_many()` and `get_many()` now work inside `Database.transaction()` or a caller's
   `BEGIN`. They opened their own transaction with `BEGIN`, which raised `cannot start a transaction
   within a transaction` there and rolled back the caller's whole transaction. They now use a savepoint,

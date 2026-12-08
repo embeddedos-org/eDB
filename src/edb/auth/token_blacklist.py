@@ -88,7 +88,10 @@ class TokenBlacklist:
         marker is committed first, so the user is never without one, and a
         failure while pruning (the database locked past the busy timeout) is
         logged rather than raised: the revocation has taken effect, and the
-        next start's cleanup_expired() removes what was left.
+        next start's cleanup_expired() removes what was left. Inside a caller's
+        transaction (as PUT /admin/users/{id}/activate runs it, eDB#375) the
+        marker is committed with that transaction instead, so a caller that
+        rolls back discards the revocation too.
         """
         now = datetime.now(UTC).isoformat()
         cursor = self._engine.execute(
