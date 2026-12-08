@@ -48,6 +48,36 @@ def test_a_disabled_audit_log_with_a_key_writes_no_key_entry():
     assert _count(engine) == 0
 
 
+@pytest.mark.parametrize("stored", ["none", "unkeyed"])
+def test_a_disabled_audit_log_with_a_key_still_verifies(stored):
+    # A logger given a key writes a keyed entry, and verify_chain() reports a
+    # keyed log without one as emptied; a disabled logger writes none, so that
+    # requirement must not turn an intact log into "tampered".
+    engine = StorageEngine(":memory:")
+    if stored == "unkeyed":
+        AuditLogger(engine).log(event_type="auth", action="login")
+    audit = AuditLogger(engine, key="k" * 32, enabled=False)
+    assert audit.verify_chain()[0] is True
+
+
+def test_an_enabled_audit_log_with_a_key_still_requires_a_keyed_entry():
+    engine = StorageEngine(":memory:")
+    AuditLogger(engine).log(event_type="auth", action="login")
+    audit = AuditLogger(engine, key="k" * 32)
+    # Opening it with a key wrote the keyed entry; remove it, as an attacker would.
+    engine.execute('DELETE FROM "_edb_audit_log" WHERE hash_version = 3')
+    engine.commit()
+    valid, message = audit.verify_chain()
+    assert valid is False
+    assert "No keyed entry" in message
+
+
+@pytest.mark.parametrize("enabled", ["false", 0, None])
+def test_enabled_must_be_a_bool(enabled):
+    with pytest.raises(TypeError, match="enabled must be a bool"):
+        AuditLogger(StorageEngine(":memory:"), enabled=enabled)
+
+
 def test_the_app_honours_edb_audit_enabled(tmp_path, caplog):
     config = EDBConfig(db_path=str(tmp_path / "off.db"), jwt_secret=SECRET, audit_enabled=False)
     with caplog.at_level(logging.WARNING, logger="edb.api"):

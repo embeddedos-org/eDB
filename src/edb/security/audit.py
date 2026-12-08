@@ -71,8 +71,22 @@ class AuditLogger:
             key: The secret for keyed entry hashes (EDB_AUDIT_KEY), or None.
             enabled: False makes log() write nothing (EDB_AUDIT_ENABLED,
                 eDB#383); reading and verifying the entries already stored
-                work either way.
+                work either way. Must be a bool.
+
+        Raises:
+            TypeError: if ``enabled`` is not a bool.
+
+        Example::
+
+            audit = AuditLogger(StorageEngine(":memory:"))
+            audit.log(event_type="auth", action="login", user_id="u1")  # 1
+            AuditLogger(StorageEngine(":memory:"), enabled=False).log(
+                event_type="auth", action="login"
+            )  # 0
         """
+        if not isinstance(enabled, bool):
+            # A string such as "false" is truthy, so it would leave auditing on.
+            raise TypeError(f"enabled must be a bool, not {type(enabled).__name__}")
         self._engine = engine
         self._enabled = enabled
         # With a key, new entries are written as version 3 (keyed); without one
@@ -128,7 +142,19 @@ class AuditLogger:
         details: dict[str, Any] | None = None,
         ip_address: str | None = None,
     ) -> int:
-        """Log an audit event. Returns the entry ID, or 0 if logging is disabled."""
+        """Log an audit event.
+
+        Args:
+            event_type: The kind of event, such as "auth", "admin" or "security".
+            action: What happened, such as "login" or "user_deactivated".
+            user_id: The acting user's id, if any.
+            username: The acting user's name, if any.
+            details: Extra JSON-serializable detail, stored as JSON text.
+            ip_address: The client's address, if known.
+
+        Returns:
+            The new entry's id, or 0 when logging is disabled (nothing is written).
+        """
         if not self._enabled:
             return 0
         details_json = json.dumps(details) if details else None
@@ -254,10 +280,16 @@ class AuditLogger:
         """Verify the integrity of the audit log hash chain.
 
         Returns (is_valid, message).
+
+        With a key configured, the log must hold a keyed entry, since a logger
+        given a key writes one; a log without one was emptied or rewritten. A
+        disabled logger (EDB_AUDIT_ENABLED=false) writes none, so then that
+        requirement does not apply (eDB#383); every entry's hash and chain
+        link are still checked.
         """
         rows = self._engine.fetchall(f'SELECT * FROM "{AUDIT_TABLE}" ORDER BY id ASC')
         if not rows:
-            if self._key is not None:
+            if self._key is not None and self._enabled:
                 # A logger given a key always writes a keyed entry, so with a key
                 # configured an empty log means its entries were deleted.
                 return False, (
@@ -288,7 +320,7 @@ class AuditLogger:
 
             prev_hash = row["entry_hash"]
 
-        if self._key is not None and not keyed_seen:
+        if self._key is not None and self._enabled and not keyed_seen:
             return False, (
                 "No keyed entry (hash_version 3) although an audit key is configured: "
                 "the keyed entries were removed or rewritten"
