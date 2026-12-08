@@ -36,5 +36,12 @@ precision = 2
 # The unit job measures only the modules tests/unit/ imports (2418 of the
 # package's 2998 statements), so a unit test that imports the app changes the
 # denominator, not just the numerator; check both scopes before raising.
+# Then 97 -> 98 on 2026-12-08 (master fdfb197) with the run_all_tests.py and
+# empty-insert-value tests in tests/unit/test_unit_remaining_branches.py: the
+# unit job measures 99.81% and the full run 99.09%, leaving 1.09 points on the
+# second. What both still miss is unreachable: query/parser.py:63 (the type is
+# resolved to one of the three QueryType members first), core/relational.py:296
+# (insert_many() returns before _insert_many() for an empty batch) and the two
+# non-str branches in auth/rbac.py (Role is a StrEnum, so a role is a str).
 # Raise as coverage grows (#88); never lower.
-fail_under = 97
+fail_under = 98
