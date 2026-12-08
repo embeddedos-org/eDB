@@ -95,11 +95,6 @@ def reactivate_user(
     user: Annotated[dict[str, Any], Depends(require_permission(Permission.ADMIN_USERS))],
 ) -> dict[str, str]:
     """Reactivate a deactivated user account (admin only)."""
-    target = state.user_manager.get_by_id(user_id)
-    if target is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
-    if target.is_active:
-        return {"message": "User is already active"}
     # Deactivation does not revoke tokens; they stop working only because every
     # request re-reads is_active. Reactivating would bring back every unexpired
     # token issued before the deactivation, so they are revoked, and revoked
@@ -107,9 +102,34 @@ def reactivate_user(
     # once is_active is set the cutoff is already there. get_current_user() and
     # /auth/refresh read the account before the cutoff, so no request can see the
     # account active without the cutoff.
-    state.token_blacklist.revoke_all_for_user(user_id)
-    if not state.user_manager.reactivate_user(user_id):
-        # Reactivated by a concurrent request in the meantime.
+    #
+    # The check, the revocation and the reactivation are one transaction, and
+    # BEGIN IMMEDIATE takes the write lock before the check (eDB#375). Two
+    # requests for the same user used to both see it inactive; the second then
+    # revoked the tokens of a login made after the first had reactivated it, and
+    # answered "already active". Now the second waits for the first, up to the
+    # busy timeout, and then sees the user active and revokes nothing. The
+    # stores' own commit() does nothing inside the transaction, so their writes
+    # are committed together by the COMMIT below.
+    engine = state.database.engine
+    engine.execute("BEGIN IMMEDIATE")
+    try:
+        target = state.user_manager.get_by_id(user_id)
+        reactivated: bool | None = None
+        if target is not None:
+            reactivated = False
+            if not target.is_active:
+                state.token_blacklist.revoke_all_for_user(user_id)
+                reactivated = state.user_manager.reactivate_user(user_id)
+        engine.execute("COMMIT")
+    except BaseException:
+        # BaseException, so an interrupt does not leave the connection in the
+        # transaction (eDB#267, eDB#359).
+        engine.rollback()
+        raise
+    if reactivated is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    if not reactivated:
         return {"message": "User is already active"}
     state.audit.log(
         event_type="admin",
