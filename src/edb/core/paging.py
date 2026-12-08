@@ -8,9 +8,12 @@ each layer builds its own validated types from them.
 
 from __future__ import annotations
 
+from edb.core.limits import MAX_SQLITE_INT
+
 # Paging bounds shared by every route that takes limit/offset (eDB#216) and by
 # the query layer (eDB#280). A negative LIMIT means "no limit" to SQLite and a
 # value past its 64-bit range raises OverflowError, so both ends are bounded;
-# MAX_PAGE_LIMIT is the most rows one request returns.
+# MAX_PAGE_LIMIT is the most rows one request returns. The offset bound is the
+# one definition in limits.py (eDB#285), not a second copy of the number.
 MAX_PAGE_LIMIT = 1000
-MAX_PAGE_OFFSET = 2**63 - 1
+MAX_PAGE_OFFSET = MAX_SQLITE_INT
