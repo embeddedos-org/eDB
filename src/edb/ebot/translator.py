@@ -11,6 +11,7 @@ import sys
 from bisect import bisect_right
 from typing import Any
 
+from edb.ebot.llm_translator import LLMTranslator
 from edb.ebot.models import TranslationResult
 
 # The only raw SQL eBot ever emits ("list tables"). Internal "_" and "sqlite_"
@@ -316,8 +317,17 @@ class NLQueryTranslator:
     """Translates natural language queries into eDB query DSL."""
 
     def __init__(self, provider: str = "rule_based", **kwargs: Any) -> None:
+        """Pick the translator.
+
+        Args:
+            provider: ``"rule_based"`` (the patterns below) or ``"openai"``,
+                which hands each query to :class:`LLMTranslator` (eDB#382).
+            **kwargs: For ``"openai"``, LLMTranslator's arguments:
+                ``api_key``, and optionally ``model`` and ``base_url``.
+        """
         self._provider = provider
         self._kwargs = kwargs
+        self._llm = LLMTranslator(**kwargs) if provider == "openai" else None
 
     def translate(self, text: str, context: dict[str, Any] | None = None) -> TranslationResult:
         """Translate a natural language query to eDB query DSL."""
@@ -327,6 +337,8 @@ class NLQueryTranslator:
 
         if self._provider == "rule_based":
             return self._rule_based_translate(text, context)
+        elif self._llm is not None:
+            return self._llm.translate(text, context)
         else:
             return TranslationResult(
                 original_text=text,

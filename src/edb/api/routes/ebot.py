@@ -94,7 +94,17 @@ def ebot_query(
             detail={"message": "Query rejected", "warnings": warnings},
         )
 
-    translator = NLQueryTranslator(provider=state.config.ebot_provider)
+    config = state.config
+    if config.ebot_provider == "openai":
+        # The LLM's query is checked by validate_translation() below, like a
+        # rule-based one, before anything runs (eDB#382).
+        translator = NLQueryTranslator(
+            provider="openai",
+            api_key=config.ebot_openai_api_key,
+            model=config.ebot_openai_model,
+        )
+    else:
+        translator = NLQueryTranslator(provider=config.ebot_provider)
     # The SQL tables, so "how many <name>" counts a table as a table rather
     # than a document collection of that name (eDB#384). Only a hint for
     # translation: if they cannot be read (the database locked past the busy

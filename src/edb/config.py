@@ -14,6 +14,10 @@ from pydantic_settings import BaseSettings
 logger = logging.getLogger("edb.config")
 
 
+# The values EDB_EBOT_PROVIDER accepts (eDB#382).
+EBOT_PROVIDERS = ("rule_based", "openai")
+
+
 def _generate_random_secret(name: str) -> str:
     """Generate a cryptographically secure random secret and log a CRITICAL warning."""
     secret = secrets.token_urlsafe(48)
@@ -84,6 +88,22 @@ class EDBConfig(BaseSettings):
         if value and len(value) < 32:
             raise ValueError("audit_key (EDB_AUDIT_KEY) must be at least 32 characters")
         return value
+
+    @field_validator("ebot_provider")
+    @classmethod
+    def _known_ebot_provider(cls, value: str) -> str:
+        # Refused once, at startup: an unknown provider failed every eBot request.
+        if value not in EBOT_PROVIDERS:
+            raise ValueError(
+                f"ebot_provider (EDB_EBOT_PROVIDER) must be one of {', '.join(EBOT_PROVIDERS)}"
+            )
+        return value
+
+    @model_validator(mode="after")
+    def _openai_needs_a_key(self) -> EDBConfig:
+        if self.ebot_provider == "openai" and not self.ebot_openai_api_key:
+            raise ValueError("EDB_EBOT_PROVIDER=openai needs EDB_EBOT_OPENAI_API_KEY")
+        return self
 
     @model_validator(mode="after")
     def _ensure_secrets(self) -> EDBConfig:
