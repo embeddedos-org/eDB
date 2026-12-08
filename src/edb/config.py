@@ -5,6 +5,7 @@ Uses Pydantic Settings to load configuration from environment variables and .env
 
 from __future__ import annotations
 
+import importlib.util
 import logging
 import secrets
 
@@ -16,6 +17,11 @@ logger = logging.getLogger("edb.config")
 
 # The values EDB_EBOT_PROVIDER accepts (eDB#382).
 EBOT_PROVIDERS = ("rule_based", "openai")
+
+
+def _openai_installed() -> bool:
+    """Return whether the ``openai`` package (the ``ebot`` extra) can be imported."""
+    return importlib.util.find_spec("openai") is not None
 
 
 def _generate_random_secret(name: str) -> str:
@@ -100,9 +106,18 @@ class EDBConfig(BaseSettings):
         return value
 
     @model_validator(mode="after")
-    def _openai_needs_a_key(self) -> EDBConfig:
-        if self.ebot_provider == "openai" and not self.ebot_openai_api_key:
+    def _openai_settings_usable(self) -> EDBConfig:
+        # Each of these made every eBot request fail; refuse them once, at startup.
+        if self.ebot_provider != "openai":
+            return self
+        if not self.ebot_openai_api_key.strip():
             raise ValueError("EDB_EBOT_PROVIDER=openai needs EDB_EBOT_OPENAI_API_KEY")
+        if not self.ebot_openai_model.strip():
+            raise ValueError("EDB_EBOT_OPENAI_MODEL must not be empty")
+        if not _openai_installed():
+            raise ValueError(
+                "EDB_EBOT_PROVIDER=openai needs the openai package: pip install edb[ebot]"
+            )
         return self
 
     @model_validator(mode="after")

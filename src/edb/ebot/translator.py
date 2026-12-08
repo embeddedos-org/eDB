@@ -323,7 +323,20 @@ class NLQueryTranslator:
             provider: ``"rule_based"`` (the patterns below) or ``"openai"``,
                 which hands each query to :class:`LLMTranslator` (eDB#382).
             **kwargs: For ``"openai"``, LLMTranslator's arguments:
-                ``api_key``, and optionally ``model`` and ``base_url``.
+                ``api_key``, and optionally ``model``, ``base_url``,
+                ``timeout`` and ``max_retries``.
+
+        Returns:
+            None. The LLM client is created per query, so building the
+            translator makes no network call.
+
+        Example::
+
+            NLQueryTranslator().translate("count orders").translated_query
+            # {'type': 'document', 'action': 'count', 'collection': 'orders'}
+
+            # Needs the ebot extra and a key; each translate() asks the LLM.
+            NLQueryTranslator(provider="openai", api_key="sk-...", model="gpt-4o-mini")
         """
         self._provider = provider
         self._kwargs = kwargs

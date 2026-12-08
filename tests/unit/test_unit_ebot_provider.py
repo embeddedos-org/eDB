@@ -66,6 +66,27 @@ class TestOpenAIProvider:
         assert r.translated_query is None
         assert "invalid JSON" in r.error
 
+    def test_json_that_is_not_an_object_is_an_error_result(self, monkeypatch):
+        # It became "LLM error: 1 validation error for TranslationResult ...".
+        _fake_openai(monkeypatch, "[1, 2]")
+        r = NLQueryTranslator(provider="openai", api_key="sk-test").translate("show users")
+        assert r.translated_query is None
+        assert r.error == "LLM did not return a JSON object (got list)"
+
+    def test_the_client_has_a_short_timeout_and_one_retry(self, monkeypatch):
+        # The OpenAI client's own default waits up to 10 minutes, retrying twice.
+        _fake_openai(monkeypatch)
+        NLQueryTranslator(provider="openai", api_key="sk-test").translate("get the key k")
+        assert _Client.made[-1].kwargs["timeout"] == 30.0
+        assert _Client.made[-1].kwargs["max_retries"] == 1
+        NLQueryTranslator(
+            provider="openai", api_key="sk-test", timeout=5.0, max_retries=0
+        ).translate("get the key k")
+        assert (_Client.made[-1].kwargs["timeout"], _Client.made[-1].kwargs["max_retries"]) == (
+            5.0,
+            0,
+        )
+
     def test_rule_based_does_not_build_an_llm(self):
         assert NLQueryTranslator()._llm is None
 
@@ -75,6 +96,11 @@ class TestOpenAIProvider:
 
 
 class TestProviderSettings:
+    @pytest.fixture(autouse=True)
+    def _openai_installed(self, monkeypatch):
+        # CI installs the dev extra, not ebot; the package check has its own test.
+        monkeypatch.setattr("edb.config._openai_installed", lambda: True)
+
     def test_rule_based_is_the_default(self):
         assert EDBConfig().ebot_provider == "rule_based"
 
@@ -90,9 +116,43 @@ class TestProviderSettings:
         with pytest.raises(ValidationError, match="EDB_EBOT_OPENAI_API_KEY"):
             EDBConfig()
 
+    def test_openai_with_a_blank_key_is_refused(self, monkeypatch):
+        monkeypatch.setenv("EDB_EBOT_PROVIDER", "openai")
+        monkeypatch.setenv("EDB_EBOT_OPENAI_API_KEY", "   ")
+        with pytest.raises(ValidationError, match="EDB_EBOT_OPENAI_API_KEY"):
+            EDBConfig()
+
+    def test_openai_with_an_empty_model_is_refused(self, monkeypatch):
+        monkeypatch.setenv("EDB_EBOT_PROVIDER", "openai")
+        monkeypatch.setenv("EDB_EBOT_OPENAI_API_KEY", "sk-test")
+        monkeypatch.setenv("EDB_EBOT_OPENAI_MODEL", " ")
+        with pytest.raises(ValidationError, match="EDB_EBOT_OPENAI_MODEL"):
+            EDBConfig()
+
+    def test_openai_without_the_package_is_refused(self, monkeypatch):
+        # Every request answered "OpenAI package not installed".
+        monkeypatch.setattr("edb.config._openai_installed", lambda: False)
+        monkeypatch.setenv("EDB_EBOT_PROVIDER", "openai")
+        monkeypatch.setenv("EDB_EBOT_OPENAI_API_KEY", "sk-test")
+        with pytest.raises(ValidationError, match=r"pip install edb\[ebot\]"):
+            EDBConfig()
+
+    def test_rule_based_needs_no_package(self, monkeypatch):
+        monkeypatch.setattr("edb.config._openai_installed", lambda: False)
+        assert EDBConfig().ebot_provider == "rule_based"
+
     def test_openai_with_a_key_is_accepted(self, monkeypatch):
         monkeypatch.setenv("EDB_EBOT_PROVIDER", "openai")
         monkeypatch.setenv("EDB_EBOT_OPENAI_API_KEY", "sk-test")
         monkeypatch.setenv("EDB_EBOT_OPENAI_MODEL", "gpt-4o-mini")
         config = EDBConfig()
         assert (config.ebot_provider, config.ebot_openai_model) == ("openai", "gpt-4o-mini")
+
+
+def test_the_package_check_finds_an_importable_module(monkeypatch):
+    from edb import config as config_module
+
+    monkeypatch.setattr(config_module.importlib.util, "find_spec", lambda name: None)
+    assert config_module._openai_installed() is False
+    monkeypatch.setattr(config_module.importlib.util, "find_spec", lambda name: object())
+    assert config_module._openai_installed() is True

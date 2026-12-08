@@ -75,9 +75,13 @@
   extra), using `EDB_EBOT_OPENAI_API_KEY` and `EDB_EBOT_OPENAI_MODEL`. Before, nothing built the LLM
   translator, the two settings were never read, and every `POST /ebot/query` answered "Provider
   'openai' not available". The LLM's query goes through the same checks as a rule-based one
-  (permissions, no internal tables, no raw SQL but the table list) before it runs. Startup now
-  refuses an `EDB_EBOT_PROVIDER` other than `rule_based` or `openai`, and `openai` without
-  `EDB_EBOT_OPENAI_API_KEY`, instead of failing each request. (eDB#382)
+  (permissions, no internal tables, no raw SQL but the table list) before it runs; an `action`
+  that is not a string, which made that check raise a 500, is refused, and so is an LLM answer that
+  is not a JSON object. Each LLM call waits at most 30 seconds, with one retry (`LLMTranslator`'s
+  `timeout` and `max_retries`); the client's default was 10 minutes. Startup now refuses an
+  `EDB_EBOT_PROVIDER` other than `rule_based` or `openai`, and `openai` without a non-blank
+  `EDB_EBOT_OPENAI_API_KEY`, with an empty `EDB_EBOT_OPENAI_MODEL`, or without the `openai`
+  package, instead of failing each request. (eDB#382)
 - Two `PUT /admin/users/{user_id}/activate` requests for the same user at the same time no longer
   revoke a login made in between (#375). Each read the user, revoked its tokens and reactivated it as
   separate steps, so both could see the user inactive; the second then revoked the tokens of a login
@@ -120,8 +124,8 @@
   turn reload on. With `EDB_AUDIT_ENABLED=false`, `AuditLogger.log()` now writes nothing and returns
   0 (`AuditLogger(..., enabled=False)`), and the API logs a warning at startup; the entries already
   stored can still be read and verified. Auditing stays on by default. `edb serve` reloads with
-  `--reload` or with `EDB_API_RELOAD=true`. `EDB_EBOT_ENABLED`, `EDB_CREATE_ADMIN` and the two
-  `EDB_EBOT_OPENAI_*` settings still have no effect (#382, #383).
+  `--reload` or with `EDB_API_RELOAD=true`. `EDB_EBOT_ENABLED` and `EDB_CREATE_ADMIN` still have no
+  effect (#383).
 - `DocumentStore.update()` reads and writes the document in one transaction, so two updates of the
   same document at the same time no longer lose one of them. Both merges reported success, but the
   second write was based on the version before the first, so `PUT /docs/{collection}/{doc_id}` with

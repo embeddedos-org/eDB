@@ -68,4 +68,24 @@ def test_raw_sql_from_the_llm_is_refused(app_client, h, llm):
     llm.answer = '{"type": "sql", "action": "raw", "raw_sql": "DROP TABLE users"}'
     body = app_client.post("/ebot/query", json={"text": "tidy up"}, headers=h).json()
     assert body["success"] is False
-    assert "result" not in body
+    assert body["error"] == "Raw SQL is not allowed via eBot; use POST /sql/execute"
+    assert "result" not in body  # refused before the query engine ran
+
+
+def test_an_action_that_is_not_a_string_is_refused(app_client, h, llm):
+    # A list action made the permission lookup raise TypeError: a 500.
+    llm.answer = '{"type": "kv", "action": ["get"], "key": "k"}'
+    resp = app_client.post("/ebot/query", json={"text": "get k"}, headers=h)
+    assert resp.status_code == 200
+    assert resp.json()["error"] == "Invalid query action: ['get']"
+
+
+def test_json_that_is_not_an_object_is_refused(app_client, h, llm):
+    llm.answer = '"select everything"'
+    resp = app_client.post("/ebot/query", json={"text": "everything"}, headers=h)
+    assert resp.status_code == 200
+    assert resp.json() == {
+        "success": False,
+        "original_text": "everything",
+        "error": "LLM did not return a JSON object (got str)",
+    }
