@@ -27,12 +27,25 @@ def numbers(app_client, h):
 
 @pytest.mark.parametrize("path", ROUTES)
 @pytest.mark.parametrize("field", ["limit", "offset"])
-@pytest.mark.parametrize("text", ["1.0", "5.", "1e2", "0x10", " 5", "five"])
+@pytest.mark.parametrize("text", ["1.0", "5.", "1e2", "0x10", " 5", "5 ", "5\n", "1_0", "five", ""])
 def test_text_that_is_not_a_whole_number_is_refused(app_client, h, numbers, path, field, text):
     resp = app_client.get(path, params={field: text}, headers=h)
     assert resp.status_code == 422, resp.text
     [error] = resp.json()["detail"]
     assert error["loc"] == ["query", field]
+    # One error type for all of them, including those master refused already
+    # with int_parsing ("5.", "1e2", "0x10", "five", "").
+    assert error["type"] == "value_error"
+    assert error["msg"] == "Value error, must be a whole number"
+
+
+@pytest.mark.parametrize("path", ROUTES)
+@pytest.mark.parametrize("text", ["+5", "05", "5"])
+def test_a_whole_number_with_a_plus_sign_or_leading_zero_is_accepted(
+    app_client, h, numbers, path, text
+):
+    # "+5" is an unambiguous integer and master accepted it.
+    assert app_client.get(path, params={"limit": text}, headers=h).status_code == 200
 
 
 @pytest.mark.parametrize("path", ROUTES)

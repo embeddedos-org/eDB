@@ -374,9 +374,12 @@
   skipped one (#299). Query strings are unchanged: `GET` routes still read `?limit=2`.
 - **Behavior change: the paged GET routes refuse a `limit` or `offset` that is not a whole number**
   (#302). `GET /sql/tables/{table_name}`, `GET /kv/keys`, `GET /admin/audit` and `GET /graph/nodes`
-  read `?limit=1.0` as 1 and `?offset= 5` (with a space) as 5; both are now refused with 422, as the
-  JSON bodies refuse `1.0` (#299). A whole number, with an optional minus sign, is accepted as before,
-  and a negative one still gets the range error.
+  read `?limit=1.0` as 1, `?limit=1_0` as 10 and `?offset= 5` (with a space before or after) as 5;
+  these are now refused with 422, as the JSON bodies refuse `1.0` (#299). A whole number, with an
+  optional `+` or `-` sign or leading zeros, is accepted as before, and a negative one still gets the
+  range error. Every refused value now gets the error type `value_error` ("must be a whole number"),
+  including `5.`, `1e2`, `0x10`, words and an empty value, which were already refused with
+  `int_parsing`.
 - **Behavior change: `GET /kv/keys` returns one page of keys.** It takes `limit` (1 to 1000, default
   100) and `offset`, like the other GET routes, and returns keys in key order; it returned every key
   in one response and ignored both. A client that read every key in one call must now page with an

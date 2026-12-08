@@ -20,7 +20,7 @@ FiniteJSON = Annotated[Any, AfterValidator(check_json_value)]
 # a bare FiniteJSON value before being rejected.
 FiniteJSONObject = Annotated[dict[str, Any], AfterValidator(check_json_value)]
 
-_WHOLE_NUMBER = re.compile(r"-?[0-9]+")
+_WHOLE_NUMBER = re.compile(r"[-+]?[0-9]+")
 
 
 def _whole_number_text(value: Any) -> Any:
@@ -29,8 +29,9 @@ def _whole_number_text(value: Any) -> Any:
     A query string is always text, and pydantic reads "1.0" (or "5.", "1e2") as
     an int, so ?limit=1.0 meant limit=1 (eDB#302). strict=True, which the JSON
     bodies use (eDB#299), would refuse ?limit=5 too, so the text itself is
-    checked here: an optional minus sign and digits. A minus is allowed so a
-    negative value still gets the range error below. Anything that is not text
+    checked here: an optional sign and digits. A minus is allowed so a
+    negative value still gets the range error below, and a plus because +5 is
+    as plain an integer as 5. Anything that is not text
     is passed on unchanged, so model fields and defaults are not affected.
     """
     if isinstance(value, str) and not _WHOLE_NUMBER.fullmatch(value):
