@@ -1061,14 +1061,20 @@ result = translator.translate("find in logs where user = Alice")
 result.translated_query  # {'type': 'document', 'action': 'find', 'collection': 'logs', 'filter': {'user': 'Alice'}}
 result.confidence        # 0.6
 
-# Run it with the query engine
+# Check it as POST /ebot/query does, then run it with the query engine
+from edb.ebot.sanitizer import PromptSanitizer
+
+checked = PromptSanitizer().validate_translation(result, user_role="read_only")
+checked.error  # None: a read-only user may run this find
 db.docs.insert("logs", {"event": "login", "user": "Alice"})
-answer = QueryPlanner(db).execute(QueryParser().parse(result.translated_query))
+answer = QueryPlanner(db).execute(QueryParser().parse(checked.translated_query))
 answer.data[0]["data"]  # {'event': 'login', 'user': 'Alice'}
 
 # Text it does not recognise is an error, not a guess
 translator.translate("What are the top 5 most expensive items?").translated_query  # None
 ```
+
+`validate_translation()` applies the checks the route applies before running a translated query: the role's permission for the action, no raw SQL other than "list tables", and no eDB-internal or invalid names. The query engine itself checks none of these, so run text from users, or from an LLM (14.5), through it first.
 
 ## 14.3 Supported Query Patterns
 
@@ -1083,8 +1089,8 @@ The patterns are tried in this order, case-insensitively; the three `list`/`show
 | `get key <key>` | "get key config:theme" | KV `get` |
 | `show`/`list`/`get`/`display`/`find` `[all] [from] <table>` | "show all users" | SQL `select` on `users` |
 | `count <name>` / `how many <name>` | "count orders" | document `count` on the collection `orders` |
-| `insert`/`add`/`create` `<key>=<value>, ... into <table>` | "insert name='Ada', age=36 into users" | SQL `insert` |
-| `delete [from] <table> where <column> = <value>` | "delete from users where id = 3" | SQL `delete` |
+| `insert`/`add`/`create` `<key>=<value>, ...` `into`/`to`/`in` `<table>` | "insert name='Ada', age=36 into users" | SQL `insert` |
+| `delete`/`remove` `[from] <table> where <column> = <value>` | "delete from users where id = 3" | SQL `delete` |
 
 The table name is the first word after the verb, so "show me all users" reads the table `me`: start with the verb and the name. `count` and `how many` always count a document collection, even when the name is a SQL table. In a `find` filter a number is matched as a number (`age = 36` finds `36`, not `"36"`); in `insert` and `delete` values stay text, which SQLite stores as a number in a numeric column. There are no conditions beyond one `=`, and no sorting, limits or aggregates: for those, write the query in the dict format (Chapter 8) or SQL.
 
@@ -1108,10 +1114,15 @@ The translated query is checked again before it runs: a read-only user cannot ru
 `edb.ebot.llm_translator.LLMTranslator` translates with an OpenAI-compatible model instead of rules, into the same dict format. It needs the `ebot` extra (`pip install -e ".[ebot]"`, which installs `openai`) and an API key, and takes `model` (default `gpt-3.5-turbo`) and an optional `base_url` for another compatible server:
 
 ```python
-from edb.ebot.llm_translator import LLMTranslator
+import os
 
-translator = LLMTranslator(api_key="sk-...", model="gpt-4o-mini")
+from edb.ebot.llm_translator import LLMTranslator
+from edb.ebot.sanitizer import PromptSanitizer
+
+translator = LLMTranslator(api_key=os.environ["OPENAI_API_KEY"], model="gpt-4o-mini")
 result = translator.translate("find in logs where user = Alice")
+# A model can produce any query, writes included: check it before running it
+result = PromptSanitizer().validate_translation(result, user_role="read_only")
 ```
 
 It is a separate class: `POST /ebot/query` uses `NLQueryTranslator`, which accepts only `provider="rule_based"`. The configuration offers `EDB_EBOT_PROVIDER=openai` (with `EDB_EBOT_OPENAI_API_KEY` and `EDB_EBOT_OPENAI_MODEL`), but setting it makes every eBot request fail with `Provider 'openai' not available. Use 'rule_based'.`; leave it at `rule_based`. To use the LLM, call `LLMTranslator` yourself and run the query it returns with the query engine.
@@ -1391,25 +1402,23 @@ const users = await client.query('SELECT * FROM users');
 ## 19.1 CLI Backup
 
 ```bash
-# Create backup
-edb backup --output backup_2026-04-25.db
-
-# Create compressed backup
-edb backup --output backup.db.gz --compress
+# Create a backup of edb_data.db (or --db PATH)
+edb backup --dest backup_2026-04-25.db
 
 # Backup with timestamp
-edb backup --output "backup_$(date +%Y%m%d_%H%M%S).db"
+edb backup --db my_data.db --dest "backup_$(date +%Y%m%d_%H%M%S).db"
 ```
+
+There is no compression option; compress the backup file afterwards if needed.
 
 ## 19.2 CLI Restore
 
 ```bash
-# Restore from backup
-edb restore --input backup_2026-04-25.db
-
-# Restore with confirmation
-edb restore --input backup.db --confirm
+# Restore edb_data.db (or --db PATH) from a backup
+edb restore --source backup_2026-04-25.db --db my_data.db
 ```
+
+Run it while nothing has the database open. It checks the backup first and replaces the database only if it is a usable eDB file, then removes the old `-wal` and `-shm` files. If it is interrupted after replacing the file but before removing them, run it again: SQLite would otherwise replay the old `-wal` onto the restored file.
 
 ## 19.3 Programmatic Backup
 
@@ -1452,10 +1461,12 @@ There is no restore call in the library: restoring replaces the database file, s
 | `EDB_AUDIT_KEY` | (unset) | Secret key for the audit log's keyed hash; at least 32 characters if set. Without it, entries are hashed without a secret. |
 | `EDB_CORS_ORIGINS` | `http://localhost:3000` | Allowed CORS origins |
 | `EDB_LOG_LEVEL` | `INFO` | Logging level |
-| `EDB_RATE_LIMIT_ENABLED` | `true` | Rate-limit API requests per client |
+| `EDB_RATE_LIMIT_ENABLED` | `true` | Rate-limit API requests per client IP, counted in each server process's memory |
 | `EDB_RATE_LIMIT_REQUESTS` | `100` | Requests allowed per window |
 | `EDB_RATE_LIMIT_WINDOW_SECONDS` | `60` | Length of the rate-limit window |
 | `EDB_EBOT_PROVIDER` | `rule_based` | eBot translator; only `rule_based` works (14.5) |
+
+With several worker processes (`uvicorn --workers N`), each counts on its own, so a client can make up to the limit per worker.
 
 `EDB_AUDIT_ENABLED`, `EDB_EBOT_ENABLED`, `EDB_CREATE_ADMIN`, `EDB_API_RELOAD`, `EDB_EBOT_OPENAI_API_KEY` and `EDB_EBOT_OPENAI_MODEL` are accepted by `EDBConfig` but nothing reads them yet, so setting them has no effect: audit logging and eBot are always on, `edb serve --reload` enables reload, and `edb admin create` creates an admin.
 
@@ -1480,7 +1491,7 @@ config.db_path   # 'edb_data.db' unless EDB_DB_PATH is set
 config.api_port  # 8000 unless EDB_API_PORT is set
 ```
 
-With `EDB_JWT_SECRET` or `EDB_ENCRYPTION_KEY` unset, `EDBConfig()` prints a warning and generates a random value for this process only, so tokens and anything encrypted with it do not survive a restart.
+For each of `EDB_JWT_SECRET` and `EDB_ENCRYPTION_KEY` that is unset, `EDBConfig()` prints a warning and generates a random value for this process only: without a JWT secret, tokens do not survive a restart; without an encryption key, anything encrypted with it cannot be decrypted after one. With several worker processes, each generates its own, so a token from one worker is refused by another: set both to the same fixed values for every worker.
 
 ## 20.4 pyproject.toml
 
@@ -1574,7 +1585,7 @@ export EDB_ENCRYPTION_KEY=$(openssl rand -base64 32)
 sqlite3.OperationalError: database is locked
 ```
 
-**Solution**: SQLite allows one writer at a time. A file database already uses WAL, so readers never wait for a writer; a write waits for the current one to finish, up to the 5 s busy timeout, and raises this error only if it is still held then. Look for a long write transaction (a `Database.transaction()` block doing slow work, another process holding the file, or a `sqlite3` shell left inside `BEGIN`), keep transactions short, and retry the failed write.
+**Solution**: SQLite allows one writer at a time. A file database already uses WAL, so readers never wait for a writer; a write waits for the current one to finish, up to the 5 s busy timeout, and raises this error only if it is still held then. Look for a long write transaction (a `Database.transaction()` block doing slow work, another process holding the file, or a `sqlite3` shell left inside `BEGIN`), and keep transactions short. Inside a `Database.transaction()`, which reads before it writes, the error can also mean another connection wrote since this transaction's first read: SQLite then refuses at once, and retrying the write cannot succeed. Roll back and retry the whole transaction.
 
 ### Table not found
 
