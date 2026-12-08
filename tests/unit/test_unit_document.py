@@ -567,7 +567,7 @@ def test_a_document_that_reuses_a_deleted_newest_rowid_can_be_read(store, monkey
     for i in range(5):
         store.insert("c", {"i": i}, doc_id=f"d{i}")
     monkeypatch.setattr(document_module, "_FIND_BATCH", 2)
-    swapped = []
+    swapped: list[bool] = []
 
     def swap_newest(data):
         if not swapped:
