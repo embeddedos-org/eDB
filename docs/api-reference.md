@@ -253,19 +253,20 @@ Natural language query.
 
 With `"execute": false` the response stops after `explanation`: the query is translated and checked, not run.
 
-**Status codes:** check the status code as well as `result.success`.
+**Status codes:** check the status code, and `result.success` when the body has a `result` (a request with `"execute": false`, or one refused before it ran, has none).
 
 | Status | When | Body |
 |---|---|---|
 | 200 | Translated and, if `execute` is true, the query ran | as above |
 | 200 | The text could not be translated, or the query uses something the caller may not (an internal `_` table, raw SQL other than "list tables", an action the role lacks) | `{"success": false, "original_text": ..., "error": ...}`; nothing ran |
-| 400 | The store refused the query (for example `no such table: nosuch`) | as above, with `result.success: false` and `result.error`. The top-level `success` stays `true`: the text was translated |
-| 400 | The text looks like a prompt injection | `{"detail": {"message": "Query rejected", "warnings": [...]}}` |
+| 400 | The query engine refused or failed the query (for example `no such table: nosuch`) | as above, with `result.success: false` and `result.error`. The top-level `success` stays `true`: the text was translated |
+| 400 | The text looks like a prompt injection or SQL injection | `{"detail": {"message": "Query rejected", "warnings": [...]}}`, for example `"Potential SQL injection in natural language query"` |
 | 422 | The request body is invalid | FastAPI's validation error, `{"detail": [...]}` |
-| 422 | The query parser refused the translated query | as above, with `result.success: false` |
+| 422 | The query parser refused the translated query | the top-level fields as above, with `"result": {"success": false, "error": ...}` and nothing else in `result` |
 | 401 | No token or a bad token | `{"detail": "Missing authentication token"}`, or another `detail` message |
+| 403 | The role lacks the `ebot:query` permission (all three built-in roles have it) | `{"detail": ...}` |
 
-Anything unexpected is a 500.
+An error outside the query engine is a 500; the query engine reports its own errors as the 400 above.
 
 **Document find:** `find <collection> where <key>=<value>`
 
