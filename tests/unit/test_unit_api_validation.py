@@ -105,3 +105,20 @@ def test_rejects_a_dict_key_that_is_not_a_string(value):
 def test_accepts_string_keys_at_any_depth():
     value = {"a": {"b": [{"c": 1}]}}
     assert check_json_value(value) is value
+
+
+# ── PageLimit / PageOffset refuse non-whole-number text (eDB#302) ─────────
+
+
+def test_page_types_refuse_text_that_is_not_a_whole_number():
+    from pydantic import TypeAdapter, ValidationError
+
+    from edb.api.validation import PageLimit, PageOffset
+
+    for page_type in (PageLimit, PageOffset):
+        adapter = TypeAdapter(page_type)
+        assert adapter.validate_python("5") == 5
+        assert adapter.validate_python(5) == 5  # model fields and defaults
+        for text in ("1.0", "1e2", "5."):
+            with pytest.raises(ValidationError, match="must be a whole number"):
+                adapter.validate_python(text)
