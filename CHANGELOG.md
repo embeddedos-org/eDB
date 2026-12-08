@@ -408,6 +408,16 @@
   otherwise `ValueError`, or `TypeError` for a value that is not an `int`) and now always returns
   keys in key order; without `limit` it still returns every key. This changes the response of a
   published route, a breaking change under Semantic Versioning.
+- **Behavior change: `POST /ebot/query` answers a failed query with an error status** (#349). When
+  the translated query failed to parse or to run, the route answered 200 with the failure only in
+  `result.success` and `result.error`, so a client checking the status code saw success. It now
+  answers 422 if the query parser refuses the translated query and 400 if the store refuses it (a
+  missing table, a value it cannot take), with the same body; an unexpected error is no longer
+  caught, so it is a 500 and its message no longer reaches the client (it was returned in
+  `result.error`). A query that runs is still 200, and so are the earlier refusals (text eBot
+  cannot translate, a name or action the role may not use), which report `success: false`. The
+  top-level `success` says the text was translated and `result.success` whether it ran, so a 400 or
+  422 can carry `success: true` at the top; the published schema declares both 422 shapes.
 - **Behavior change: the `kv list` query returns one page of keys.** `POST /ebot/query` "list keys",
   like a `{"type": "kv", "action": "list"}` query run through `QueryPlanner`, returns at most 100 keys,
   in key order; it returned every key in one response (#280). The result's `metadata` gives the page's

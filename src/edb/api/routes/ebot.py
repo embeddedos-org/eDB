@@ -7,6 +7,7 @@ import sqlite3
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from edb.api.dependencies import (
@@ -17,7 +18,7 @@ from edb.api.dependencies import (
 from edb.auth.models import Permission
 from edb.ebot.sanitizer import PromptSanitizer
 from edb.ebot.translator import NLQueryTranslator
-from edb.query.parser import QueryParser
+from edb.query.parser import QueryParseError, QueryParser
 from edb.query.planner import QueryPlanner
 
 router = APIRouter()
@@ -29,13 +30,55 @@ class EbotQueryRequest(BaseModel):
     execute: bool = True
 
 
-@router.post("/query")
+# The route returns a dict or a JSONResponse, so FastAPI cannot infer the
+# response schema (response_model=None); it is declared here instead.
+_EBOT_SCHEMA = {"type": "object", "additionalProperties": True}
+_EBOT_BODY = {"application/json": {"schema": _EBOT_SCHEMA}}
+# A 422 is either FastAPI's validation error (a bad request body) or the eBot
+# body (the parser refused the translated query), so both shapes are declared.
+_EBOT_422_BODY = {
+    "application/json": {
+        "schema": {"anyOf": [{"$ref": "#/components/schemas/HTTPValidationError"}, _EBOT_SCHEMA]}
+    }
+}
+
+
+@router.post(
+    "/query",
+    response_model=None,
+    responses={
+        200: {
+            "description": "Translated; if executed, the query succeeded",
+            "content": _EBOT_BODY,
+        },
+        400: {
+            "description": "The store refused the translated query; same body, with "
+            "result.success false and result.error. The top-level success is still true: "
+            "it says the text was translated, and result.success says whether it ran",
+            "content": _EBOT_BODY,
+        },
+        422: {
+            "description": "The request body is invalid (FastAPI's validation error), or the "
+            "query parser refused the translated query (the eBot body, with result.success "
+            "false; the top-level success says the text was translated)",
+            "content": _EBOT_422_BODY,
+        },
+    },
+)
 def ebot_query(
     request: EbotQueryRequest,
     state: Annotated[AppState, Depends(get_app_state)],
     user: Annotated[dict[str, Any], Depends(require_permission(Permission.EBOT_QUERY))],
-) -> dict[str, Any]:
-    """Execute a natural language query via ebot."""
+) -> dict[str, Any] | JSONResponse:
+    """Execute a natural language query via ebot.
+
+    A translated query that fails is answered with an error status and the
+    same body, its ``result`` saying ``success: false`` (eDB#349): 422 if the
+    query parser refuses it, 400 if the store does. Anything unexpected is
+    not caught, so it is a 500. Each used to be a 200. The top-level
+    ``success`` reports the translation and ``result.success`` the execution,
+    so an error response can carry ``success: true`` at the top.
+    """
     sanitizer = PromptSanitizer()
     sanitized_text, warnings = sanitizer.sanitize_input(request.text)
 
@@ -93,18 +136,24 @@ def ebot_query(
         planner = QueryPlanner(state.database)
         try:
             parsed = parser.parse(translation.translated_query)
-            result = planner.execute(parsed)
-            response["result"] = result.model_dump(mode="json")
-            state.audit.log(
-                event_type="ebot",
-                action="nl_query_executed",
-                user_id=user.get("sub"),
-                details={
-                    "text": sanitized_text[:100],
-                    "query_type": translation.translated_query.get("type"),
-                },
-            )
-        except Exception as e:
+        except QueryParseError as e:
             response["result"] = {"success": False, "error": str(e)}
+            return JSONResponse(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, content=response)
+        # The planner reports a store's refusal (a missing table, a bad value)
+        # as success=False rather than raising; anything it does raise is a
+        # bug or an outage, and is left to become a 500.
+        result = planner.execute(parsed)
+        response["result"] = result.model_dump(mode="json")
+        state.audit.log(
+            event_type="ebot",
+            action="nl_query_executed",
+            user_id=user.get("sub"),
+            details={
+                "text": sanitized_text[:100],
+                "query_type": translation.translated_query.get("type"),
+            },
+        )
+        if not result.success:
+            return JSONResponse(status_code=status.HTTP_400_BAD_REQUEST, content=response)
 
     return response
