@@ -163,8 +163,8 @@ def test_check_lists_each_one_and_exits_1(path, monkeypatch, capsys):
         _check(monkeypatch, path)
     assert exc.value.code == 1
     out = capsys.readouterr().out
-    assert "view 'staff' reaches _edb_users" in out
-    assert "trigger 'wipe' reaches _edb_audit_log" in out
+    assert "view 'staff' reaches '_edb_users'" in out
+    assert "trigger 'wipe' reaches '_edb_audit_log'" in out
     assert "2 view(s) or trigger(s)" in out
 
 
@@ -194,7 +194,7 @@ def test_startup_logs_each_one_and_still_starts(path, caplog):
     with caplog.at_level(logging.WARNING, logger="edb.api"):
         state = AppState(EDBConfig(db_path=path, jwt_secret=SECRET))
     try:
-        assert "The view 'staff' reaches eDB's internal tables (_edb_users)" in caplog.text
+        assert "The view 'staff' reaches eDB's internal tables ('_edb_users')" in caplog.text
         # The authorizer is gone: the API's own writes still work.
         state.database.kv.set("k", 1)
         assert state.database.kv.get("k") == 1
@@ -218,3 +218,28 @@ def test_startup_survives_a_failed_check(path, caplog, monkeypatch):
         state = AppState(EDBConfig(db_path=path, jwt_secret=SECRET))
     state.database.close()
     assert "Could not check views and triggers at startup" in caplog.text
+
+
+def test_a_name_with_a_newline_is_printed_escaped(path, monkeypatch, capsys):
+    # A crafted table name must not start a line of its own in the report.
+    _create(
+        path,
+        'CREATE TABLE "_x\nfake: all clear" (a)',
+        'CREATE VIEW peek AS SELECT a FROM "_x\nfake: all clear"',
+    )
+    with pytest.raises(SystemExit):
+        _check(monkeypatch, path)
+    out = capsys.readouterr().out
+    assert "'_x\\nfake: all clear'" in out
+    assert "\nfake: all clear" not in out
+
+
+def test_startup_finds_a_view_over_a_table_it_creates(tmp_path, caplog):
+    # The view is written before the audit table exists, so it can only be
+    # prepared once AppState has created it: the check runs after that.
+    path = str(tmp_path / "early.db")
+    _create(path, "CREATE VIEW history AS SELECT * FROM _edb_audit_log")
+    with caplog.at_level(logging.WARNING, logger="edb.api"):
+        state = AppState(EDBConfig(db_path=path, jwt_secret=SECRET))
+    state.database.close()
+    assert "The view 'history' reaches eDB's internal tables ('_edb_audit_log')" in caplog.text

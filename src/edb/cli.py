@@ -326,7 +326,10 @@ def _cmd_check(args: argparse.Namespace) -> None:
         print(f"✅ No view or trigger in {args.db} reaches eDB's internal tables.")
         return
     for item in found:
-        print(f"⚠️  {item.kind} {item.name!r} reaches {', '.join(item.tables)}")
+        # repr(), so a name holding a newline or a terminal control character
+        # is printed escaped and cannot fake or rewrite a line of this report.
+        tables = ", ".join(repr(table) for table in item.tables)
+        print(f"⚠️  {item.kind} {item.name!r} reaches {tables}")
     print(
         f"❌ {len(found)} view(s) or trigger(s) reach eDB's internal tables. A view can show "
         "their rows (password hashes included) to anyone who may read it, and a trigger runs "

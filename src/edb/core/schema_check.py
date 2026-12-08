@@ -18,7 +18,6 @@ Each statement is prefixed with EXPLAIN, so it is prepared but never run.
 from __future__ import annotations
 
 import sqlite3
-from contextlib import suppress
 from dataclasses import dataclass
 
 # The authorizer actions whose first argument is a table being read or written.
@@ -40,6 +39,19 @@ def is_internal_table(name: str) -> bool:
     """True for eDB's tables (a leading "_") and SQLite's ("sqlite_...").
 
     The same rule as the SQL routes use to refuse internal tables (eDB#328).
+
+    Args:
+        name: A table or view name, as SQLite stores it.
+
+    Returns:
+        True if the name starts with "_", or with "sqlite_" in any case.
+
+    Example::
+
+        >>> is_internal_table("_edb_users"), is_internal_table("SQLITE_sequence")
+        (True, True)
+        >>> is_internal_table("items")
+        False
     """
     return name.startswith("_") or name.lower().startswith("sqlite_")
 
@@ -102,10 +114,15 @@ def find_internal_reach(conn: sqlite3.Connection) -> list[InternalReach]:
 
     def prepare(sql: str) -> None:
         # Names are quoted with _quote(); EXPLAIN only prepares the statement.
-        with suppress(sqlite3.Error):
+        # A statement that fails to prepare cannot run either, so what the
+        # authorizer saw before the failure is dropped, not reported.
+        mark = len(seen)
+        try:
             conn.execute(  # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query
                 "EXPLAIN " + sql
             ).fetchall()
+        except sqlite3.Error:
+            del seen[mark:]
 
     found: dict[tuple[str, str], set[str]] = {}
     conn.set_authorizer(record)
