@@ -610,7 +610,7 @@ result.data     # {"table_created": "products"}
 
 | `type` (aliases) | Actions | Required fields |
 |---|---|---|
-| `sql` (`relational`) | `select`, `insert`, `update`, `delete`, `raw`, `create_table`, `drop_table` | `table`, except for `raw`, which takes `raw_sql` and optional `params` |
+| `sql` (`relational`) | `select`, `insert`, `update`, `delete`, `count`, `raw`, `create_table`, `drop_table` | `table`, except for `raw`, which takes `raw_sql` and optional `params` |
 | `document` (`doc`, `nosql`) | `find`, `find_by_id`, `insert`, `update`, `delete`, `count`, `list_collections` | `collection`, except for `list_collections` |
 | `kv` (`key_value`, `keyvalue`) | `get`, `set`, `delete`, `list`, `exists`, `count` | `key` for `get`, `set`, `delete` and `exists`; without it the query parses, and running it reports an error such as `Get requires 'key'` |
 
@@ -656,6 +656,12 @@ result = planner.execute(parser.parse({
 }))
 result.data  # [{"category": "hardware", "avg_price": 14.99}]
 
+# Counting rows
+result = planner.execute(parser.parse({"type": "sql", "action": "count", "table": "products",
+                                       "where": {"category": "hardware"}}))
+result.data       # {"count": 2}
+result.row_count  # 2
+
 # Documents and key-value use the same shape
 planner.execute(parser.parse({"type": "document", "action": "insert", "collection": "logs",
                               "data": {"event": "login", "user": "Alice"}}))
@@ -676,7 +682,7 @@ result.success, result.error  # (False, "no such table: nosuch")
 
 ## 8.4 SQL Through the Engine
 
-The `sql` actions map to `RelationalStore` calls (Chapter 5): `select`, `insert`, `update` and `delete` build parameterized statements from `table`, `columns`, `where` and `data`, and `create_table` and `drop_table` manage tables. Anything else, such as a join, an aggregate or `ALTER TABLE`, goes through `raw` as SQL text with `?` parameters. Over HTTP, `POST /sql/execute` runs raw SQL the same way and refuses statements that touch eDB's internal tables (Chapter 4.4).
+The `sql` actions map to `RelationalStore` calls (Chapter 5): `select`, `insert`, `update` and `delete` build parameterized statements from `table`, `columns`, `where` and `data`; `count` calls `RelationalStore.count(table, where)`, which counts with `SELECT COUNT(*)` and answers `{"count": n}` with `row_count` n, the same shape as a document or key-value count; and `create_table` and `drop_table` manage tables. Anything else, such as a join, an aggregate or `ALTER TABLE`, goes through `raw` as SQL text with `?` parameters. Over HTTP, `POST /sql/execute` runs raw SQL the same way and refuses statements that touch eDB's internal tables (Chapter 4.4).
 
 ---
 
