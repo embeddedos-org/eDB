@@ -15,10 +15,11 @@ from datetime import UTC, datetime
 from typing import Any
 
 from edb.core.engine import StorageEngine
+from edb.core.limits import MAX_SQLITE_INT, check_page_arg
 
 AUDIT_TABLE = "_edb_audit_log"
 # The largest id SQLite can store; a larger last_id would make it raise OverflowError.
-MAX_ENTRY_ID = 2**63 - 1
+MAX_ENTRY_ID = MAX_SQLITE_INT
 
 # How entry_hash is computed; stored per entry so older logs still verify.
 # 1: "|"-joined text without username and ip_address (logs written before 2).
@@ -45,20 +46,6 @@ _HASHED_FIELDS = (
     "details",
     "ip_address",
 )
-
-# The largest value SQLite can bind as an INTEGER.
-_MAX_SQLITE_INT = 2**63 - 1
-
-
-def _check_page_arg(name: str, value: object, minimum: int) -> None:
-    """Raise unless `value` is an int SQLite can take as LIMIT or OFFSET."""
-    # bool is an int subclass, and SQLite would convert a str or float ("-1" and
-    # -1.0 both mean "no limit"), so only a real int is accepted.
-    if isinstance(value, bool) or not isinstance(value, int):
-        raise TypeError(f"{name} must be an int, not {type(value).__name__}")
-    if not minimum <= value <= _MAX_SQLITE_INT:
-        raise ValueError(f"{name} must be between {minimum} and {_MAX_SQLITE_INT}, not {value}")
-
 
 class AuditLogger:
     """Append-only audit log with hash chain verification."""
@@ -166,8 +153,8 @@ class AuditLogger:
         # Checked here, not only by GET /admin/audit (eDB#217): SQLite reads a
         # negative LIMIT as "no limit", ignores a negative OFFSET, and cannot bind
         # a value past its 64-bit range.
-        _check_page_arg("limit", limit, 1)
-        _check_page_arg("offset", offset, 0)
+        check_page_arg("limit", limit, 1)
+        check_page_arg("offset", offset, 0)
         sql = f'SELECT * FROM "{AUDIT_TABLE}"'
         params: list[Any] = []
         conditions = []
