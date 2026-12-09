@@ -35,8 +35,11 @@ class SQLQuery(BaseModel):
     data: _StoredObject | None = None
     where: dict[str, Any] | None = None
     order_by: str | None = None
-    limit: int | None = None
-    offset: int | None = None
+    # One page for "select", with the range and defaults of KVQuery's "list"
+    # and the GET routes (eDB#298): without a limit, eBot's "show all <table>"
+    # returned every row. Strict ints, as the store requires.
+    limit: int = Field(default=100, ge=1, le=MAX_PAGE_LIMIT, strict=True)
+    offset: int = Field(default=0, ge=0, le=MAX_PAGE_OFFSET, strict=True)
     raw_sql: str | None = None
     params: list[Any] | None = None
 
@@ -51,8 +54,11 @@ class DocumentQuery(BaseModel):
     filter: dict[str, Any] | None = None
     doc_id: str | None = None
     merge: bool = True
-    limit: int | None = None
-    offset: int | None = None
+    # One page for "find", with the range and defaults of KVQuery's "list"
+    # and the GET routes (eDB#298): without a limit, eBot's "find <collection>
+    # where ..." returned every document. Strict ints, as the store requires.
+    limit: int = Field(default=100, ge=1, le=MAX_PAGE_LIMIT, strict=True)
+    offset: int = Field(default=0, ge=0, le=MAX_PAGE_OFFSET, strict=True)
 
 
 class KVQuery(BaseModel):
