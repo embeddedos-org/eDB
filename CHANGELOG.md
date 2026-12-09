@@ -66,7 +66,11 @@
   nothing undid the batch. Either way `insert_many()` raised, and a caller that caught the error and
   committed stored the batch. A failed release is now undone like any other failure, and if the undo
   itself fails, the caller's whole transaction is rolled back, its earlier writes included, as
-  `DocumentStore.insert_many()` does since #362. The caller still gets the error that failed the batch.
+  `DocumentStore.insert_many()` does since #362. The caller still gets the error that failed the batch:
+  `Database.transaction()` replaced it with "no such savepoint" once the transaction had been rolled
+  back inside its block, for documents too. Now an error on its way out is re-raised unchanged, and
+  a block that ends normally after such a rollback raises an `OperationalError` that says so; a write
+  made after the rollback was outside any transaction and was saved, as before.
 - An eBot insert value that a quote would cut short is refused instead of stored short (#341).
   `insert name='Ada''s book' into books`, `name='Ada\'s book'`, `name=Ada's` and
   `title="The ""Best"" one"` each stored only the text before the inner quote (`Ada`, `The`) and

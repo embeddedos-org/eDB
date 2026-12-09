@@ -76,6 +76,13 @@ class Database:
         made after the discard used a new connection, so it is not part of this
         transaction and was saved.
 
+        The same holds if the transaction is rolled back inside the block on the
+        same connection (as insert_many() does when undoing its own batch fails,
+        eDB#393): an error already on its way out is re-raised unchanged rather
+        than replaced by "no such savepoint", and a block that ends normally
+        raises sqlite3.OperationalError. A write made after the rollback was
+        not in any transaction, so it was saved.
+
         On a ":memory:" database whose last connection is kept rather than
         discarded (see StorageEngine.discard_connection()), none of this
         applies: the connection stays in its transaction, and a block that ends
@@ -108,6 +115,15 @@ class Database:
                     "the work done on it before that was rolled back with it, and "
                     "any write made after that is outside this transaction and was saved"
                 )
+            if not conn.in_transaction:
+                # Rolled back inside the block, savepoint and all (eDB#393).
+                # RELEASE would fail with "no such savepoint", which says nothing
+                # about what happened to the block's work.
+                raise sqlite3.OperationalError(
+                    "the transaction was rolled back inside the block: "
+                    "the work done before that was rolled back, and "
+                    "any write made after that is outside this transaction and was saved"
+                )
             conn.execute(f'RELEASE SAVEPOINT {sp}')
         except BaseException as e:
             # BaseException, so an interrupt (KeyboardInterrupt, SystemExit)
@@ -123,6 +139,12 @@ class Database:
                 # A failed StorageEngine.rollback() inside the block discarded
                 # the connection; closing it rolled back the transaction and
                 # this savepoint with it, so there is nothing left to roll back.
+                raise
+            if not conn.in_transaction:
+                # The transaction was rolled back inside the block (eDB#393), and
+                # this savepoint with it: there is nothing to undo, and ROLLBACK
+                # TO would replace the error on its way out with "no such
+                # savepoint".
                 raise
             try:
                 conn.execute(f'ROLLBACK TO SAVEPOINT {sp}')

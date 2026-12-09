@@ -11,7 +11,6 @@ offset), update, delete, and execute_raw.
 """
 
 import sqlite3
-from contextlib import suppress
 
 import pytest
 
@@ -675,9 +674,12 @@ class TestInsertManyIsOneTransaction:
                 raise failure
             return real_execute(self, sql, params)
 
-        # The block's own cleanup then finds its savepoint gone with the
-        # rolled-back transaction and raises; that is the caller's to handle.
-        with suppress(sqlite3.OperationalError), db.transaction():
+        # The block then ends normally, and transaction() says its transaction
+        # was rolled back inside it.
+        with (
+            pytest.raises(sqlite3.OperationalError, match="rolled back inside the block"),
+            db.transaction(),
+        ):
             db.sql.insert("t", {"id": 10})
             monkeypatch.setattr(StorageEngine, "execute", execute)
             # The caller gets the error that failed the batch, not the cleanup's.
