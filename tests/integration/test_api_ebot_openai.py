@@ -80,6 +80,22 @@ def test_an_action_that_is_not_a_string_is_refused(app_client, h, llm):
     assert resp.json()["error"] == "Invalid query action: ['get']"
 
 
+@pytest.mark.parametrize(
+    ("answer", "shown"),
+    [
+        ("{}", "None"),
+        ('{"type": "kv", "key": "k"}', "None"),
+        ('{"type": "kv", "action": "", "key": "k"}', "''"),
+    ],
+)
+def test_a_missing_or_empty_action_is_refused(app_client, h, llm, answer, shown):
+    # It answered "Permission denied: role 'admin' cannot ''" (eDB#388 review).
+    llm.answer = answer
+    resp = app_client.post("/ebot/query", json={"text": "get k"}, headers=h)
+    assert resp.status_code == 200
+    assert resp.json()["error"] == f"Invalid query action: {shown}"
+
+
 def test_json_that_is_not_an_object_is_refused(app_client, h, llm):
     llm.answer = '"select everything"'
     resp = app_client.post("/ebot/query", json={"text": "everything"}, headers=h)

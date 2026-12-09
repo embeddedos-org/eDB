@@ -108,7 +108,9 @@ class EDBConfig(BaseSettings):
     @model_validator(mode="after")
     def _openai_settings_usable(self) -> EDBConfig:
         # Each of these made every eBot request fail; refuse them once, at startup.
-        if self.ebot_provider != "openai":
+        # With eBot turned off they cannot fail a request, so a stale provider
+        # setting does not stop the service from starting.
+        if not self.ebot_enabled or self.ebot_provider != "openai":
             return self
         if not self.ebot_openai_api_key.strip():
             raise ValueError("EDB_EBOT_PROVIDER=openai needs EDB_EBOT_OPENAI_API_KEY")

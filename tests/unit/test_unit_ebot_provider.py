@@ -141,6 +141,13 @@ class TestProviderSettings:
         monkeypatch.setattr("edb.config._openai_installed", lambda: False)
         assert EDBConfig().ebot_provider == "rule_based"
 
+    def test_openai_settings_are_not_checked_when_ebot_is_off(self, monkeypatch):
+        # EDB_EBOT_ENABLED=false with a stale provider refused to start (#392 review).
+        monkeypatch.setattr("edb.config._openai_installed", lambda: False)
+        monkeypatch.delenv("EDB_EBOT_OPENAI_API_KEY", raising=False)
+        config = EDBConfig(ebot_enabled=False, ebot_provider="openai", ebot_openai_model="")
+        assert (config.ebot_enabled, config.ebot_provider) == (False, "openai")
+
     def test_openai_with_a_key_is_accepted(self, monkeypatch):
         monkeypatch.setenv("EDB_EBOT_PROVIDER", "openai")
         monkeypatch.setenv("EDB_EBOT_OPENAI_API_KEY", "sk-test")

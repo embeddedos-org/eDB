@@ -230,7 +230,7 @@ Routes parsed queries to the correct store and executes them. Returns unified re
 - **Input Validator**: SQL injection, NoSQL injection, and prompt injection detection
 
 ### ebot (`edb.ebot`)
-- **Translator**: Natural language → eDB query DSL (rule-based regex patterns)
+- **Translator**: Natural language → eDB query DSL, with rule-based regex patterns or, with `EDB_EBOT_PROVIDER=openai`, an OpenAI model (`LLMTranslator`)
 - **Sanitizer**: Validates translations, enforces RBAC on AI-generated queries
 
 ### REST API (`edb.api`)
