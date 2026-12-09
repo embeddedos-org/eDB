@@ -6,20 +6,7 @@ import uuid
 from typing import Any, Literal
 
 from .engine import StorageEngine
-
-# The largest value SQLite can bind as an INTEGER.
-_MAX_SQLITE_INT = 2**63 - 1
-
-
-def _check_page_arg(name: str, value: object, minimum: int) -> None:
-    """Raise unless `value` is an int SQLite can take as LIMIT or OFFSET."""
-    # bool is an int subclass, and SQLite would convert a str or float, so only a
-    # real int is accepted.
-    if isinstance(value, bool) or not isinstance(value, int):
-        raise TypeError(f"{name} must be an int, not {type(value).__name__}")
-    if not minimum <= value <= _MAX_SQLITE_INT:
-        raise ValueError(f"{name} must be between {minimum} and {_MAX_SQLITE_INT}, not {value}")
-
+from .paging import check_page_arg
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS _graph_nodes (
@@ -110,15 +97,16 @@ class GraphStore:
         nodes whose label is empty, while ``label=None`` (the default) returns
         nodes of any label.
 
-        Raises ValueError unless `limit` is 1 to 2**63 - 1 and `offset` 0 to
-        2**63 - 1, TypeError if either is not an int or is a bool, and TypeError
-        if `label` is neither a str nor None.
+        Raises ValueError unless `limit` is at least 1 and `offset` at least 0,
+        both at most MAX_SQLITE_INT (edb.core.paging), TypeError if either is
+        not an int or is a bool, and TypeError if `label` is neither a str nor
+        None.
         """
         # Checked here, not only by the route (eDB#206): SQLite reads a negative
         # LIMIT as "no limit", ignores a negative OFFSET, and cannot bind a value
         # past its 64-bit range.
-        _check_page_arg("limit", limit, 1)
-        _check_page_arg("offset", offset, 0)
+        check_page_arg("limit", limit, 1)
+        check_page_arg("offset", offset)
         # Without this, a non-str label is bound to the query and simply matches
         # nothing, so a type mistake reads as "no such nodes" -- the class
         # contract is to raise rather than answer a different question.
@@ -288,7 +276,7 @@ class GraphStore:
         depth returned the start node alone). Raises ValueError for a depth
         below 1 and TypeError for one that is not an int.
         """
-        # Not _check_page_arg(): its upper bound is SQLite's integer limit,
+        # Not check_page_arg(): its upper bound is SQLite's integer limit,
         # which means nothing for a hop count.
         if isinstance(depth, bool) or not isinstance(depth, int):
             raise TypeError(f"depth must be an int, not {type(depth).__name__}")
