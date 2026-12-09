@@ -13,14 +13,21 @@ from edb.config import EDBConfig
 
 
 @pytest.fixture
-def make_client() -> Generator:
+def make_client(monkeypatch: pytest.MonkeyPatch, tmp_path) -> Generator:
+    # EDBConfig reads the environment and ./.env: start each test from neither
+    # (an empty working directory has no .env), so an EDB_EBOT_ENABLED set on
+    # the machine cannot decide the result.
+    monkeypatch.delenv("EDB_EBOT_ENABLED", raising=False)
+    monkeypatch.chdir(tmp_path)
     made: list[tuple[AppState, str]] = []
 
     def make(**settings) -> TestClient:
         with tempfile.NamedTemporaryFile(suffix=".db", delete=False) as f:
             path = f.name
         config = EDBConfig(
-            db_path=path, jwt_secret="test-secret-key-minimum-32-bytes-ok!", **settings
+            db_path=path,
+            jwt_secret="test-secret-key-minimum-32-bytes-ok!",
+            **settings,
         )
         app = create_app(config)
         state = AppState(config)
@@ -63,3 +70,11 @@ def test_ebot_is_on_by_default(make_client):
     resp = client.post("/ebot/query", json={"text": "list tables"}, headers=headers)
     assert resp.status_code == 200, resp.text
     assert "/ebot/query" in client.get("/openapi.json").json()["paths"]
+
+
+def test_the_environment_variable_turns_ebot_off(make_client, monkeypatch):
+    monkeypatch.setenv("EDB_EBOT_ENABLED", "false")
+    client = make_client()
+    headers = {"Authorization": f"Bearer {_token(client)}"}
+    resp = client.post("/ebot/query", json={"text": "list tables"}, headers=headers)
+    assert resp.status_code == 404

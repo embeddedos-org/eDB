@@ -116,8 +116,7 @@
   turn reload on. With `EDB_AUDIT_ENABLED=false`, `AuditLogger.log()` now writes nothing and returns
   0 (`AuditLogger(..., enabled=False)`), and the API logs a warning at startup; the entries already
   stored can still be read and verified. Auditing stays on by default. `edb serve` reloads with
-  `--reload` or with `EDB_API_RELOAD=true`. `EDB_EBOT_ENABLED`, `EDB_CREATE_ADMIN` and the two
-  `EDB_EBOT_OPENAI_*` settings still have no effect (#382, #383).
+  `--reload` or with `EDB_API_RELOAD=true`. `EDB_CREATE_ADMIN` still has no effect (#383).
 - `DocumentStore.update()` reads and writes the document in one transaction, so two updates of the
   same document at the same time no longer lose one of them. Both merges reported success, but the
   second write was based on the version before the first, so `PUT /docs/{collection}/{doc_id}` with
