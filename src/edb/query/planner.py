@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sqlite3
 from typing import Any
 
 from edb.core.database import Database
@@ -14,6 +15,14 @@ from edb.query.models import (
     UnifiedQuery,
     UnifiedQueryResult,
 )
+
+# What a store raises when the query itself is at fault: SQLite refusing it
+# (no such table or column, a constraint, bad raw SQL), a store's own check
+# (a bad name, ORDER BY or value: ValueError), or an integer SQLite cannot
+# hold (OverflowError, above 2**63 - 1). These are reported in the result.
+# sqlite3.Error also covers a locked or failing database, which is not the
+# query's fault; telling those apart would mean matching SQLite's messages.
+_QUERY_ERRORS = (sqlite3.Error, ValueError, OverflowError)
 
 
 def _page(limit: int, offset: int, fetched: int) -> dict[str, Any]:
@@ -32,7 +41,14 @@ class QueryPlanner:
         self._db = database
 
     def execute(self, query: UnifiedQuery) -> UnifiedQueryResult:
-        """Execute a unified query and return the result."""
+        """Execute a unified query and return the result.
+
+        A query the store refuses (see _QUERY_ERRORS) is reported in the
+        result, with success False and the store's message in error. Any other
+        exception is raised: it is a bug, not a fault in the query, and
+        reporting it as one let POST /ebot/query answer it as the client's
+        error, a 400, with the exception's text (eDB#367).
+        """
         try:
             if query.type == QueryType.SQL and query.sql:
                 return self._execute_sql(query.sql)
@@ -46,7 +62,7 @@ class QueryPlanner:
                     query_type=query.type,
                     error="Invalid query: missing type-specific query data",
                 )
-        except Exception as e:
+        except _QUERY_ERRORS as e:
             return UnifiedQueryResult(
                 success=False,
                 query_type=query.type,

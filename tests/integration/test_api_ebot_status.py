@@ -70,6 +70,23 @@ def test_an_unexpected_error_is_not_swallowed(app_client, h, items, monkeypatch)
         app_client.post("/ebot/query", json={"text": "show all items"}, headers=h)
 
 
+def test_a_bug_in_a_store_is_a_500_not_a_400(app_client, h, items, monkeypatch):
+    # The planner returned it as success=False, so the route answered 400 with
+    # the exception's text, as if the query were at fault (eDB#367).
+    from fastapi.testclient import TestClient
+
+    from edb.core.relational import RelationalStore
+
+    def select(self, *args, **kwargs):
+        raise TypeError("simulated: internal detail")
+
+    monkeypatch.setattr(RelationalStore, "select", select)
+    client = TestClient(app_client.app, raise_server_exceptions=False)
+    resp = client.post("/ebot/query", json={"text": "show all items"}, headers=h)
+    assert resp.status_code == 500
+    assert "internal detail" not in resp.text
+
+
 def test_a_translation_only_request_is_200(app_client, h):
     resp = app_client.post(
         "/ebot/query", json={"text": "show all nosuchtable", "execute": False}, headers=h
