@@ -27,7 +27,9 @@ Behaviour pinned as the code implements it:
 """
 
 import itertools
+import sqlite3
 import threading
+from contextlib import suppress
 
 import pytest
 
@@ -97,6 +99,126 @@ def test_insert_many_returns_documents_in_order(store):
 def test_insert_many_empty_list(store):
     assert store.insert_many("c", []) == []
     assert store.count("c") == 0
+
+
+# insert_many() writes every document or none (eDB#360).
+
+
+def test_insert_many_with_an_unstorable_document_writes_nothing(store):
+    with pytest.raises(TypeError):
+        store.insert_many("c", [{"a": 1}, {"b": 2}, {"bad": {1, 2}}])
+    assert store.find("c") == []
+
+
+def test_an_interrupted_insert_many_writes_nothing_and_leaves_no_transaction(store, monkeypatch):
+    real_execute = StorageEngine.execute
+    seen = {"inserts": 0}
+
+    def execute(engine, sql, params=()):
+        if sql.startswith("INSERT INTO _documents"):
+            seen["inserts"] += 1
+            if seen["inserts"] == 2:
+                raise KeyboardInterrupt
+        return real_execute(engine, sql, params)
+
+    monkeypatch.setattr(StorageEngine, "execute", execute)
+    with pytest.raises(KeyboardInterrupt):
+        store.insert_many("c", [{"a": 1}, {"b": 2}, {"c": 3}])
+    monkeypatch.undo()
+    assert store.find("c") == []
+    assert not store._e.conn.in_transaction
+
+
+def test_a_failed_insert_many_is_undone_inside_the_callers_transaction(tmp_path):
+    # The caller catches the error and commits: none of the batch may be kept.
+    db = Database(str(tmp_path / "d.db"))
+    with db.transaction():
+        db.docs.insert("c", {"keep": 1})
+        with pytest.raises(TypeError):
+            db.docs.insert_many("c", [{"a": 1}, {"bad": {1}}])
+        db.docs.insert("c", {"keep": 2})
+    assert [d.data for d in db.docs.find("c")] == [{"keep": 1}, {"keep": 2}]
+    db.close()
+
+
+def test_a_write_that_fails_mid_batch_is_undone_inside_the_callers_transaction(
+    tmp_path, monkeypatch
+):
+    # The second document's INSERT fails after the first is written, so the
+    # savepoint has a row to undo; the caller catches the error and commits.
+    db = Database(str(tmp_path / "d.db"))
+    real_execute = StorageEngine.execute
+    seen = {"n": 0}
+
+    def execute(engine, sql, params=()):
+        if sql.startswith("INSERT INTO _documents"):
+            seen["n"] += 1
+            if seen["n"] == 2:
+                raise sqlite3.OperationalError("disk I/O error")
+        return real_execute(engine, sql, params)
+
+    with db.transaction():
+        db.docs.insert("c", {"keep": 1})
+        monkeypatch.setattr(StorageEngine, "execute", execute)
+        with pytest.raises(sqlite3.OperationalError):
+            db.docs.insert_many("c", [{"a": 1}, {"b": 2}, {"c": 3}])
+        monkeypatch.undo()
+        db.docs.insert("c", {"keep": 2})
+    assert seen["n"] == 2
+    assert [d.data for d in db.docs.find("c")] == [{"keep": 1}, {"keep": 2}]
+    db.close()
+
+
+def test_a_batch_whose_own_undo_fails_is_still_not_committable(tmp_path, monkeypatch):
+    # The batch's INSERT fails, and so does the ROLLBACK TO SAVEPOINT that would
+    # undo it, so the batch's rows are still pending in the caller's
+    # transaction. Releasing the savepoint there would keep them, and the caller
+    # catches the error and commits: the batch must still not be stored.
+    db = Database(str(tmp_path / "d.db"))
+    real_execute = StorageEngine.execute
+    seen = {"insert": 0, "rollback_to": 0}
+
+    def execute(engine, sql, params=()):
+        if sql.startswith("INSERT INTO _documents"):
+            seen["insert"] += 1
+            if seen["insert"] == 2:
+                raise sqlite3.OperationalError("disk I/O error")
+        if sql.startswith("ROLLBACK TO SAVEPOINT"):
+            seen["rollback_to"] += 1
+            raise sqlite3.OperationalError("disk I/O error")
+        return real_execute(engine, sql, params)
+
+    with suppress(sqlite3.OperationalError), db.transaction():
+        db.docs.insert("c", {"keep": 1})
+        monkeypatch.setattr(StorageEngine, "execute", execute)
+        # The caller gets the error that failed the batch, not the cleanup's.
+        with pytest.raises(sqlite3.OperationalError, match="disk I/O error"):
+            db.docs.insert_many("c", [{"a": 1}, {"b": 2}, {"c": 3}])
+        monkeypatch.undo()
+
+    assert seen["insert"] == 2, "the failing INSERT was never reached"
+    assert seen["rollback_to"] == 1, "the savepoint undo was never attempted"
+    # Not one document of the batch survived the caller's commit.
+    assert [d.data for d in db.docs.find("c")] == []
+    assert not db.docs._e.conn.in_transaction
+    db.close()
+
+
+def test_insert_many_inside_a_transaction_joins_it(tmp_path):
+    db = Database(str(tmp_path / "d.db"))
+    with pytest.raises(RuntimeError), db.transaction():
+        db.docs.insert_many("c", [{"a": 1}, {"b": 2}])
+        raise RuntimeError("abort")
+    assert db.docs.find("c") == []
+    with db.transaction():
+        db.docs.insert_many("c", [{"a": 1}, {"b": 2}])
+    assert [d.data for d in db.docs.find("c")] == [{"a": 1}, {"b": 2}]
+    db.close()
+
+
+def test_insert_many_creates_the_collection(store):
+    store.insert_many("fresh", [{"a": 1}])
+    assert "fresh" in store.list_collections()
 
 
 # --- find_by_id / find -------------------------------------------------------

@@ -6,6 +6,7 @@ import sqlite3
 import time as _time
 import uuid
 from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -101,7 +102,97 @@ class DocumentStore:
         return Document(id=did, collection=collection, data=data, created_at=now)
 
     def insert_many(self, collection: str, docs: list[dict[str, Any]]) -> list[Document]:
-        return [self.insert(collection, d) for d in docs]
+        """Insert every document, each under a new id, or none of them.
+
+        Each document is encoded first, so one that JSON cannot hold (a set,
+        bytes) raises before anything is written. The rows then go in one
+        transaction, rolled back on any exception, an interrupt included
+        (eDB#360): each insert() used to commit on its own, so a failure left
+        the documents before it written. Inside Database.transaction() the
+        batch runs in a savepoint of the caller's transaction, so a failed
+        batch is undone even if the caller catches the error and commits.
+
+        Args:
+            collection: The collection to insert into; created if missing.
+            docs: The documents' data, each a dict.
+
+        Returns:
+            The inserted documents, in the order given.
+
+        Example::
+
+            store.insert_many("c", [{"n": 1}, {"n": 2}])   # both written
+            store.insert_many("c", [{"n": 3}, {"x": {1}}]) # TypeError, nothing written
+        """
+        if not docs:
+            return []
+        encoded = [(str(uuid.uuid4()), d, json.dumps(d)) for d in docs]
+        if self._e.conn.in_transaction:
+            # The savepoint name is a fixed prefix and a fresh UUID, never input.
+            savepoint = f"doc_insert_many_{uuid.uuid4().hex}"
+            self._e.execute(  # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query
+                f"SAVEPOINT {savepoint}"
+            )
+            try:
+                result = self._insert_many(collection, encoded)
+                # Inside the try, so a failed release is undone too and the
+                # batch cannot stay pending in the caller's transaction.
+                self._e.execute(  # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query
+                    f"RELEASE SAVEPOINT {savepoint}"
+                )
+            except BaseException:
+                try:
+                    self._e.execute(  # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query
+                        f"ROLLBACK TO SAVEPOINT {savepoint}"
+                    )
+                except BaseException:
+                    # The batch could not be undone on its own, so its rows are
+                    # still pending in the caller's transaction. Releasing the
+                    # savepoint here would keep them, and a caller that catches
+                    # the error and commits would store a failed batch
+                    # (eDB#360). Roll the whole transaction back instead: the
+                    # batch is atomic even when its own undo fails.
+                    with suppress(Exception):
+                        self._e.rollback()
+                else:
+                    # Best effort: the rows are already undone, so a failed
+                    # release cannot leave the batch committable.
+                    with suppress(Exception):
+                        self._e.execute(  # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query
+                            f"RELEASE SAVEPOINT {savepoint}"
+                        )
+                # Bare, so the caller gets the error that failed the batch
+                # rather than the cleanup's.
+                raise
+            return result
+        try:
+            # Inside the try, so an interrupt just after BEGIN still rolls back.
+            self._e.execute("BEGIN IMMEDIATE")
+            result = self._insert_many(collection, encoded)
+            self._e.execute("COMMIT")
+        except BaseException:
+            # BaseException, so an interrupt does not leave the connection in
+            # the transaction (eDB#267); harmless if BEGIN itself failed.
+            self._e.rollback()
+            raise
+        return result
+
+    def _insert_many(
+        self, collection: str, encoded: list[tuple[str, dict[str, Any], str]]
+    ) -> list[Document]:
+        self._e.execute(
+            "INSERT OR IGNORE INTO _doc_collections (name) VALUES (?)", (collection,)
+        )
+        inserted = []
+        for doc_id, data, text in encoded:
+            now = _time.time()
+            self._e.execute(
+                "INSERT INTO _documents (doc_id, collection, data, created_at)"
+                " VALUES (?, ?, ?, ?)",
+                (doc_id, collection, text, now),
+            )
+            inserted.append(Document(id=doc_id, collection=collection, data=data, created_at=now))
+        return inserted
 
     def find_by_id(self, collection: str, doc_id: str) -> Document | None:
         row = self._e.fetchone(
