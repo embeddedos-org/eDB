@@ -94,8 +94,13 @@ class Database:
         conn = self._engine.conn
         outermost = not conn.in_transaction
         sp = 'sp_' + _uuid.uuid4().hex[:8]
-        conn.execute(f'SAVEPOINT {sp}')
+        opened = False
         try:
+            # Inside the try, as GraphStore.delete_node() does with BEGIN, so
+            # an interrupt that lands just after the savepoint opens still
+            # rolls it back (eDB#359).
+            conn.execute(f"SAVEPOINT {sp}")
+            opened = True
             yield
             if self._engine.current_conn is not conn:
                 raise sqlite3.OperationalError(
@@ -104,7 +109,14 @@ class Database:
                     "any write made after that is outside this transaction and was saved"
                 )
             conn.execute(f'RELEASE SAVEPOINT {sp}')
-        except Exception:
+        except BaseException as e:
+            # BaseException, so an interrupt (KeyboardInterrupt, SystemExit)
+            # rolls the block back too: otherwise the savepoint stays open and
+            # every later write on this connection is never committed
+            # (eDB#359, as eDB#267).
+            if not opened and isinstance(e, sqlite3.Error):
+                # SAVEPOINT itself failed, so there is nothing to undo.
+                raise
             # current_conn, not conn: reading conn would open a new connection,
             # and an error from that would replace the one on its way out.
             if self._engine.current_conn is not conn:

@@ -264,8 +264,12 @@ class KeyValueStore:
         if keys_to_delete:
             # Savepoint, not BEGIN/COMMIT, so this cleanup nests inside a
             # caller's transaction (eDB#142); RELEASE commits it when none is open.
-            self._e.execute(_SAVEPOINT_SQL)
+            opened = False
             try:
+                # Inside the try, so an interrupt that lands just after the
+                # savepoint opens still undoes it (eDB#359).
+                self._e.execute(_SAVEPOINT_SQL)
+                opened = True
                 # Only rows still expired: a value written since the SELECT stays.
                 # Batched because this DELETE binds one parameter per key plus
                 # one for `now`: the SELECT above can legally bind every
@@ -292,7 +296,14 @@ class KeyValueStore:
                     len(keys_to_delete),
                     exc_info=True,
                 )
+                if opened:
+                    self._rollback_batch()
+            except BaseException:
+                # An interrupt is not swallowed like the errors above, but the
+                # savepoint is still undone first: left open, every later write
+                # on this connection would never be committed (eDB#359).
                 self._rollback_batch()
+                raise
 
         return result
 
@@ -303,14 +314,23 @@ class KeyValueStore:
         expires_at = time.time() + ttl if ttl is not None else None
         batch = [(k, self._encode(v), expires_at) for k, v in mapping.items()]
 
-        self._e.execute(_SAVEPOINT_SQL)
+        opened = False
         try:
+            # Inside the try, so an interrupt that lands just after the
+            # savepoint opens still undoes it (eDB#359).
+            self._e.execute(_SAVEPOINT_SQL)
+            opened = True
             for args in batch:
                 self._e.execute("INSERT OR REPLACE INTO _kv (key, value, expires_at) VALUES (?, ?, ?)", args)
             self._e.execute(_RELEASE_SAVEPOINT_SQL)
-        except Exception as e:
-            self._rollback_batch()
-            raise e
+        except BaseException as e:
+            # BaseException, so an interrupt mid-batch undoes the batch too and
+            # does not leave the savepoint open (eDB#359). If SAVEPOINT itself
+            # failed there is nothing to undo, and a caller's transaction is
+            # left alone.
+            if opened or not isinstance(e, sqlite3.Error):
+                self._rollback_batch()
+            raise
 
         return [KVEntry(key=k, value=v, expires_at=expires_at) for k, v in mapping.items()]
 
