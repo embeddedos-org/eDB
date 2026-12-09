@@ -117,6 +117,8 @@ curl -X POST http://localhost:8000/ebot/query \
   -d '{"text": "show all products"}'
 ```
 
+eBot returns at most the first 100 rows, documents or keys; `result.metadata.truncated` is `true` when there are more (see `POST /ebot/query` in [api-reference.md](api-reference.md)).
+
 ## Configuration
 
 eDB is configured via environment variables (prefixed with `EDB_`):
