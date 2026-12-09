@@ -42,7 +42,7 @@ def register(
                 role=Role.READ_ONLY,
             )
         )
-        state.audit.log(
+        state.log_audit(
             event_type="auth",
             action="user_registered",
             user_id=user.id,

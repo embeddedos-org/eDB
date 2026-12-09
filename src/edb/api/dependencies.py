@@ -89,6 +89,60 @@ class AppState:
         # be missed.
         self._warn_about_internal_reach()
 
+    def log_audit(
+        self,
+        event_type: str,
+        action: str,
+        user_id: str | None = None,
+        username: str | None = None,
+        details: dict[str, Any] | None = None,
+        ip_address: str | None = None,
+    ) -> int:
+        """Write the audit entry for a change already committed; a database error is logged, not raised (eDB#367).
+
+        A route writes its entry after its change is committed, so an entry
+        that cannot be written (the database locked past the busy timeout, or
+        full) must not turn the finished change into a 500, which a client
+        would retry, making the change twice. The failure is logged at ERROR
+        with the event type and action (not the user: no personal data in the
+        application log), and the request goes on. Any other error is a bug,
+        and is raised.
+
+        Only for a committed change. An event that changes no data (a login,
+        a refusal) is written with ``self.audit.log()``, so a failed write is
+        an error rather than a missing security record.
+
+        Args:
+            event_type, action, user_id, username, details, ip_address: As for
+                AuditLogger.log().
+
+        Returns:
+            The new entry's id, or 0 if nothing was written (logging disabled,
+            or the write failed).
+
+        Example::
+
+            state = AppState(EDBConfig(db_path=":memory:"))
+            state.log_audit(event_type="query", action="kv_set", user_id="u1")  # 1
+        """
+        try:
+            return self.audit.log(
+                event_type=event_type,
+                action=action,
+                user_id=user_id,
+                username=username,
+                details=details,
+                ip_address=ip_address,
+            )
+        except sqlite3.Error:
+            logger.error(
+                "Audit entry not written for a committed change (event_type=%r, action=%r)",
+                event_type,
+                action,
+                exc_info=True,
+            )
+            return 0
+
     def _warn_about_internal_reach(self) -> None:
         """Log each view and trigger that reaches eDB's internal tables (eDB#334).
 

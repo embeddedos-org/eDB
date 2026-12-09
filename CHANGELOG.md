@@ -80,6 +80,14 @@
   the user active and revokes nothing; a request that changes nothing (no such user, or already
   active) is answered without the lock. If SQLite rolls the transaction back while the tokens are
   revoked (a full disk, an I/O error), the user is not reactivated.
+- A change made through the API is answered as made even if its audit entry cannot be written
+  (#367). Each route commits its change and then writes the entry; a failed write (the database
+  locked past the busy timeout, or full) turned the finished change into a 500, or a 400 for
+  `POST /sql/execute`, so a client that retried made the change twice. The routes that change data
+  now write through `AppState.log_audit()`, which logs a database error at ERROR with the entry's
+  event type and action (not the user) and answers as the change did; the change then has no audit
+  entry. Any other error still raises. A login or a refusal changes no data, so a failed audit write
+  there is still an error.
 - `KeyValueStore.set_many()` and `get_many()` now work inside `Database.transaction()` or a caller's
   `BEGIN`. They opened their own transaction with `BEGIN`, which raised `cannot start a transaction
   within a transaction` there and rolled back the caller's whole transaction. They now use a savepoint,

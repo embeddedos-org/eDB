@@ -54,7 +54,7 @@ def update_user_role(
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e)) from e
     if not success:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
-    state.audit.log(
+    state.log_audit(
         event_type="admin",
         action="role_updated",
         user_id=user.get("sub"),
@@ -80,7 +80,7 @@ def deactivate_user(
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e)) from e
     if not success:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
-    state.audit.log(
+    state.log_audit(
         event_type="admin",
         action="user_deactivated",
         user_id=user.get("sub"),
@@ -142,7 +142,7 @@ def reactivate_user(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
     if not reactivated:
         return {"message": "User is already active"}
-    state.audit.log(
+    state.log_audit(
         event_type="admin",
         action="user_reactivated",
         user_id=user.get("sub"),

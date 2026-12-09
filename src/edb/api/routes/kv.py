@@ -78,7 +78,7 @@ def set_value(
             detail=f"The key '{RESERVED_KEY}' is reserved: GET /kv/{RESERVED_KEY} lists keys",
         )
     entry = state.database.kv.set(key, request.value, request.ttl)
-    state.audit.log(
+    state.log_audit(
         event_type="query",
         action="kv_set",
         user_id=user.get("sub"),
@@ -97,7 +97,7 @@ def delete_key(
     deleted = state.database.kv.delete(key)
     if not deleted:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Key not found")
-    state.audit.log(
+    state.log_audit(
         event_type="query",
         action="kv_delete",
         user_id=user.get("sub"),
