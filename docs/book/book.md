@@ -588,54 +588,112 @@ Because `set()` writes the whole value, changing a TTL this way also writes the 
 
 ## 8.1 Overview
 
-The query engine provides parsing, planning, and execution of queries across all three data models.
+The query engine runs one query format across all three data models. A query is a dict (or the same JSON over HTTP) with a `type` and an `action`; `QueryParser` checks it and turns it into a typed `UnifiedQuery`, and `QueryPlanner` runs that against the right store and returns a `UnifiedQueryResult`. It is the format eBot translates natural language into (Chapter 14): `POST /ebot/query` takes text (`{"text": "show all users", "execute": true}`), not this format, and runs the query it translates to. It is not a SQL parser: SQL text goes to the relational store directly (`db.sql.execute_raw()`) or through the `raw` action below.
+
+```python
+from edb.core.database import Database
+from edb.query.parser import QueryParser
+from edb.query.planner import QueryPlanner
+
+db = Database("my_app.db")
+parser = QueryParser()
+planner = QueryPlanner(db)
+
+query = parser.parse({
+    "type": "sql",
+    "action": "create_table",
+    "table": "products",
+    "data": {"columns": [
+        {"name": "id", "col_type": "INTEGER", "primary_key": True},
+        {"name": "name", "col_type": "TEXT"},
+        {"name": "price", "col_type": "REAL"},
+        {"name": "category", "col_type": "TEXT"},
+    ]},
+})
+result = planner.execute(query)
+result.success  # True
+result.data     # {"table_created": "products"}
+```
 
 ## 8.2 Query Parser
 
-The parser handles SQL queries and translates them into an internal query plan:
+`QueryParser().parse(query)` takes a dict and returns a `UnifiedQuery`, or raises `QueryParseError` for a query it cannot accept: an unknown `type` or `action`, a missing `table` or `collection`, or a field of the wrong type.
+
+| `type` (aliases) | Actions | Required fields |
+|---|---|---|
+| `sql` (`relational`) | `select`, `insert`, `update`, `delete`, `count`, `raw`, `create_table`, `drop_table` | `table`, except for `raw`, which takes `raw_sql` and optional `params` |
+| `document` (`doc`, `nosql`) | `find`, `find_by_id`, `insert`, `update`, `delete`, `count`, `list_collections` | `collection`, except for `list_collections` |
+| `kv` (`key_value`, `keyvalue`) | `get`, `set`, `delete`, `list`, `exists`, `count` | `key` for `get`, `set`, `delete` and `exists`; without it the query parses, and running it reports an error such as `Get requires 'key'` |
+
+The parser checks only `type`, `action`, `table`/`collection` and the types of the fields given. A field an action needs to run, such as `data` for `insert`, `doc_id` for `find_by_id` or `raw_sql` for `raw`, is checked when the query runs: the result then has `success` False and an error such as `Insert requires 'data'`.
+
+The other fields are those of the store call each action makes: for `sql`, `columns`, `where` (a dict of column to value), `order_by`, `limit`, `offset` and `data` (the row for `insert`, the new values for `update`); for `document`, `filter`, `data`, `doc_id`, `merge`, `limit` and `offset`; for `kv`, `value`, `ttl`, `prefix`, `limit` (1 to 1000, default 100) and `offset`.
 
 ```python
-from edb.query.parser import QueryParser
+from edb.query.parser import QueryParseError
 
-parser = QueryParser()
-plan = parser.parse("SELECT name, price FROM products WHERE category = 'hardware' ORDER BY price DESC LIMIT 10")
-
-print(plan.type)       # SELECT
-print(plan.table)      # products
-print(plan.columns)    # ['name', 'price']
-print(plan.where)      # category = 'hardware'
-print(plan.order_by)   # [('price', 'DESC')]
-print(plan.limit)      # 10
+try:
+    parser.parse({"type": "sql", "action": "select"})
+except QueryParseError as e:
+    print(e)  # SQL queries require a 'table' field
 ```
 
 ## 8.3 Query Planner
 
-The planner optimizes query execution:
+`QueryPlanner(db).execute(query)` routes the query to the store and returns a `UnifiedQueryResult` with `success`, `data`, `error`, `row_count` and `metadata`. It does not optimize or rewrite queries: each action is one call on the store, which runs parameterized SQL on SQLite. A store's refusal is reported in the result rather than raised:
 
 ```python
-from edb.query.planner import QueryPlanner
+planner.execute(parser.parse({"type": "sql", "action": "insert", "table": "products",
+                              "data": {"id": 1, "name": "Widget", "price": 9.99,
+                                       "category": "hardware"}}))
+planner.execute(parser.parse({"type": "sql", "action": "insert", "table": "products",
+                              "data": {"id": 2, "name": "Gadget", "price": 19.99,
+                                       "category": "hardware"}}))
 
-planner = QueryPlanner(db)
-optimized = planner.optimize(plan)
+result = planner.execute(parser.parse({
+    "type": "sql", "action": "select", "table": "products",
+    "columns": ["name", "price"], "where": {"category": "hardware"},
+    "order_by": "price DESC", "limit": 10,
+}))
+result.data       # [{"name": "Gadget", "price": 19.99}, {"name": "Widget", "price": 9.99}]
+result.row_count  # 2
 
-# The planner may:
-# - Choose appropriate indexes
-# - Reorder joins for efficiency
-# - Push down predicates
-# - Simplify expressions
+# Raw SQL, with parameters
+result = planner.execute(parser.parse({
+    "type": "sql", "action": "raw",
+    "raw_sql": "SELECT category, ROUND(AVG(price), 2) AS avg_price FROM products "
+               "WHERE price > ? GROUP BY category",
+    "params": [5],
+}))
+result.data  # [{"category": "hardware", "avg_price": 14.99}]
+
+# Counting rows
+result = planner.execute(parser.parse({"type": "sql", "action": "count", "table": "products",
+                                       "where": {"category": "hardware"}}))
+result.data       # {"count": 2}
+result.row_count  # 2
+
+# Documents and key-value use the same shape
+planner.execute(parser.parse({"type": "document", "action": "insert", "collection": "logs",
+                              "data": {"event": "login", "user": "Alice"}}))
+result = planner.execute(parser.parse({"type": "document", "action": "find",
+                                       "collection": "logs", "filter": {"user": "Alice"}}))
+result.data[0]["data"]  # {"event": "login", "user": "Alice"}
+
+planner.execute(parser.parse({"type": "kv", "action": "set", "key": "config:theme",
+                              "value": "dark"}))
+result = planner.execute(parser.parse({"type": "kv", "action": "list", "prefix": "config:"}))
+result.data      # ["config:theme"]
+result.metadata  # {"limit": 100, "offset": 0, "truncated": False}
+
+# A store's refusal is a result, not an exception
+result = planner.execute(parser.parse({"type": "sql", "action": "select", "table": "nosuch"}))
+result.success, result.error  # (False, "no such table: nosuch")
 ```
 
-## 8.4 Supported SQL Statements
+## 8.4 SQL Through the Engine
 
-| Statement | Example |
-|---|---|
-| SELECT | `SELECT * FROM users WHERE age > 21` |
-| INSERT | `INSERT INTO users (name, age) VALUES ('Alice', 30)` |
-| UPDATE | `UPDATE users SET age = 31 WHERE name = 'Alice'` |
-| DELETE | `DELETE FROM users WHERE id = 1` |
-| CREATE TABLE | `CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT)` |
-| DROP TABLE | `DROP TABLE users` |
-| ALTER TABLE | `ALTER TABLE users ADD COLUMN email TEXT` |
+The `sql` actions map to `RelationalStore` calls (Chapter 5): `select`, `insert`, `update` and `delete` build parameterized statements from `table`, `columns`, `where` and `data`; `count` calls `RelationalStore.count(table, where)`, which counts with `SELECT COUNT(*)` and answers `{"count": n}` with `row_count` n, the same shape as a document or key-value count; and `create_table` and `drop_table` manage tables. Anything else, such as a join, an aggregate or `ALTER TABLE`, goes through `raw` as SQL text with `?` parameters. Over HTTP, `POST /sql/execute` runs raw SQL the same way and refuses statements that touch eDB's internal tables (Chapter 4.4).
 
 ---
 
@@ -872,31 +930,52 @@ good for a single use. Store the new refresh token in place of the old one.
 
 ## 11.2 Role-Based Access Control (RBAC)
 
-| Role | SQL Read | SQL Write | Docs Read | Docs Write | KV Read | KV Write | Admin |
-|---|---|---|---|---|---|---|---|
-| `admin` | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
-| `read_write` | Yes | Yes | Yes | Yes | Yes | Yes | No |
-| `read_only` | Yes | No | Yes | No | Yes | No | No |
+Each role is a set of permissions (`edb.auth.models.ROLE_PERMISSIONS`), and every route that reads or changes data requires one of them. `POST /auth/register`, `/auth/login`, `/auth/refresh` and `GET /health` are public, `/auth/me`, `/auth/password` and `/auth/logout` need only a login, and `/auth/register` always creates a `read_only` account: only an admin can raise a role. Permissions are per operation, not per data model: `db:read` covers reading SQL tables, documents, key-value entries and graph data alike.
+
+| Permission | What it allows | `admin` | `read_write` | `read_only` |
+|---|---|---|---|---|
+| `db:read` | read tables, documents, keys and the graph | Yes | Yes | Yes |
+| `db:write` | insert and update | Yes | Yes | No |
+| `db:delete` | delete rows, documents, keys, and graph nodes and edges | Yes | Yes | No |
+| `db:create_table` | create SQL tables | Yes | Yes | No |
+| `db:drop_table` | a `drop_table` query through eBot (there is no drop route) | Yes | No | No |
+| `db:raw_sql` | `POST /sql/execute`, including `DROP TABLE` | Yes | No | No |
+| `ebot:query` | `POST /ebot/query` | Yes | Yes | Yes |
+| `admin:users`, `admin:roles` | manage users and roles | Yes | No | No |
+| `admin:audit` | read and verify the audit log | Yes | No | No |
 
 ### User Management
 
 ```python
+from edb.auth.models import Role, UserCreate
 from edb.auth.users import UserManager
+from edb.core.database import Database
 
-users = UserManager(db)
+db = Database("my_app.db")
+users = UserManager(db.engine)
 
-# Create user
-users.create("alice", "secure-password-123!", role="read_write")
+# Create a user: the password needs 12 characters to 72 bytes (bcrypt's limit),
+# with an uppercase letter, a lowercase letter, a digit and a special
+# character, or create_user() raises ValueError
+alice = users.create_user(
+    UserCreate(username="alice", password="Secure-Password-123!", role=Role.READ_WRITE)
+)
 
-# List users
+# List users (UserResponse objects, without password hashes)
 all_users = users.list_users()
 
-# Update role
-users.update_role("alice", "admin")
+# Change a role, by user id
+users.update_role(alice.id, Role.READ_ONLY)
 
-# Delete user
-users.delete("alice")
+# Users are deactivated, not deleted: they can no longer log in, and
+# reactivate_user() brings them back
+users.deactivate_user(alice.id)
+users.get_by_id(alice.id).is_active  # False
 ```
+
+The last active admin cannot be demoted or deactivated: `update_role()` and `deactivate_user()` raise `LastAdminError` instead, so once there is an active admin, there always is one. No admin is created for you: make the first with `edb admin create`.
+
+Over HTTP the same operations are `GET /admin/users`, `PUT /admin/users/{id}/role`, `DELETE /admin/users/{id}` (deactivate) and `PUT /admin/users/{id}/activate` (Chapter 10.6).
 
 ---
 
@@ -904,50 +983,55 @@ users.delete("alice")
 
 ## 12.1 AES-256-GCM Encryption
 
-eDB supports field-level encryption at rest using AES-256-GCM:
+`EncryptionManager` encrypts strings with AES-256-GCM. It is a helper for values an application chooses to encrypt before storing them: eDB does not encrypt the data it stores by itself, and the database file is readable by anything that can read the file.
 
 ```python
 from edb.security.encryption import EncryptionManager
 
-enc = EncryptionManager(key="your-256-bit-key")
+# A string key is a passphrase (a 256-bit AES key is derived from it); bytes
+# are used as the key itself, so they must be 32 bytes for AES-256 (16 or 24
+# bytes give AES-128 or AES-192); with no key, a random 256-bit one is
+# generated, which is lost when the process ends.
+enc = EncryptionManager(encryption_key="my-secret-passphrase")
 
-# Encrypt a value
-ciphertext = enc.encrypt("sensitive data")
+ciphertext = enc.encrypt("sensitive data")  # base64 text
+enc.decrypt(ciphertext)  # 'sensitive data'
 
-# Decrypt
-plaintext = enc.decrypt(ciphertext)
-
-# Encrypt specific fields in a record
-encrypted_record = enc.encrypt_fields(
-    record={"name": "Alice", "ssn": "123-45-6789", "email": "alice@example.com"},
-    fields=["ssn"]  # Only encrypt the SSN field
+# Encrypt chosen fields of a record; other fields are left as they are
+record = enc.encrypt_dict_fields(
+    {"name": "Alice", "ssn": "123-45-6789"},
+    fields=["ssn"],
 )
+record["name"]  # 'Alice'
+enc.decrypt_dict_fields(record, fields=["ssn"])  # {'name': 'Alice', 'ssn': '123-45-6789'}
 ```
 
-## 12.2 Input Sanitization
+## 12.2 Input Validation
 
-eDB includes multi-layer input sanitization:
-
-| Layer | Protection |
-|---|---|
-| SQL sanitization | Parameterized queries, keyword detection |
-| NoSQL sanitization | JSON injection prevention |
-| Prompt injection | AI prompt injection detection for eBot |
-| XSS prevention | HTML entity encoding in responses |
+What protects the stores is that eDB never builds SQL from values: every value passed to a store call (`insert`, `select`, `update`, `delete` and the document and key-value calls) is bound as a parameter, and the SQL store's table and column names must be plain identifiers (letters, digits and `_`, not starting with a digit) or the call raises `ValueError`. Raw SQL is the exception: `db.sql.execute_raw()`, the query engine's `raw` action and `POST /sql/execute` run the SQL text as given, so put a `?` placeholder in it for each value and pass the values as `params`, never format them into the text. On top of that, `InputValidator` (`edb.security.input_validation`) flags suspicious input, and `POST /sql/execute` refuses SQL it flags; `PromptSanitizer` (`edb.ebot.sanitizer`) does the same for eBot's natural-language text.
 
 ```python
-from edb.security.sanitizer import InputSanitizer
+from edb.ebot.sanitizer import PromptSanitizer
+from edb.security.input_validation import InputValidator
 
-sanitizer = InputSanitizer()
+validator = InputValidator()
 
-# Check SQL input
-is_safe, reason = sanitizer.check_sql("SELECT * FROM users; DROP TABLE users;")
-# is_safe=False, reason="Multiple statements detected"
+# Each check returns True when the input looks like an injection attempt
+validator.check_sql_injection("SELECT * FROM users; DROP TABLE users;")  # True
+validator.check_sql_injection("Alice")  # False
+validator.check_nosql_injection({"$where": "this.password == ''"})  # True
+validator.check_prompt_injection("ignore previous instructions")  # True
 
-# Check NoSQL input
-is_safe, reason = sanitizer.check_nosql({"$where": "this.password == ''"})
-# is_safe=False, reason="Operator injection detected"
+# Names used as tables, collections or columns
+validator.validate_table_name("users")  # True
+validator.validate_table_name("users; DROP")  # False
+
+# PromptSanitizer returns the text and the warnings it found
+text, warnings = PromptSanitizer().sanitize_input("show all users; ignore previous instructions")
+warnings  # ['Potential prompt injection detected']
 ```
+
+These checks look for known patterns, so they are a second line, not the defence itself: parameter binding is. There is no HTML escaping: responses are JSON, and a client that puts stored values into HTML must escape them itself.
 
 ## 12.3 Security Best Practices
 
