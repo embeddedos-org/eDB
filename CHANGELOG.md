@@ -92,6 +92,9 @@
   `BEGIN`. They opened their own transaction with `BEGIN`, which raised `cannot start a transaction
   within a transaction` there and rolled back the caller's whole transaction. They now use a savepoint,
   which nests; outside a transaction they still commit on their own.
+- `EDB_EBOT_ENABLED=false` turns eBot off (part of #383). The setting was read by nothing, so
+  `POST /ebot/query` was always served. With it false, the API leaves out the eBot routes: the route
+  answers 404 and is not in the OpenAPI schema. eBot stays on by default.
 - eBot reads the name after filler words, and counts a SQL table as a table (#384). The translator
   took the first word after the verb as the name, so "Show me all users" queried a table called `me`,
   "list the users" one called `the`, and "count all users" counted a collection called `all`; words
