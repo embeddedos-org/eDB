@@ -881,7 +881,7 @@ curl -X POST http://localhost:8000/ebot/query \
   -d '{"text": "Show me all users"}'
 ```
 
-The response carries the translated query and, with `"execute": true` (the default), its `result`. A select, find or key list holds at most one page of 100: `result.metadata.truncated` is `true` when more matches exist, and eBot cannot ask for the next page. Read further pages from the store's own routes with `limit` and `offset` (`GET /sql/tables/{table_name}`, `POST /docs/{collection}/find`, `GET /kv/keys`). The full response and its status codes are in `docs/api-reference.md`.
+The response carries the translated query and, with `"execute": true` (the default), its `result`. A select, find or key list holds at most one page of 100: `result.metadata.truncated` is `true` when more matches exist, and eBot cannot ask for the next page. Read further pages from the store's own routes with `limit` and `offset` (`GET /sql/tables/{table_name}`, `POST /docs/{collection}/find`, `GET /kv/keys`). These are offset pages over live data: a row, document or key written, deleted or expired between two requests shifts the later pages, so one can be repeated or missed. The full response and its status codes are in `docs/api-reference.md`.
 
 ---
 
