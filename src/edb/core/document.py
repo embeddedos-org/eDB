@@ -141,15 +141,28 @@ class DocumentStore:
                     f"RELEASE SAVEPOINT {savepoint}"
                 )
             except BaseException:
-                # Best effort, so the caller gets the error that failed the batch.
-                with suppress(Exception):
+                try:
                     self._e.execute(  # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query
                         f"ROLLBACK TO SAVEPOINT {savepoint}"
                     )
-                with suppress(Exception):
-                    self._e.execute(  # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query
-                        f"RELEASE SAVEPOINT {savepoint}"
-                    )
+                except BaseException:
+                    # The batch could not be undone on its own, so its rows are
+                    # still pending in the caller's transaction. Releasing the
+                    # savepoint here would keep them, and a caller that catches
+                    # the error and commits would store a failed batch
+                    # (eDB#360). Roll the whole transaction back instead: the
+                    # batch is atomic even when its own undo fails.
+                    with suppress(Exception):
+                        self._e.rollback()
+                else:
+                    # Best effort: the rows are already undone, so a failed
+                    # release cannot leave the batch committable.
+                    with suppress(Exception):
+                        self._e.execute(  # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query
+                            f"RELEASE SAVEPOINT {savepoint}"
+                        )
+                # Bare, so the caller gets the error that failed the batch
+                # rather than the cleanup's.
                 raise
             return result
         try:

@@ -29,6 +29,7 @@ Behaviour pinned as the code implements it:
 import itertools
 import sqlite3
 import threading
+from contextlib import suppress
 
 import pytest
 
@@ -165,6 +166,41 @@ def test_a_write_that_fails_mid_batch_is_undone_inside_the_callers_transaction(
         db.docs.insert("c", {"keep": 2})
     assert seen["n"] == 2
     assert [d.data for d in db.docs.find("c")] == [{"keep": 1}, {"keep": 2}]
+    db.close()
+
+
+def test_a_batch_whose_own_undo_fails_is_still_not_committable(tmp_path, monkeypatch):
+    # The batch's INSERT fails, and so does the ROLLBACK TO SAVEPOINT that would
+    # undo it, so the batch's rows are still pending in the caller's
+    # transaction. Releasing the savepoint there would keep them, and the caller
+    # catches the error and commits: the batch must still not be stored.
+    db = Database(str(tmp_path / "d.db"))
+    real_execute = StorageEngine.execute
+    seen = {"insert": 0, "rollback_to": 0}
+
+    def execute(engine, sql, params=()):
+        if sql.startswith("INSERT INTO _documents"):
+            seen["insert"] += 1
+            if seen["insert"] == 2:
+                raise sqlite3.OperationalError("disk I/O error")
+        if sql.startswith("ROLLBACK TO SAVEPOINT"):
+            seen["rollback_to"] += 1
+            raise sqlite3.OperationalError("disk I/O error")
+        return real_execute(engine, sql, params)
+
+    with suppress(sqlite3.OperationalError), db.transaction():
+        db.docs.insert("c", {"keep": 1})
+        monkeypatch.setattr(StorageEngine, "execute", execute)
+        # The caller gets the error that failed the batch, not the cleanup's.
+        with pytest.raises(sqlite3.OperationalError, match="disk I/O error"):
+            db.docs.insert_many("c", [{"a": 1}, {"b": 2}, {"c": 3}])
+        monkeypatch.undo()
+
+    assert seen["insert"] == 2, "the failing INSERT was never reached"
+    assert seen["rollback_to"] == 1, "the savepoint undo was never attempted"
+    # Not one document of the batch survived the caller's commit.
+    assert [d.data for d in db.docs.find("c")] == []
+    assert not db.docs._e.conn.in_transaction
     db.close()
 
 
