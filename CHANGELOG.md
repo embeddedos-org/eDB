@@ -4,6 +4,17 @@
 
 ### Added
 
+- `edb check` and a startup warning for views and triggers that reach eDB's internal tables (#334).
+  `POST /sql/execute` refuses to create them (#328), but one made another way (the `edb shell`, an
+  earlier release, any SQLite tool) stays in the file: a view over `_edb_users` shows password hashes
+  to anyone who may read it, and a trigger runs on every write to its table, through any route.
+  `edb check --db PATH` lists each one with the internal tables it reaches and exits 1 if there is
+  any (0 if not, 2 if the file cannot be checked); it opens the database read-only. The API logs a
+  warning for each one at startup and still starts. Nothing is dropped or refused. An object SQLite
+  cannot prepare is reported too, not skipped: one over an internal table that does not exist yet
+  (a file eDB has not initialised) is reported as reaching it, and any other as unchecked. They are found by
+  preparing, never running, a statement through each one under a SQLite authorizer, so quoted names
+  and views over views are found too.
 - `AuditLogger.checkpoint()` and `verify_checkpoint()`, and a `checkpoint` (`last_id`, `head`) in the
   `GET /admin/audit/verify` response. Recorded outside the database and passed back as
   `?last_id=...&head=...`, it shows whether entries up to it were deleted, which `verify_chain()` alone
@@ -53,10 +64,28 @@
   re-tried a run of word characters from every offset when no `=` followed it, so a 16,000-character
   insert took 1.7s of CPU and a longer one proportionally more (CodeQL `py/polynomial-redos`). The
   pairs are now read in a single pass: the same input takes 0.6ms.
+- Two `PUT /admin/users/{user_id}/activate` requests for the same user at the same time no longer
+  revoke a login made in between (#375). Each read the user, revoked its tokens and reactivated it as
+  separate steps, so both could see the user inactive; the second then revoked the tokens of a login
+  made after the first had reactivated the user, and answered `User is already active`. The
+  revocation and the reactivation are now one transaction that takes the write lock and checks the
+  user again, so the second request waits for the first, up to the 5 s busy timeout, and then finds
+  the user active and revokes nothing; a request that changes nothing (no such user, or already
+  active) is answered without the lock. If SQLite rolls the transaction back while the tokens are
+  revoked (a full disk, an I/O error), the user is not reactivated.
 - `KeyValueStore.set_many()` and `get_many()` now work inside `Database.transaction()` or a caller's
   `BEGIN`. They opened their own transaction with `BEGIN`, which raised `cannot start a transaction
   within a transaction` there and rolled back the caller's whole transaction. They now use a savepoint,
   which nests; outside a transaction they still commit on their own.
+- eBot reads the name after filler words, and counts a SQL table as a table (#384). The translator
+  took the first word after the verb as the name, so "Show me all users" queried a table called `me`,
+  "list the users" one called `the`, and "count all users" counted a collection called `all`; words
+  such as `me`, `the`, `all`, `every` and `my` are now skipped. `count <name>` and `how many <name>`
+  always counted a document collection, so "how many users" answered 0 for a SQL table of users; when
+  the name is a SQL table, `POST /ebot/query` now counts its rows. For this, the query engine gains a
+  SQL `count` action (`{"type": "sql", "action": "count", "table": ..., "where": ...}`, answering
+  `{"count": n}` like a document count) and `RelationalStore.count(table, where=None)`. Text that is
+  only filler words ("show all") is no longer read as a table name.
 - `KeyValueStore.get_many()` raises instead of returning when it cannot undo its own expired-key
   cleanup. Deleting an expired key can abort the whole transaction -- a trigger running
   `RAISE(ROLLBACK, ...)` does -- which destroys the savepoint, so the caller's transaction ends and
@@ -64,6 +93,13 @@
   autocommit outside the transaction the caller thought it still held. The cleanup is still
   best-effort when it can be undone cleanly: the expired rows simply stay until a later `get()` or
   `prune_expired()`.
+- `EDB_AUDIT_ENABLED` and `EDB_API_RELOAD` take effect (part of #383). Both were accepted and read by
+  nothing: `EDB_AUDIT_ENABLED=false` still wrote every audit entry, and `EDB_API_RELOAD=true` did not
+  turn reload on. With `EDB_AUDIT_ENABLED=false`, `AuditLogger.log()` now writes nothing and returns
+  0 (`AuditLogger(..., enabled=False)`), and the API logs a warning at startup; the entries already
+  stored can still be read and verified. Auditing stays on by default. `edb serve` reloads with
+  `--reload` or with `EDB_API_RELOAD=true`. `EDB_EBOT_ENABLED`, `EDB_CREATE_ADMIN` and the two
+  `EDB_EBOT_OPENAI_*` settings still have no effect (#382, #383).
 - `DocumentStore.update()` reads and writes the document in one transaction, so two updates of the
   same document at the same time no longer lose one of them. Both merges reported success, but the
   second write was based on the version before the first, so `PUT /docs/{collection}/{doc_id}` with
@@ -321,6 +357,14 @@
 - `StorageEngine.close()` (and `Database.close()`) closes the connections of every thread, not only
   the calling thread's. A thread that uses the engine afterwards opens a new connection; for
   `:memory:` that is a new, empty database.
+- An interrupt (`KeyboardInterrupt`, `SystemExit`) inside `Database.transaction()`,
+  `KeyValueStore.set_many()` or the expired-key cleanup in `KeyValueStore.get_many()` rolls the work
+  back and is re-raised (#359). They rolled back only on `Exception`, so an interrupt left the
+  connection inside its savepoint: the interrupted writes stayed visible on that connection, and
+  every later write on it looked saved and was never committed (the state #267 describes). Each
+  savepoint is now also opened inside the protected block, as `GraphStore.delete_node()` opens its
+  transaction, so an interrupt that lands just after it opens is undone too; if the `SAVEPOINT`
+  itself fails, nothing is rolled back. The other stores already handled this.
 - `PUT /kv/keys` returns 409 instead of storing an entry that could never be read over HTTP:
   `GET /kv/keys` lists keys, so an entry under the key `keys` could be written and deleted but not
   read back (#316). The key is reserved for writes over HTTP; `DELETE /kv/keys` still removes an
@@ -378,6 +422,14 @@
   `POST /sql/tables/{table_name}/select` and `POST /docs/{collection}/find` refuse `true`, `false`, `1.0`
   and `"2"` with 422; they were converted, so `"limit": true` returned one row and `"offset": "1"`
   skipped one (#299). Query strings are unchanged: `GET` routes still read `?limit=2`.
+- **Behavior change: the paged GET routes refuse a `limit` or `offset` that is not a whole number**
+  (#302). `GET /sql/tables/{table_name}`, `GET /kv/keys`, `GET /admin/audit` and `GET /graph/nodes`
+  read `?limit=1.0` as 1, `?limit=1_0` as 10 and `?offset= 5` (with a space before or after) as 5;
+  these are now refused with 422, as the JSON bodies refuse `1.0` (#299). A whole number, with an
+  optional `+` or `-` sign or leading zeros, is accepted as before, and a negative one still gets the
+  range error. Every refused value now gets the error type `value_error` ("must be a whole number"),
+  including `5.`, `1e2`, `0x10`, words and an empty value, which were already refused with
+  `int_parsing`.
 - **Behavior change: `GET /kv/keys` returns one page of keys.** It takes `limit` (1 to 1000, default
   100) and `offset`, like the other GET routes, and returns keys in key order; it returned every key
   in one response and ignored both. A client that read every key in one call must now page with an
@@ -387,6 +439,16 @@
   otherwise `ValueError`, or `TypeError` for a value that is not an `int`) and now always returns
   keys in key order; without `limit` it still returns every key. This changes the response of a
   published route, a breaking change under Semantic Versioning.
+- **Behavior change: `POST /ebot/query` answers a failed query with an error status** (#349). When
+  the translated query failed to parse or to run, the route answered 200 with the failure only in
+  `result.success` and `result.error`, so a client checking the status code saw success. It now
+  answers 422 if the query parser refuses the translated query and 400 if the store refuses it (a
+  missing table, a value it cannot take), with the same body; an unexpected error is no longer
+  caught, so it is a 500 and its message no longer reaches the client (it was returned in
+  `result.error`). A query that runs is still 200, and so are the earlier refusals (text eBot
+  cannot translate, a name or action the role may not use), which report `success: false`. The
+  top-level `success` says the text was translated and `result.success` whether it ran, so a 400 or
+  422 can carry `success: true` at the top; the published schema declares both 422 shapes.
 - **Behavior change: the `kv list` query returns one page of keys.** `POST /ebot/query` "list keys",
   like a `{"type": "kv", "action": "list"}` query run through `QueryPlanner`, returns at most 100 keys,
   in key order; it returned every key in one response (#280). The result's `metadata` gives the page's

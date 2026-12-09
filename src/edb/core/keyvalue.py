@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from .engine import StorageEngine
+from .paging import check_page_arg
 
 logger = logging.getLogger("edb.core.keyvalue")
 
@@ -42,22 +43,6 @@ _RELEASE_SAVEPOINT_SQL = "RELEASE SAVEPOINT " + _BATCH_SAVEPOINT
 # own bind-variable limit. SQLITE_MAX_VARIABLE_NUMBER is 999 on SQLite builds
 # before 3.32 and 32766 from 3.32 on, so this is valid on either.
 _DELETE_BATCH_FALLBACK = 900
-
-# The largest value SQLite can bind as an INTEGER; a larger limit or offset would
-# raise OverflowError while binding.
-_MAX_SQLITE_INT = 2**63 - 1
-
-
-def _check_page_arg(name: str, value: object) -> None:
-    """Raise unless `value` is an int SQLite can take as LIMIT or OFFSET."""
-    # Only a real int is accepted: a float or a bool (an int subclass) in range
-    # used to pass the range check, and SQLite read 2.0 as 2 and True as 1, or
-    # failed on 1.5 with "datatype mismatch".
-    if isinstance(value, bool) or not isinstance(value, int):
-        raise TypeError(f"{name} must be an int, not {type(value).__name__}")
-    if not 0 <= value <= _MAX_SQLITE_INT:
-        raise ValueError(f"{name} must be between 0 and {_MAX_SQLITE_INT}, not {value}")
-
 
 def _prefix_upper_bound(prefix: str) -> str | None:
     """Smallest string greater than every string that starts with `prefix`.
@@ -201,8 +186,8 @@ class KeyValueStore:
         more than the first one.
         """
         if limit is not None:
-            _check_page_arg("limit", limit)
-        _check_page_arg("offset", offset)
+            check_page_arg("limit", limit)
+        check_page_arg("offset", offset)
         # SQLite reads LIMIT -1 as "no limit".
         page = (-1 if limit is None else limit, offset)
         now = time.time()
@@ -279,8 +264,12 @@ class KeyValueStore:
         if keys_to_delete:
             # Savepoint, not BEGIN/COMMIT, so this cleanup nests inside a
             # caller's transaction (eDB#142); RELEASE commits it when none is open.
-            self._e.execute(_SAVEPOINT_SQL)
+            opened = False
             try:
+                # Inside the try, so an interrupt that lands just after the
+                # savepoint opens still undoes it (eDB#359).
+                self._e.execute(_SAVEPOINT_SQL)
+                opened = True
                 # Only rows still expired: a value written since the SELECT stays.
                 # Batched because this DELETE binds one parameter per key plus
                 # one for `now`: the SELECT above can legally bind every
@@ -307,7 +296,14 @@ class KeyValueStore:
                     len(keys_to_delete),
                     exc_info=True,
                 )
+                if opened:
+                    self._rollback_batch()
+            except BaseException:
+                # An interrupt is not swallowed like the errors above, but the
+                # savepoint is still undone first: left open, every later write
+                # on this connection would never be committed (eDB#359).
                 self._rollback_batch()
+                raise
 
         return result
 
@@ -318,14 +314,23 @@ class KeyValueStore:
         expires_at = time.time() + ttl if ttl is not None else None
         batch = [(k, self._encode(v), expires_at) for k, v in mapping.items()]
 
-        self._e.execute(_SAVEPOINT_SQL)
+        opened = False
         try:
+            # Inside the try, so an interrupt that lands just after the
+            # savepoint opens still undoes it (eDB#359).
+            self._e.execute(_SAVEPOINT_SQL)
+            opened = True
             for args in batch:
                 self._e.execute("INSERT OR REPLACE INTO _kv (key, value, expires_at) VALUES (?, ?, ?)", args)
             self._e.execute(_RELEASE_SAVEPOINT_SQL)
-        except Exception as e:
-            self._rollback_batch()
-            raise e
+        except BaseException as e:
+            # BaseException, so an interrupt mid-batch undoes the batch too and
+            # does not leave the savepoint open (eDB#359). If SAVEPOINT itself
+            # failed there is nothing to undo, and a caller's transaction is
+            # left alone.
+            if opened or not isinstance(e, sqlite3.Error):
+                self._rollback_batch()
+            raise
 
         return [KVEntry(key=k, value=v, expires_at=expires_at) for k, v in mapping.items()]
 

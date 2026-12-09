@@ -17,6 +17,7 @@ from edb.auth.token_blacklist import TokenBlacklist
 from edb.auth.users import UserManager
 from edb.config import EDBConfig
 from edb.core.database import Database
+from edb.core.schema_check import find_internal_reach
 from edb.security.audit import AuditLogger
 from edb.security.encryption import EncryptionManager
 from edb.security.input_validation import InputValidator
@@ -72,9 +73,51 @@ class AppState:
         except sqlite3.Error as e:
             logger.warning("Skipped removing expired revoked tokens at startup: %s", e)
         self.rbac = RBACManager()
-        self.audit = AuditLogger(self.database.engine, key=self.config.audit_key or None)
+        self.audit = AuditLogger(
+            self.database.engine,
+            key=self.config.audit_key or None,
+            enabled=self.config.audit_enabled,
+        )
+        if not self.config.audit_enabled:
+            logger.warning(
+                "Audit logging is disabled (EDB_AUDIT_ENABLED=false): no audit entries are written"
+            )
         self.encryption = EncryptionManager(self.config.encryption_key)
         self.validator = InputValidator()
+        # Last, once every internal table exists: a view over _edb_audit_log
+        # cannot be prepared before AuditLogger creates the table, and would
+        # be missed.
+        self._warn_about_internal_reach()
+
+    def _warn_about_internal_reach(self) -> None:
+        """Log each view and trigger that reaches eDB's internal tables (eDB#334).
+
+        Report only: the API still starts. POST /sql/execute refuses to create
+        such objects (eDB#328), so these were made another way.
+        """
+        try:
+            found = find_internal_reach(self.database.engine.conn)
+        except sqlite3.Error as e:
+            logger.warning("Could not check views and triggers at startup: %s", e)
+            return
+        for item in found:
+            if item.unchecked is not None:
+                logger.warning(
+                    "The %s %r could not be checked for reaching eDB's internal tables (%r); "
+                    "run `edb check`",
+                    item.kind,
+                    item.name,
+                    item.unchecked,
+                )
+                continue
+            logger.warning(
+                "The %s %r reaches eDB's internal tables (%s); run `edb check` and drop it "
+                "unless it was created on purpose",
+                item.kind,
+                item.name,
+                # repr(), so a crafted name cannot forge a log line.
+                ", ".join(repr(table) for table in item.tables),
+            )
 
 
 def get_app_state(request: Request) -> AppState:

@@ -15,10 +15,11 @@ from datetime import UTC, datetime
 from typing import Any
 
 from edb.core.engine import StorageEngine
+from edb.core.paging import MAX_SQLITE_INT, check_page_arg
 
 AUDIT_TABLE = "_edb_audit_log"
 # The largest id SQLite can store; a larger last_id would make it raise OverflowError.
-MAX_ENTRY_ID = 2**63 - 1
+MAX_ENTRY_ID = MAX_SQLITE_INT
 
 # How entry_hash is computed; stored per entry so older logs still verify.
 # 1: "|"-joined text without username and ip_address (logs written before 2).
@@ -46,25 +47,35 @@ _HASHED_FIELDS = (
     "ip_address",
 )
 
-# The largest value SQLite can bind as an INTEGER.
-_MAX_SQLITE_INT = 2**63 - 1
-
-
-def _check_page_arg(name: str, value: object, minimum: int) -> None:
-    """Raise unless `value` is an int SQLite can take as LIMIT or OFFSET."""
-    # bool is an int subclass, and SQLite would convert a str or float ("-1" and
-    # -1.0 both mean "no limit"), so only a real int is accepted.
-    if isinstance(value, bool) or not isinstance(value, int):
-        raise TypeError(f"{name} must be an int, not {type(value).__name__}")
-    if not minimum <= value <= _MAX_SQLITE_INT:
-        raise ValueError(f"{name} must be between {minimum} and {_MAX_SQLITE_INT}, not {value}")
-
-
 class AuditLogger:
     """Append-only audit log with hash chain verification."""
 
-    def __init__(self, engine: StorageEngine, key: str | None = None) -> None:
+    def __init__(self, engine: StorageEngine, key: str | None = None, enabled: bool = True) -> None:
+        """Open the audit log on ``engine``, creating its table if needed.
+
+        Args:
+            engine: The storage engine holding the audit table.
+            key: The secret for keyed entry hashes (EDB_AUDIT_KEY), or None.
+            enabled: False makes log() write nothing (EDB_AUDIT_ENABLED,
+                eDB#383); reading and verifying the entries already stored
+                work either way. Must be a bool.
+
+        Raises:
+            TypeError: if ``enabled`` is not a bool.
+
+        Example::
+
+            audit = AuditLogger(StorageEngine(":memory:"))
+            audit.log(event_type="auth", action="login", user_id="u1")  # 1
+            AuditLogger(StorageEngine(":memory:"), enabled=False).log(
+                event_type="auth", action="login"
+            )  # 0
+        """
+        if not isinstance(enabled, bool):
+            # A string such as "false" is truthy, so it would leave auditing on.
+            raise TypeError(f"enabled must be a bool, not {type(enabled).__name__}")
         self._engine = engine
+        self._enabled = enabled
         # With a key, new entries are written as version 3 (keyed); without one
         # as version 2, and a log holding version 3 entries cannot be verified.
         self._key = key.encode("utf-8") if key else None
@@ -118,7 +129,21 @@ class AuditLogger:
         details: dict[str, Any] | None = None,
         ip_address: str | None = None,
     ) -> int:
-        """Log an audit event. Returns the entry ID."""
+        """Log an audit event.
+
+        Args:
+            event_type: The kind of event, such as "auth", "admin" or "security".
+            action: What happened, such as "login" or "user_deactivated".
+            user_id: The acting user's id, if any.
+            username: The acting user's name, if any.
+            details: Extra JSON-serializable detail, stored as JSON text.
+            ip_address: The client's address, if known.
+
+        Returns:
+            The new entry's id, or 0 when logging is disabled (nothing is written).
+        """
+        if not self._enabled:
+            return 0
         details_json = json.dumps(details) if details else None
         with self._lock:
             timestamp = datetime.now(UTC).isoformat()
@@ -166,8 +191,8 @@ class AuditLogger:
         # Checked here, not only by GET /admin/audit (eDB#217): SQLite reads a
         # negative LIMIT as "no limit", ignores a negative OFFSET, and cannot bind
         # a value past its 64-bit range.
-        _check_page_arg("limit", limit, 1)
-        _check_page_arg("offset", offset, 0)
+        check_page_arg("limit", limit, 1)
+        check_page_arg("offset", offset)
         sql = f'SELECT * FROM "{AUDIT_TABLE}"'
         params: list[Any] = []
         conditions = []
@@ -242,10 +267,16 @@ class AuditLogger:
         """Verify the integrity of the audit log hash chain.
 
         Returns (is_valid, message).
+
+        With a key configured, the log must hold a keyed entry, since a logger
+        given a key writes one; a log without one was emptied or rewritten. A
+        disabled logger (EDB_AUDIT_ENABLED=false) writes none, so then that
+        requirement does not apply (eDB#383); every entry's hash and chain
+        link are still checked.
         """
         rows = self._engine.fetchall(f'SELECT * FROM "{AUDIT_TABLE}" ORDER BY id ASC')
         if not rows:
-            if self._key is not None:
+            if self._key is not None and self._enabled:
                 # A logger given a key always writes a keyed entry, so with a key
                 # configured an empty log means its entries were deleted.
                 return False, (
@@ -276,7 +307,7 @@ class AuditLogger:
 
             prev_hash = row["entry_hash"]
 
-        if self._key is not None and not keyed_seen:
+        if self._key is not None and self._enabled and not keyed_seen:
             return False, (
                 "No keyed entry (hash_version 3) although an audit key is configured: "
                 "the keyed entries were removed or rewritten"
