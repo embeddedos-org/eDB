@@ -145,9 +145,11 @@ class TestSearch:
     def test_search_on_missing_index_returns_empty(self, fts):
         assert fts.search("missing_index", "query") == []
 
-    def test_malformed_query_returns_empty_via_exception_path(self, articles):
+    def test_malformed_query_raises_value_error(self, articles):
+        # It returned [], the same as no match (eDB#413).
         articles.index_document("articles", "1", {"title": "Hello", "body": "world"})
-        assert articles.search("articles", '"unclosed') == []
+        with pytest.raises(ValueError, match="refused query"):
+            articles.search("articles", '"unclosed')
 
     def test_search_respects_limit(self, articles):
         for i in range(5):

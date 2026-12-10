@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import re
+import sqlite3
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, TypeVar
@@ -183,8 +184,20 @@ class FullTextSearch:
                 f"WHERE {tbl} MATCH ? ORDER BY rank LIMIT ?",
                 (query, limit),
             ).fetchall()
-        except Exception:
-            return []
+        except sqlite3.OperationalError as e:
+            # FTS5 refuses a malformed query (an unclosed quote, a bare AND, a
+            # column the index lacks) with SQLITE_ERROR. A failing or locked
+            # database has codes of its own, and is raised as it is: every
+            # error used to be returned as no results, so a caller could not
+            # tell a bad query or a failing disk from no match (eDB#413).
+            # SQLITE_ERROR also covers an index whose table was dropped or
+            # altered outside eDB, so the message gives SQLite's reason rather
+            # than blaming the query.
+            if getattr(e, "sqlite_errorcode", None) == sqlite3.SQLITE_ERROR:
+                raise ValueError(
+                    f"Full-text search of index {index!r} refused query {query!r}: {e}"
+                ) from e
+            raise
         results = []
         for row in rows:
             fd = {f: row[f] for f in fields}
