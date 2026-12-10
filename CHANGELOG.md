@@ -103,6 +103,14 @@
   event type and action (not the user) and answers as the change did; the change then has no audit
   entry. Any other error still raises. A login or a refusal changes no data, so a failed audit write
   there is still an error.
+- Two password changes made at once with the same current password no longer both succeed (#403).
+  `UserManager.change_password()` verified the current password, hashed the new one, then wrote it
+  with an unconditional `UPDATE`, so a second change that had verified the same password in the
+  meantime overwrote the first, both reported success, and the last write chose the password. The
+  write now applies only over the hash that was verified: a change overtaken by another one writes
+  nothing and returns `False`, and `POST /auth/password` answers it with 400, "Wrong current
+  password". If the other change set the same password again, the password given is still
+  current, so the change goes ahead.
 - `KeyValueStore.set_many()` and `get_many()` now work inside `Database.transaction()` or a caller's
   `BEGIN`. They opened their own transaction with `BEGIN`, which raised `cannot start a transaction
   within a transaction` there and rolled back the caller's whole transaction. They now use a savepoint,
