@@ -5,6 +5,7 @@ Uses Pydantic Settings to load configuration from environment variables and .env
 
 from __future__ import annotations
 
+import importlib.util
 import logging
 import secrets
 
@@ -12,6 +13,15 @@ from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings
 
 logger = logging.getLogger("edb.config")
+
+
+# The values EDB_EBOT_PROVIDER accepts (eDB#382).
+EBOT_PROVIDERS = ("rule_based", "openai")
+
+
+def _openai_installed() -> bool:
+    """Return whether the ``openai`` package (the ``ebot`` extra) can be imported."""
+    return importlib.util.find_spec("openai") is not None
 
 
 def _generate_random_secret(name: str) -> str:
@@ -84,6 +94,33 @@ class EDBConfig(BaseSettings):
         if value and len(value) < 32:
             raise ValueError("audit_key (EDB_AUDIT_KEY) must be at least 32 characters")
         return value
+
+    @field_validator("ebot_provider")
+    @classmethod
+    def _known_ebot_provider(cls, value: str) -> str:
+        # Refused once, at startup: an unknown provider failed every eBot request.
+        if value not in EBOT_PROVIDERS:
+            raise ValueError(
+                f"ebot_provider (EDB_EBOT_PROVIDER) must be one of {', '.join(EBOT_PROVIDERS)}"
+            )
+        return value
+
+    @model_validator(mode="after")
+    def _openai_settings_usable(self) -> EDBConfig:
+        # Each of these made every eBot request fail; refuse them once, at startup.
+        # With eBot turned off they cannot fail a request, so a stale provider
+        # setting does not stop the service from starting.
+        if not self.ebot_enabled or self.ebot_provider != "openai":
+            return self
+        if not self.ebot_openai_api_key.strip():
+            raise ValueError("EDB_EBOT_PROVIDER=openai needs EDB_EBOT_OPENAI_API_KEY")
+        if not self.ebot_openai_model.strip():
+            raise ValueError("EDB_EBOT_OPENAI_MODEL must not be empty")
+        if not _openai_installed():
+            raise ValueError(
+                "EDB_EBOT_PROVIDER=openai needs the openai package: pip install edb[ebot]"
+            )
+        return self
 
     @model_validator(mode="after")
     def _ensure_secrets(self) -> EDBConfig:

@@ -88,7 +88,15 @@ class PromptSanitizer:
                     error=f"Invalid or reserved name: '{name}'",
                 )
 
-        action = query.get("action", "")
+        action = query.get("action")
+        # An LLM can answer any JSON: a list or object here made the
+        # permission lookup below raise TypeError, a 500, and a missing or
+        # empty action was reported as a permission error (eDB#388 review).
+        if not isinstance(action, str) or not action:
+            return TranslationResult(
+                original_text=result.original_text,
+                error=f"Invalid query action: {action!r}",
+            )
         if action == "raw" and query.get("raw_sql") != LIST_TABLES_SQL:
             return TranslationResult(
                 original_text=result.original_text,

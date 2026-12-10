@@ -79,6 +79,20 @@
   re-tried a run of word characters from every offset when no `=` followed it, so a 16,000-character
   insert took 1.7s of CPU and a longer one proportionally more (CodeQL `py/polynomial-redos`). The
   pairs are now read in a single pass: the same input takes 0.6ms.
+- `EDB_EBOT_PROVIDER=openai` now makes eBot translate with the LLM (`LLMTranslator`, with the `ebot`
+  extra), using `EDB_EBOT_OPENAI_API_KEY` and `EDB_EBOT_OPENAI_MODEL`. Before, nothing built the LLM
+  translator, the two settings were never read, and every `POST /ebot/query` answered "Provider
+  'openai' not available". The LLM's query goes through the same checks as a rule-based one
+  (permissions, no internal tables, no raw SQL but the table list) before it runs. A query with no
+  `action`, an empty one or one that is not a string is refused as an invalid action (a non-string
+  made that check raise a 500, and a missing one was reported as a permission error), and so is an
+  LLM answer that is not a JSON object. Each LLM call waits at most 30 seconds, with one retry (`LLMTranslator`'s
+  `timeout` and `max_retries`); the client's default was 10 minutes. Startup now refuses an
+  `EDB_EBOT_PROVIDER` other than `rule_based` or `openai`, and `openai` without a non-blank
+  `EDB_EBOT_OPENAI_API_KEY`, with an empty `EDB_EBOT_OPENAI_MODEL`, or without the `openai`
+  package, instead of failing each request. Such a setting now stops the whole service from
+  starting, not only eBot; with `EDB_EBOT_ENABLED=false` the openai settings are not checked.
+  (eDB#382)
 - Two `PUT /admin/users/{user_id}/activate` requests for the same user at the same time no longer
   revoke a login made in between (#375). Each read the user, revoked its tokens and reactivated it as
   separate steps, so both could see the user inactive; the second then revoked the tokens of a login

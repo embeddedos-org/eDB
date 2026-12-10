@@ -1139,7 +1139,7 @@ curl -X GET "http://localhost:8000/admin/audit/verify?last_id=42&head=..." \
 
 ## 14.1 Overview
 
-eBot turns short natural-language requests into eDB's dict query format (Chapter 8), which the query engine then runs. It does not produce SQL text. The translator built in is rule-based: it recognises a fixed set of phrasings, listed in 14.3, and answers anything else with an error that suggests one. Over HTTP, `POST /ebot/query` translates and, by default, runs the query (Chapter 10.7).
+eBot turns short natural-language requests into eDB's dict query format (Chapter 8), which the query engine then runs. It does not produce SQL text. The default translator is rule-based: it recognises a fixed set of phrasings, listed in 14.3, and answers anything else with an error that suggests one. With `EDB_EBOT_PROVIDER=openai`, an OpenAI model translates instead (14.5). Over HTTP, `POST /ebot/query` translates and, by default, runs the query (Chapter 10.7).
 
 ## 14.2 Rule-Based Translation
 
@@ -1220,7 +1220,9 @@ result = translator.translate("find in logs where user = Alice")
 result = PromptSanitizer().validate_translation(result, user_role="read_only")
 ```
 
-It is a separate class: `POST /ebot/query` uses `NLQueryTranslator`, which accepts only `provider="rule_based"`. The configuration offers `EDB_EBOT_PROVIDER=openai` (with `EDB_EBOT_OPENAI_API_KEY` and `EDB_EBOT_OPENAI_MODEL`), but setting it makes every eBot request fail with `Provider 'openai' not available. Use 'rule_based'.`; leave it at `rule_based`. To use the LLM, call `LLMTranslator` yourself and run the query it returns with the query engine.
+`POST /ebot/query` uses it when `EDB_EBOT_PROVIDER=openai`. Install the `ebot` extra and set `EDB_EBOT_OPENAI_API_KEY`, and `EDB_EBOT_OPENAI_MODEL` for a model other than `gpt-3.5-turbo`. eDB checks these when it starts and refuses to start, not only eBot, if the key is missing or blank, the model is empty, or `openai` is not installed; with `EDB_EBOT_ENABLED=false` they are not checked. The model's query goes through the same checks as a rule-based one before it runs (14.4), so a read-only user still cannot write and no one can name an internal table. Each call waits at most 30 seconds, with one retry. If the model cannot be reached or answers something that is not a query, the request answers 200 with `success: false` and the reason in `error`, as an unrecognised question does.
+
+**What leaves your network:** with this provider, every eBot request sends the question's text and the names of the database's SQL tables to OpenAI. Leave the provider at `rule_based` where those must stay local. The route always calls OpenAI's own API: it has no setting for `base_url`, so to use another compatible server, call `LLMTranslator` yourself as above and run its query with the query engine.
 
 ---
 
@@ -1559,7 +1561,9 @@ There is no restore call in the library: restoring replaces the database file, s
 | `EDB_RATE_LIMIT_ENABLED` | `true` | Rate-limit API requests per client IP, counted in each server process's memory |
 | `EDB_RATE_LIMIT_REQUESTS` | `100` | Requests allowed per window |
 | `EDB_RATE_LIMIT_WINDOW_SECONDS` | `60` | Length of the rate-limit window |
-| `EDB_EBOT_PROVIDER` | `rule_based` | eBot translator; only `rule_based` works (14.5) |
+| `EDB_EBOT_PROVIDER` | `rule_based` | eBot translator: `rule_based`, or `openai` to translate with an OpenAI model (14.5) |
+| `EDB_EBOT_OPENAI_API_KEY` | (unset) | OpenAI API key; required with `EDB_EBOT_PROVIDER=openai` |
+| `EDB_EBOT_OPENAI_MODEL` | `gpt-3.5-turbo` | OpenAI model for `EDB_EBOT_PROVIDER=openai` |
 | `EDB_AUDIT_ENABLED` | `true` | Write audit log entries. With `false`, the API logs a warning at startup and writes none, and `GET /admin/audit/verify` checks only the entries already there. |
 | `EDB_API_RELOAD` | `false` | Restart `edb serve` when the source changes, as `--reload` does |
 | `EDB_EBOT_ENABLED` | `true` | Serve eBot. With `false`, `POST /ebot/query` answers 404 and is not in the OpenAPI schema |
@@ -1762,7 +1766,8 @@ npm install      # Reinstall dependencies
 - [x] React frontend with SQL editor
 - [x] Browser standalone version
 - [x] CI/CD pipeline
-- [ ] LLM-powered eBot (OpenAI/local models)
+- [x] LLM-powered eBot (OpenAI)
+- [ ] eBot with local models
 - [ ] Graph data model (Neo4j-style)
 - [ ] Multi-node clustering (eDBE)
 - [ ] GraphQL and gRPC interfaces
