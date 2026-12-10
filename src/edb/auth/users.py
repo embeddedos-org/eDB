@@ -271,7 +271,12 @@ class UserManager:
         return False
 
     def change_password(self, user_id: str, current_password: str, new_password: str) -> bool:
-        """Change a user password after verifying the current one."""
+        """Change a user password after verifying the current one.
+
+        Returns False if the user does not exist, the current password is wrong,
+        or another change replaced the password after it was verified here: two
+        changes with the same current password no longer both succeed (eDB#403).
+        """
         user = self.get_by_id(user_id)
         if user is None:
             return False
@@ -280,9 +285,14 @@ class UserManager:
         validate_password_strength(new_password)
         new_hash = self._hash_password(new_password)
         now = datetime.now(UTC).isoformat()
+        # Only over the hash that was verified. bcrypt takes long enough for
+        # another change to verify the same current password and write first;
+        # an unconditional UPDATE then overwrote that change and still reported
+        # success, and the last write chose the password.
         cursor = self._engine.execute(
-            f'UPDATE "{USERS_TABLE}" SET password_hash = ?, updated_at = ? WHERE id = ?',
-            (new_hash, now, user_id),
+            f'UPDATE "{USERS_TABLE}" SET password_hash = ?, updated_at = ? '
+            "WHERE id = ? AND password_hash = ?",
+            (new_hash, now, user_id, user.password_hash),
         )
         self._engine.commit()
         return bool(cursor.rowcount > 0)
