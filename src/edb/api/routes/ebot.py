@@ -152,7 +152,24 @@ def ebot_query(
         # The planner reports a store's refusal (a missing table, a bad value)
         # as success=False rather than raising; anything it does raise is a
         # bug or an outage, and is left to become a 500.
-        result = planner.execute(parsed)
+        try:
+            result = planner.execute(parsed)
+        except Exception as e:
+            # Recorded before the 500, as every executed query is below
+            # (eDB#367). With audit.log(), not log_audit(): this records a
+            # failure, not a committed change, so a failed write is an error
+            # too (still a 500, with this one attached as its context).
+            state.audit.log(
+                event_type="ebot",
+                action="nl_query_failed",
+                user_id=user.get("sub"),
+                details={
+                    "text": sanitized_text[:100],
+                    "query_type": translation.translated_query.get("type"),
+                    "error": type(e).__name__,
+                },
+            )
+            raise
         response["result"] = result.model_dump(mode="json")
         state.log_audit(
             event_type="ebot",
