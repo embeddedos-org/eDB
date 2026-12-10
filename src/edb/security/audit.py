@@ -9,14 +9,16 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import logging
 import sqlite3
 import threading
-from contextlib import suppress
 from datetime import UTC, datetime
 from typing import Any
 
 from edb.core.engine import StorageEngine
 from edb.core.paging import MAX_SQLITE_INT, check_page_arg
+
+logger = logging.getLogger("edb.security.audit")
 
 AUDIT_TABLE = "_edb_audit_log"
 # The largest id SQLite can store; a larger last_id would make it raise OverflowError.
@@ -142,6 +144,12 @@ class AuditLogger:
 
         Returns:
             The new entry's id, or 0 when logging is disabled (nothing is written).
+
+        Writers in other processes are serialised by SQLite's write lock, so each
+        entry chains to the one before it (eDB#399). Inside a caller's
+        transaction the lock is the caller's: call this after the transaction's
+        first write, or after BEGIN IMMEDIATE, or a concurrent writer can make
+        this one fail with "database is locked" instead of waiting.
         """
         if not self._enabled:
             return 0
@@ -167,11 +175,13 @@ class AuditLogger:
             except BaseException:
                 # BaseException, so an interrupt does not leave the connection in
                 # the transaction (eDB#267, eDB#359); harmless if BEGIN failed.
-                # A failed ROLLBACK must not replace the error being raised:
-                # rollback() has then discarded the connection, so nothing is
-                # left in the transaction.
-                with suppress(sqlite3.Error):
+                # A failed ROLLBACK must not replace the error being raised, so
+                # it is logged instead: rollback() has then discarded the
+                # connection, so nothing is left in the transaction.
+                try:
                     engine.rollback()
+                except sqlite3.Error as rollback_error:
+                    logger.error("Could not roll back a failed audit write: %s", rollback_error)
                 raise
             return entry_id
 

@@ -7,6 +7,7 @@ so verify_chain() reported the log as tampered. Two loggers on two engines
 here stand in for two processes.
 """
 
+import logging
 import sqlite3
 import threading
 
@@ -16,35 +17,39 @@ from edb.core.engine import StorageEngine
 from edb.security.audit import AuditLogger
 
 
-@pytest.fixture
-def two_writers(tmp_path):
+def test_a_writer_that_read_the_newest_hash_is_not_overtaken(tmp_path):
     path = str(tmp_path / "audit.db")
     first = AuditLogger(StorageEngine(path))
-    second = AuditLogger(StorageEngine(path))
-    return first, second
-
-
-def test_a_writer_that_read_the_newest_hash_is_not_overtaken(two_writers):
-    first, second = two_writers
+    second_engine = StorageEngine(path)
+    second = AuditLogger(second_engine)
     first.log(event_type="auth", action="login", user_id="u0")
     read_hash = threading.Event()
-    second_done = threading.Event()
+    # Set when the second writer reaches the write lock, or, without the lock
+    # (master), when it has written its entry. No timer decides the order.
+    second_moved = threading.Event()
     real_get_last_hash = first._get_last_hash
+    real_execute = second_engine.execute
 
     def get_last_hash_then_pause():
-        # The first writer has read the newest hash; give the second writer
-        # time to write before the first inserts its entry.
+        # The first writer has read the newest hash; it goes on only once the
+        # second writer has reached the lock or written its entry.
         value = real_get_last_hash()
         read_hash.set()
-        second_done.wait(timeout=1.0)
+        assert second_moved.wait(timeout=10.0), "the second writer never ran"
         return value
 
+    def execute_and_report(sql, params=()):
+        if sql.startswith("BEGIN"):
+            second_moved.set()
+        return real_execute(sql, params)
+
     first._get_last_hash = get_last_hash_then_pause  # type: ignore[method-assign]
+    second_engine.execute = execute_and_report  # type: ignore[method-assign]
 
     def second_writer():
-        read_hash.wait(timeout=5.0)
+        assert read_hash.wait(timeout=10.0)
         second.log(event_type="auth", action="login", user_id="u2")
-        second_done.set()
+        second_moved.set()
 
     thread = threading.Thread(target=second_writer)
     thread.start()
@@ -118,7 +123,7 @@ def test_a_failed_write_leaves_no_transaction_open(tmp_path, monkeypatch):
     assert audit.verify_chain()[0] is True
 
 
-def test_a_failed_rollback_does_not_replace_the_error(tmp_path, monkeypatch):
+def test_a_failed_rollback_does_not_replace_the_error(tmp_path, monkeypatch, caplog):
     engine = StorageEngine(str(tmp_path / "audit.db"))
     audit = AuditLogger(engine)
     real_rollback = engine.rollback
@@ -132,6 +137,11 @@ def test_a_failed_rollback_does_not_replace_the_error(tmp_path, monkeypatch):
 
     monkeypatch.setattr(audit, "_hash", interrupted)
     monkeypatch.setattr(engine, "rollback", rollback_fails)
-    with pytest.raises(KeyboardInterrupt):
+    with (
+        caplog.at_level(logging.ERROR, logger="edb.security.audit"),
+        pytest.raises(KeyboardInterrupt),
+    ):
         audit.log(event_type="auth", action="login", user_id="u1")
     assert not engine.conn.in_transaction
+    # Not raised, but not lost either: the rollback's failure is logged.
+    assert "Could not roll back a failed audit write: disk I/O error" in caplog.text
