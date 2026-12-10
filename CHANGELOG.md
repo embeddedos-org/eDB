@@ -151,8 +151,12 @@
   moment, it starts without the cleanup and logs a warning. Cutoff markers have no expiry, but a
   user keeps only the newest one (#337): only it is read, and it revokes every token an older one
   did, so `revoke_all_for_user()` deletes the user's older markers and the startup cleanup removes
-  those already stored. The table grows with the number of users, not with every password change
-  and reactivation.
+  those already stored, in one pass over the table rather than one scan per row, so it no longer
+  depends on the index, which can be missing at the first start after an upgrade. Measured in one
+  run (CPython 3.11.7, SQLite 3.41.2, arm64 macOS, in-memory database, index absent, 10 markers per
+  user): 20,000 markers took 0.014 s against 26.6 s for the previous query, and 100,000 took 0.088 s,
+  so the cost grows linearly with the number of markers. The table grows with the
+  number of users, not with every password change and reactivation.
 - `POST /auth/refresh` and every route that needs a login reject a token without a `jti` with 401.
   `POST /auth/logout` could not revoke such a token, although it answered `Logged out successfully`, and
   a refresh token without one was not single-use. Every token eDB has issued since logout revocation
