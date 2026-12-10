@@ -1562,10 +1562,11 @@ There is no restore call in the library: restoring replaces the database file, s
 | `EDB_EBOT_PROVIDER` | `rule_based` | eBot translator; only `rule_based` works (14.5) |
 | `EDB_AUDIT_ENABLED` | `true` | Write audit log entries. With `false`, the API logs a warning at startup and writes none, and `GET /admin/audit/verify` checks only the entries already there. |
 | `EDB_API_RELOAD` | `false` | Restart `edb serve` when the source changes, as `--reload` does |
+| `EDB_EBOT_ENABLED` | `true` | Serve eBot. With `false`, `POST /ebot/query` answers 404 and is not in the OpenAPI schema |
 
 With several worker processes (`uvicorn --workers N`), each counts on its own, so a client can make up to the limit per worker.
 
-`EDB_EBOT_ENABLED`, `EDB_CREATE_ADMIN`, `EDB_EBOT_OPENAI_API_KEY` and `EDB_EBOT_OPENAI_MODEL` are accepted by `EDBConfig` but nothing reads them yet, so setting them has no effect: eBot is always on, and `edb admin create` creates an admin.
+`EDB_CREATE_ADMIN` is accepted by `EDBConfig` but nothing reads it yet, so setting it has no effect: `edb admin create` creates an admin.
 
 ## 20.2 `.env` File
 
