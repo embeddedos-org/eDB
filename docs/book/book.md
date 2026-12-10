@@ -975,7 +975,7 @@ users.deactivate_user(alice.id)
 users.get_by_id(alice.id).is_active  # False
 ```
 
-The last active admin cannot be demoted or deactivated: `update_role()` and `deactivate_user()` raise `LastAdminError` instead, so once there is an active admin, there always is one. No admin is created for you: make the first with `edb admin create`.
+The last active admin cannot be demoted or deactivated: `update_role()` and `deactivate_user()` raise `LastAdminError` instead, so once there is an active admin, there always is one. No admin is created by default: make the first with `edb admin create`, or set `EDB_CREATE_ADMIN` (20.1).
 
 Over HTTP the same operations are `GET /admin/users`, `PUT /admin/users/{id}/role`, `DELETE /admin/users/{id}` (deactivate) and `PUT /admin/users/{id}/activate` (Chapter 10.6).
 
@@ -1563,16 +1563,19 @@ There is no restore call in the library: restoring replaces the database file, s
 | `EDB_RATE_LIMIT_ENABLED` | `true` | Rate-limit API requests per client IP, counted in each server process's memory |
 | `EDB_RATE_LIMIT_REQUESTS` | `100` | Requests allowed per window |
 | `EDB_RATE_LIMIT_WINDOW_SECONDS` | `60` | Length of the rate-limit window |
-| `EDB_EBOT_PROVIDER` | `rule_based` | eBot translator: `rule_based`, or `openai` to translate with an OpenAI model (14.5) |
-| `EDB_EBOT_OPENAI_API_KEY` | (unset) | OpenAI API key; required with `EDB_EBOT_PROVIDER=openai` |
-| `EDB_EBOT_OPENAI_MODEL` | `gpt-3.5-turbo` | OpenAI model for `EDB_EBOT_PROVIDER=openai` |
+| `EDB_EBOT_PROVIDER` | `rule_based` | eBot translator: `rule_based`, or `openai` to translate with an OpenAI model (14.5). Any other value stops startup, even with `EDB_EBOT_ENABLED=false` |
+| `EDB_EBOT_OPENAI_API_KEY` | (unset) | OpenAI API key; required with `EDB_EBOT_PROVIDER=openai`: without a non-blank key, startup stops, unless `EDB_EBOT_ENABLED=false` |
+| `EDB_EBOT_OPENAI_MODEL` | `gpt-3.5-turbo` | OpenAI model for `EDB_EBOT_PROVIDER=openai`; must not be blank |
 | `EDB_AUDIT_ENABLED` | `true` | Write audit log entries. With `false`, the API logs a warning at startup and writes none, and `GET /admin/audit/verify` checks only the entries already there. |
 | `EDB_API_RELOAD` | `false` | Restart `edb serve` when the source changes, as `--reload` does |
 | `EDB_EBOT_ENABLED` | `true` | Serve eBot. With `false`, `POST /ebot/query` answers 404 and is not in the OpenAPI schema |
+| `EDB_CREATE_ADMIN` | `false` | Create an admin at startup from the two settings below, if the database has no active admin |
+| `EDB_ADMIN_USERNAME` | (unset) | Username of the admin `EDB_CREATE_ADMIN` creates, 3 to 50 characters; spaces around it are removed |
+| `EDB_ADMIN_PASSWORD` | (unset) | Password of that admin: at least 12 characters and at most 72 bytes, with an uppercase and a lowercase letter, a digit and a special character. A secret: masked in the config's `repr()` and in settings errors |
 
 With several worker processes (`uvicorn --workers N`), each counts on its own, so a client can make up to the limit per worker.
 
-`EDB_CREATE_ADMIN` is accepted by `EDBConfig` but nothing reads it yet, so setting it has no effect: `edb admin create` creates an admin.
+With `EDB_CREATE_ADMIN=true`, the API creates the configured admin at startup when the database has no active admin, as `edb admin create` does, and writes an `admin_created_at_startup` audit entry. With an active admin already there, it does nothing and the two credential settings are not needed. When an admin is to be created, a missing username or password, a weak password, or a username already taken (by a non-admin or a deactivated admin) stops startup with an error that names the setting. The settings only create the first admin: changing `EDB_ADMIN_PASSWORD` and restarting does not change an existing admin's password; the admin changes it with `POST /auth/password`, which needs the current password.
 
 ## 20.2 `.env` File
 
