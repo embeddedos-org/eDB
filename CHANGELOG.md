@@ -88,6 +88,13 @@
   the user active and revokes nothing; a request that changes nothing (no such user, or already
   active) is answered without the lock. If SQLite rolls the transaction back while the tokens are
   revoked (a full disk, an I/O error), the user is not reactivated.
+- `UserManager.ensure_admin_exists()` creates one first admin when several processes call it at
+  once (#401). It checked for an active admin, then inserted one, with no lock between the two
+  steps, so two `edb admin create` runs at once with different usernames could each see no admin
+  and each create one. It now takes SQLite's write lock (`BEGIN IMMEDIATE`) before checking again
+  and commits after the insert, so a second caller waits, up to the busy timeout, and then finds the
+  first one's admin. When an admin already exists it answers without taking the lock. Inside a
+  caller's transaction the admin is written in that transaction and committed by the caller.
 - A change made through the API is answered as made even if its audit entry cannot be written
   (#367). Each route commits its change and then writes the entry; a failed write (the database
   locked past the busy timeout, or full) turned the finished change into a 500, or a 400 for
