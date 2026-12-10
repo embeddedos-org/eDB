@@ -5,6 +5,7 @@ is here because it builds the app, which a unit test does not import.
 """
 
 from fastapi.testclient import TestClient
+from pydantic import SecretStr
 
 from edb.api.app import create_app
 from edb.config import EDBConfig
@@ -21,7 +22,7 @@ def test_the_app_logs_the_configured_admin_in(tmp_path, monkeypatch):
         jwt_secret="x" * 40,
         create_admin=True,
         admin_username="root",
-        admin_password=PASSWORD,
+        admin_password=SecretStr(PASSWORD),
     )
     with TestClient(create_app(config)) as client:
         resp = client.post("/auth/login", json={"username": "root", "password": PASSWORD})
