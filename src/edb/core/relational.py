@@ -205,7 +205,9 @@ class RelationalStore:
         row as it went and left the earlier ones written. Inside
         Database.transaction() the rows go in a savepoint of the caller's
         transaction, so a failed batch is undone there too, even if the caller
-        catches the error and commits.
+        catches the error and commits. If the savepoint cannot be undone, the
+        caller's whole transaction is rolled back, its earlier writes included,
+        rather than let a failed batch be committed (eDB#393).
 
         Args:
             table: The table to insert into.
@@ -245,22 +247,36 @@ class RelationalStore:
             )
             try:
                 result = self._insert_many(table, rows, keys)
+                # Inside the try, so a failed release is undone too: the
+                # caller is told the batch failed, so it must not be committed
+                # with the caller's transaction (eDB#393).
+                self._e.execute(  # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query
+                    f"RELEASE SAVEPOINT {savepoint}"
+                )
             except BaseException:
-                # Best effort: if undoing the batch fails too, whatever the
-                # error, the caller still gets the one that failed the batch.
-                # Separate blocks, so a failed rollback does not skip the release.
-                with suppress(Exception):
+                try:
                     self._e.execute(  # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query
                         f"ROLLBACK TO SAVEPOINT {savepoint}"
                     )
-                with suppress(Exception):
-                    self._e.execute(  # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query
-                        f"RELEASE SAVEPOINT {savepoint}"
-                    )
+                except BaseException:
+                    # The batch could not be undone on its own, so its rows are
+                    # still pending in the caller's transaction. Releasing the
+                    # savepoint would keep them, and a caller that catches the
+                    # error and commits would store a failed batch (eDB#393).
+                    # Roll the whole transaction back instead, as
+                    # DocumentStore.insert_many() does (eDB#360).
+                    with suppress(Exception):
+                        self._e.rollback()
+                else:
+                    # Best effort: the rows are already undone, so a failed
+                    # release cannot leave the batch committable.
+                    with suppress(Exception):
+                        self._e.execute(  # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query
+                            f"RELEASE SAVEPOINT {savepoint}"
+                        )
+                # Bare, so the caller gets the error that failed the batch
+                # rather than the cleanup's.
                 raise
-            self._e.execute(  # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query
-                f"RELEASE SAVEPOINT {savepoint}"
-            )
             return result
         try:
             # Inside the try, so an interrupt that lands just after BEGIN

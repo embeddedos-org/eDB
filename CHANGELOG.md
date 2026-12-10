@@ -74,6 +74,17 @@
   `add name='Ada, city='Paris' into users` inserts both fields instead of dropping `city`. An unquoted
   value still ends at the first space, comma or quote. A quoted value has no escape for its own quote;
   since #341 a value that one would cut short, such as `name='Ada''s book'`, is refused.
+- `RelationalStore.insert_many()` inside a caller's transaction no longer lets a failed batch be
+  committed (#393). If undoing the batch failed, its savepoint was released anyway, which kept the
+  rows written before the failure; and if every row was written but releasing the savepoint failed,
+  nothing undid the batch. Either way `insert_many()` raised, and a caller that caught the error and
+  committed stored the batch. A failed release is now undone like any other failure, and if the undo
+  itself fails, the caller's whole transaction is rolled back, its earlier writes included, as
+  `DocumentStore.insert_many()` does since #362. The caller still gets the error that failed the batch:
+  `Database.transaction()` replaced it with "no such savepoint" once the transaction had been rolled
+  back inside its block, for documents too. Now an error on its way out is re-raised unchanged, and
+  a block that ends normally after such a rollback raises an `OperationalError` that says so; a write
+  made after the rollback was outside any transaction and was saved, as before.
 - An eBot insert value that a quote would cut short is refused instead of stored short (#341).
   `insert name='Ada''s book' into books`, `name='Ada\'s book'`, `name=Ada's` and
   `title="The ""Best"" one"` each stored only the text before the inner quote (`Ada`, `The`) and
