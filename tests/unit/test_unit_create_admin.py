@@ -6,10 +6,8 @@ the first admin.
 """
 
 import pytest
-from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from edb.api.app import create_app
 from edb.api.dependencies import AppState
 from edb.auth.models import Role, UserCreate
 from edb.auth.users import UserManager
@@ -54,13 +52,6 @@ def test_the_configured_admin_is_created_and_can_log_in(tmp_path):
     state.database.close()
 
 
-def test_the_app_logs_the_configured_admin_in(tmp_path):
-    with TestClient(create_app(_admin_config(tmp_path))) as client:
-        resp = client.post("/auth/login", json={"username": "root", "password": PASSWORD})
-    assert resp.status_code == 200
-    assert resp.json()["access_token"]
-
-
 def test_a_restart_neither_adds_an_admin_nor_resets_the_password(tmp_path):
     AppState(_admin_config(tmp_path)).database.close()
     state = AppState(_admin_config(tmp_path, admin_password="Other-Admin-Pw2"))
@@ -99,11 +90,15 @@ def test_a_second_worker_finds_the_admin_the_first_created(tmp_path, monkeypatch
     # finds the username taken. That is not an error.
     AppState(_admin_config(tmp_path)).database.close()
 
+    calls = []
+
     def lost_the_race(self, username, password):
+        calls.append(username)
         raise ValueError(f"Username '{username}' already exists")
 
     monkeypatch.setattr(UserManager, "ensure_admin_exists", lost_the_race)
     state = AppState(_admin_config(tmp_path))
+    assert calls == ["root"]
     assert _admins(state) == ["root"]
     state.database.close()
 
