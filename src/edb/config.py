@@ -8,7 +8,7 @@ from __future__ import annotations
 import logging
 import secrets
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings
 
 logger = logging.getLogger("edb.config")
@@ -59,7 +59,20 @@ class EDBConfig(BaseSettings):
 
     log_level: str = Field(default="INFO", description="Logging level")
     audit_enabled: bool = Field(default=True, description="Enable audit logging")
-    create_admin: bool = Field(default=False, description="Auto-create admin user on first run")
+    create_admin: bool = Field(
+        default=False,
+        description=(
+            "Create an admin at startup from admin_username and admin_password, "
+            "if the database has no active admin"
+        ),
+    )
+    admin_username: str = Field(
+        default="", description="Username of the admin create_admin creates"
+    )
+    # SecretStr, so the password is masked in repr() and in validation errors.
+    admin_password: SecretStr = Field(
+        default=SecretStr(""), description="Password of the admin create_admin creates"
+    )
 
     cors_origins: str = Field(
         default="http://localhost:3000",
@@ -93,7 +106,32 @@ class EDBConfig(BaseSettings):
             self.encryption_key = _generate_random_secret("EDB_ENCRYPTION_KEY")
         return self
 
+    @model_validator(mode="after")
+    def _create_admin_usable(self) -> EDBConfig:
+        # Checked here, so a missing or weak credential stops startup with the
+        # setting's name, rather than starting without the admin (eDB#383).
+        if not self.create_admin:
+            return self
+        if not self.admin_username.strip():
+            raise ValueError("EDB_CREATE_ADMIN=true needs EDB_ADMIN_USERNAME")
+        if not 3 <= len(self.admin_username) <= 50:
+            raise ValueError("EDB_ADMIN_USERNAME must be 3 to 50 characters")
+        password = self.admin_password.get_secret_value()
+        if not password:
+            raise ValueError("EDB_CREATE_ADMIN=true needs EDB_ADMIN_PASSWORD")
+        # Imported here: the auth package is not needed to load the settings.
+        from edb.auth.users import validate_password_strength
+
+        try:
+            validate_password_strength(password)
+        except ValueError as e:
+            raise ValueError(f"EDB_ADMIN_PASSWORD: {e}") from None
+        return self
+
     model_config = {
+        # A validation error otherwise quotes the raw settings it was given,
+        # which include EDB_ADMIN_PASSWORD and the other secrets (eDB#383).
+        "hide_input_in_errors": True,
         "env_prefix": "EDB_",
         "env_file": ".env",
         "env_file_encoding": "utf-8",

@@ -4,6 +4,18 @@
 
 ### Added
 
+- `EDB_CREATE_ADMIN` creates an admin at startup, from the new `EDB_ADMIN_USERNAME` and
+  `EDB_ADMIN_PASSWORD` settings (#383). It was accepted and read by nothing, and there was no
+  setting for the admin's credentials, so `edb admin create` was the only way to get the first
+  admin. With `EDB_CREATE_ADMIN=true`, the API creates that admin when the database has no active
+  admin, as `edb admin create` does, and writes an `admin_created_at_startup` audit entry; with an
+  active admin already there nothing changes, so a restart neither adds an admin nor resets the
+  password. A missing username or password, a weak password, or a username that belongs to another
+  user stops startup with an error that names the setting. The password is a secret setting: it is
+  masked in the config's `repr()`, and a settings error no longer quotes the values it was given.
+  Off by default. A deployment that sets `EDB_CREATE_ADMIN=true` without the two new settings, which
+  did nothing before, now fails to start: set them, or remove `EDB_CREATE_ADMIN`. `.env.example`
+  set it to `true`, and now sets it to `false`, with the two new settings commented out.
 - `edb check` and a startup warning for views and triggers that reach eDB's internal tables (#334).
   `POST /sql/execute` refuses to create them (#328), but one made another way (the `edb shell`, an
   earlier release, any SQLite tool) stays in the file: a view over `_edb_users` shows password hashes
