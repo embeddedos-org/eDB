@@ -17,12 +17,11 @@ class RBACManager:
 
     def has_permission(self, role: Role | str, permission: Permission) -> bool:
         """Check if a role has a specific permission."""
-        if isinstance(role, str):
-            try:
-                role = Role(role)
-            except ValueError:
-                return permission in self._custom_roles.get(role, set())
-
+        # Role is a StrEnum, so a Role is a str too: one lookup serves both.
+        try:
+            role = Role(role)
+        except ValueError:
+            return permission in self._custom_roles.get(role, set())
         return permission in self._role_permissions.get(role, set())
 
     def check_permission(self, role: Role | str, permission: Permission) -> None:
@@ -34,11 +33,11 @@ class RBACManager:
 
     def get_permissions(self, role: Role | str) -> set[Permission]:
         """Get all permissions for a role."""
-        if isinstance(role, str):
-            try:
-                role = Role(role)
-            except ValueError:
-                return self._custom_roles.get(role, set())
+        # As in has_permission(): a Role is a str, so one lookup serves both.
+        try:
+            role = Role(role)
+        except ValueError:
+            return self._custom_roles.get(role, set())
         return self._role_permissions.get(role, set())
 
     def create_custom_role(self, name: str, permissions: set[Permission]) -> None:
