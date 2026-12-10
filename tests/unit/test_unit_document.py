@@ -33,6 +33,7 @@ from contextlib import suppress
 
 import pytest
 
+from edb.core import document as document_module
 from edb.core.database import Database
 from edb.core.document import Document, DocumentStore
 from edb.core.engine import StorageEngine
@@ -566,3 +567,156 @@ def test_migration_survives_another_process_adding_the_column(monkeypatch):
     doc = store.insert("c", {"v": 1}, doc_id="d")
     assert store.find_by_id("c", "d").created_at == doc.created_at
     engine.close()
+
+
+# ── find() reads only up to the end of the page (eDB#353) ─────────────────
+
+
+def _find_by_reading_everything(
+    store, collection, filter_dict=None, filter_fn=None, limit=None, offset=None
+):
+    """find() as it was before eDB#353: read, decode and filter every document,
+    then slice. The reference the streaming find() must agree with."""
+    rows = store._e.fetchall(
+        "SELECT * FROM _documents WHERE collection = ? ORDER BY rowid", (collection,)
+    )
+    docs = [DocumentStore._to_doc(r, collection) for r in rows]
+    if filter_dict:
+        docs = [d for d in docs if all(d.data.get(k) == v for k, v in filter_dict.items())]
+    if filter_fn:
+        docs = [d for d in docs if filter_fn(d.data)]
+    if offset is not None:
+        docs = docs[offset:]
+    if limit is not None:
+        docs = docs[:limit]
+    return docs
+
+
+@pytest.fixture
+def thirty(store):
+    for i in range(30):
+        store.insert("notes", {"i": i, "kind": "a" if i % 3 else "b"}, doc_id=f"d{i:02}")
+    return store
+
+
+@pytest.mark.parametrize(
+    "filter_dict, filter_fn",
+    [
+        (None, None),
+        ({"kind": "a"}, None),
+        ({"kind": "b"}, None),
+        ({"kind": "none"}, None),
+        (None, lambda d: d["i"] % 2 == 0),
+        ({"kind": "a"}, lambda d: d["i"] > 10),
+    ],
+)
+def test_find_returns_what_reading_everything_returned(thirty, filter_dict, filter_fn):
+    for limit, offset in itertools.product((None, 0, 1, 5, 100), (None, 0, 1, 7, 29, 40)):
+        got = thirty.find("notes", filter_dict, filter_fn, limit=limit, offset=offset)
+        want = _find_by_reading_everything(
+            thirty, "notes", filter_dict, filter_fn, limit=limit, offset=offset
+        )
+        assert [d.id for d in got] == [d.id for d in want], (limit, offset)
+
+
+def _count_reads(store, monkeypatch):
+    """Record the SELECTs on _documents and the rows decoded by find()."""
+    reads: dict = {"selects": [], "decoded": 0}
+    store._e.conn.set_trace_callback(
+        lambda sql: (
+            reads["selects"].append(sql)
+            if sql.startswith("SELECT") and "_documents" in sql
+            else None
+        )
+    )
+    real_to_doc = DocumentStore._to_doc
+
+    def to_doc(row, collection):
+        reads["decoded"] += 1
+        return real_to_doc(row, collection)
+
+    monkeypatch.setattr(DocumentStore, "_to_doc", staticmethod(to_doc))
+    return reads
+
+
+def test_find_stops_reading_once_the_page_is_full(store, monkeypatch):
+    for i in range(1000):
+        store.insert("big", {"i": i}, doc_id=f"d{i:04}")
+    monkeypatch.setattr(document_module, "_FIND_BATCH", 8)
+    reads = _count_reads(store, monkeypatch)
+    page = store.find("big", limit=10, offset=20)
+    assert [d.data["i"] for d in page] == list(range(20, 30))
+    # The newest rowid, then 4 batches of 8 rows: 32 rows read, 30 decoded,
+    # not all 1,000.
+    assert len(reads["selects"]) == 1 + 4
+    assert reads["decoded"] == 30
+
+
+def test_find_with_limit_zero_reads_nothing(store, monkeypatch):
+    store.insert("big", {"i": 0})
+    reads = _count_reads(store, monkeypatch)
+    assert store.find("big", limit=0) == []
+    assert reads == {"selects": [], "decoded": 0}
+
+
+def test_find_reads_every_batch_when_the_page_needs_them(store, monkeypatch):
+    for i in range(20):
+        store.insert("c", {"i": i})
+    monkeypatch.setattr(document_module, "_FIND_BATCH", 8)
+    assert [d.data["i"] for d in store.find("c")] == list(range(20))
+    assert [d.data["i"] for d in store.find("c", offset=7, limit=3)] == [7, 8, 9]
+    assert [d.data["i"] for d in store.find("c", offset=8, limit=8)] == list(range(8, 16))
+
+
+def test_a_filter_fn_that_adds_documents_does_not_extend_the_scan(store, monkeypatch):
+    for i in range(5):
+        store.insert("c", {"i": i})
+    monkeypatch.setattr(document_module, "_FIND_BATCH", 2)
+
+    def adds_one(data):
+        store.insert("c", {"i": 100 + data["i"]})
+        return True
+
+    assert [d.data["i"] for d in store.find("c", filter_fn=adds_one)] == list(range(5))
+
+
+def test_a_document_that_reuses_a_deleted_newest_rowid_can_be_read(store, monkeypatch):
+    # The bound is the newest rowid when find() starts, not a snapshot:
+    # _documents has no AUTOINCREMENT, so after the newest document is
+    # deleted the next insert gets its rowid and falls inside the bound. The
+    # CHANGELOG says so; this pins it. A batch of 2 lets filter_fn run before
+    # the last rows are read.
+    for i in range(5):
+        store.insert("c", {"i": i}, doc_id=f"d{i}")
+    monkeypatch.setattr(document_module, "_FIND_BATCH", 2)
+    swapped: list[bool] = []
+
+    def swap_newest(data):
+        if not swapped:
+            swapped.append(True)
+            store.delete("c", "d4")
+            store.insert("c", {"i": 777}, doc_id="new")
+        return True
+
+    assert [d.data["i"] for d in store.find("c", filter_fn=swap_newest)] == [0, 1, 2, 3, 777]
+
+
+def test_a_corrupt_document_after_the_page_is_not_read(store):
+    # Rows past the end of the page are not decoded, so a corrupt one there
+    # does not raise; a page that reaches it still does (CHANGELOG, #353).
+    for i in range(8):
+        store.insert("c", {"i": i}, doc_id=f"d{i}")
+    store._e.execute("UPDATE _documents SET data = '{not json' WHERE doc_id = 'd7'")
+    store._e.commit()
+    assert [d.data["i"] for d in store.find("c", limit=3)] == [0, 1, 2]
+    # json.JSONDecodeError is a ValueError.
+    with pytest.raises(ValueError, match="Expecting property name"):
+        store.find("c", limit=10)
+
+
+@pytest.mark.parametrize("bad", [1.0, 0.5, "2", True])
+def test_find_refuses_a_limit_or_offset_that_is_not_an_int(store, bad):
+    store.insert("c", {"i": 0})
+    for kwargs in ({"limit": bad}, {"offset": bad}):
+        with pytest.raises(TypeError, match="must be an int or None"):
+            store.find("c", **kwargs)
