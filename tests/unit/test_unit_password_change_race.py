@@ -12,7 +12,7 @@ import threading
 import pytest
 
 from edb.auth.models import Role, UserCreate
-from edb.auth.users import UserManager
+from edb.auth.users import USERS_TABLE, UserManager
 from edb.core.engine import StorageEngine
 
 OLD = "Old-Password-1"
@@ -84,3 +84,42 @@ def test_a_change_after_another_completed_needs_the_new_password(user):
     assert manager.change_password(user_id, OLD, "Changed-Pw-33") is False
     assert manager.change_password(user_id, "Changed-Pw-22", "Changed-Pw-33") is True
     assert manager.authenticate("alice", "Changed-Pw-33") is not None
+
+
+def test_a_change_overtaken_by_the_same_password_goes_ahead(user):
+    # The other change set the password it already had. bcrypt salts every hash,
+    # so the stored hash differs, but the password given here is still current.
+    path, user_id = user
+    first = UserManager(StorageEngine(path))
+    second = UserManager(StorageEngine(path))
+    real_hash = first._hash_password
+    second_result = []
+
+    def hash_while_the_same_password_is_set(password):
+        second_result.append(second.change_password(user_id, OLD, OLD))
+        return real_hash(password)
+
+    first._hash_password = hash_while_the_same_password_is_set  # type: ignore[method-assign]
+    assert first.change_password(user_id, OLD, "First-New-Pw-2") is True
+    assert second_result == [True]
+    assert first.authenticate("alice", "First-New-Pw-2") is not None
+    assert first.authenticate("alice", OLD) is None
+
+
+def test_a_change_overtaken_every_time_gives_up(user):
+    path, user_id = user
+    first = UserManager(StorageEngine(path))
+    second = UserManager(StorageEngine(path))
+    real_execute = first._engine.execute
+    attempts = []
+
+    def execute_after_the_same_password_is_set(sql, *args, **kwargs):
+        if sql.startswith(f'UPDATE "{USERS_TABLE}" SET password_hash'):
+            attempts.append(sql)
+            assert second.change_password(user_id, OLD, OLD)
+        return real_execute(sql, *args, **kwargs)
+
+    first._engine.execute = execute_after_the_same_password_is_set  # type: ignore[method-assign]
+    assert first.change_password(user_id, OLD, "First-New-Pw-2") is False
+    assert len(attempts) == 3
+    assert first.authenticate("alice", OLD) is not None

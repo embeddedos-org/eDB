@@ -94,7 +94,8 @@
   meantime overwrote the first, both reported success, and the last write chose the password. The
   write now applies only over the hash that was verified: a change overtaken by another one writes
   nothing and returns `False`, and `POST /auth/password` answers it with 400, "Wrong current
-  password".
+  password". If the other change set the same password again, the password given is still
+  current, so the change goes ahead.
 - `KeyValueStore.set_many()` and `get_many()` now work inside `Database.transaction()` or a caller's
   `BEGIN`. They opened their own transaction with `BEGIN`, which raised `cannot start a transaction
   within a transaction` there and rolled back the caller's whole transaction. They now use a savepoint,

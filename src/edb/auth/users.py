@@ -284,18 +284,30 @@ class UserManager:
             return False
         validate_password_strength(new_password)
         new_hash = self._hash_password(new_password)
-        now = datetime.now(UTC).isoformat()
-        # Only over the hash that was verified. bcrypt takes long enough for
-        # another change to verify the same current password and write first;
-        # an unconditional UPDATE then overwrote that change and still reported
-        # success, and the last write chose the password.
-        cursor = self._engine.execute(
-            f'UPDATE "{USERS_TABLE}" SET password_hash = ?, updated_at = ? '
-            "WHERE id = ? AND password_hash = ?",
-            (new_hash, now, user_id, user.password_hash),
-        )
-        self._engine.commit()
-        return bool(cursor.rowcount > 0)
+        verified_hash = user.password_hash
+        # A few attempts at most: each one that loses needs yet another change,
+        # every one of them to the same password, to land in between.
+        for _attempt in range(3):
+            # Only over the hash that was verified. bcrypt takes long enough for
+            # another change to verify the same current password and write first;
+            # an unconditional UPDATE then overwrote that change and still
+            # reported success, and the last write chose the password.
+            cursor = self._engine.execute(
+                f'UPDATE "{USERS_TABLE}" SET password_hash = ?, updated_at = ? '
+                "WHERE id = ? AND password_hash = ?",
+                (new_hash, datetime.now(UTC).isoformat(), user_id, verified_hash),
+            )
+            self._engine.commit()
+            if cursor.rowcount > 0:
+                return True
+            # Another change wrote first. If it set the same password again, the
+            # hash differs (bcrypt salts each one) but the password given is
+            # still current, so the change goes ahead over the new hash.
+            user = self.get_by_id(user_id)
+            if user is None or not self._verify_password(current_password, user.password_hash):
+                return False
+            verified_hash = user.password_hash
+        return False
 
     def _hash_password(self, password: str) -> str:
         salt = bcrypt.gensalt()
