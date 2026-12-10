@@ -21,8 +21,9 @@ from edb.query.models import (
 # (no such table or column, a constraint, bad raw SQL), a store's own check
 # (a bad name, ORDER BY or value: ValueError), or an integer SQLite cannot
 # hold (OverflowError, above 2**63 - 1). These are reported in the result.
-# sqlite3.Error also covers a locked or failing database, which is not the
-# query's fault; telling those apart would mean matching SQLite's messages.
+# sqlite3.Error also covers a locked or failing database, and stored text that
+# is not valid UTF-8 (damage in the database), which are not the query's fault;
+# telling those apart would mean matching SQLite's messages.
 _QUERY_ERRORS = (sqlite3.Error, ValueError, OverflowError)
 
 

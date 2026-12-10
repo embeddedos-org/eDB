@@ -25,6 +25,26 @@ def check_json_value(value: Any) -> Any:
     key that is not a string, which json.dumps() would turn into one, so 1 and
     "1" would collide in the stored object (eDB#318).
     """
+    return _check(value, storable_as_json=False)
+
+
+def check_json_storable(value: Any) -> Any:
+    """check_json_value(), and also refuse a value json.dumps() cannot store.
+
+    For values stored as JSON text (documents, key-value values): a set or an
+    object, which only a Python caller can pass, made the store's json.dumps()
+    raise TypeError. Checked in the same walk, rather than by serializing the
+    value an extra time (eDB#367 review). Not for SQL row data, where bytes (for
+    a BLOB column) are valid and are not JSON.
+    """
+    return _check(value, storable_as_json=True)
+
+
+# The types json.dumps() stores; bool is an int.
+_JSON_SCALARS = (str, int, float, type(None))
+
+
+def _check(value: Any, storable_as_json: bool) -> Any:
     # Python's JSON parser accepts NaN and Infinity, but they are not valid JSON.
     # Stored as-is, they were written to the database as invalid JSON and read
     # back as null, so a value containing one is rejected instead.
@@ -49,4 +69,6 @@ def check_json_value(value: Any) -> Any:
             # A tuple never comes from JSON, but a Python caller of the query layer
             # can pass one, and json.dumps() stores it as an array.
             stack.extend((v, depth + 1) for v in item)
+        elif storable_as_json and not isinstance(item, _JSON_SCALARS):
+            raise ValueError(f"value is not JSON: {type(item).__name__} is not a JSON type")
     return value

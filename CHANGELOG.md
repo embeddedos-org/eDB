@@ -423,8 +423,8 @@
   definition`. A document or key-value value that `json.dumps()` refuses (a set, an object: only a
   Python caller can pass one) is refused by `QueryParser` with the other unstorable values. Stored
   document or key data that is not valid JSON is raised, not reported: it is damage in the database.
-  A locked or failing database is still reported as `success: false`, as SQLite raises it as an
-  `sqlite3.Error`.
+  A locked or failing database, and stored text that is not valid UTF-8, are still reported as
+  `success: false`, as SQLite raises them as an `sqlite3.Error`.
 - **Behavior change: `GraphStore` defaults match the `/graph` routes** (#286). `traverse()` walks 1
   hop by default, as `POST /graph/traverse` does (it walked 10), and `get_edges()` returns edges in
   both directions by default, as `GET /graph/nodes/{node_id}/edges` does (it returned outgoing

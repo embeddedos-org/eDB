@@ -2,43 +2,24 @@
 
 from __future__ import annotations
 
-import json
 from enum import StrEnum
 from typing import Annotated, Any
 
 from pydantic import AfterValidator, BaseModel, Field
 
-from edb.core.json_limits import check_json_value
+from edb.core.json_limits import check_json_storable, check_json_value
 from edb.core.paging import MAX_PAGE_LIMIT, MAX_PAGE_OFFSET
 
 # The values a query writes get the same checks as the API request bodies
 # (eDB#241): without them a NaN, or a value nested past MAX_JSON_DEPTH, was
 # stored and then failed every response that tried to return it.
-_StoredValue = Annotated[Any, AfterValidator(check_json_value)]
 _StoredObject = Annotated[dict[str, Any], AfterValidator(check_json_value)]
 
 
-def _json_encodable(value: Any) -> Any:
-    """Return `value` unchanged, or raise ValueError if json.dumps() refuses it.
-
-    The document and key-value stores store a value as JSON, so a value only a
-    Python caller can pass (a set, an object) made the store raise TypeError
-    from json.dumps(). The planner reports only a store's query errors since
-    eDB#367, so that became an exception instead of a refused query; it is
-    refused here, with the other unstorable values. Not for SQL row data,
-    where bytes (for a BLOB column) are valid and are not JSON.
-    """
-    try:
-        json.dumps(value)
-    except (TypeError, ValueError) as e:
-        raise ValueError(f"value is not JSON: {e}") from e
-    return value
-
-
-# Checked by check_json_value() first, so json.dumps() never meets a value
-# nested deep enough to exceed the recursion limit.
-_JsonValue = Annotated[_StoredValue, AfterValidator(_json_encodable)]
-_JsonObject = Annotated[_StoredObject, AfterValidator(_json_encodable)]
+# Documents and key-value values are stored as JSON text, so they must also be
+# values json.dumps() can store; SQL row data need not be (bytes are a BLOB).
+_JsonValue = Annotated[Any, AfterValidator(check_json_storable)]
+_JsonObject = Annotated[dict[str, Any], AfterValidator(check_json_storable)]
 
 
 class QueryType(StrEnum):

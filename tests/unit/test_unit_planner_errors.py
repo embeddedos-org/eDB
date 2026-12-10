@@ -170,3 +170,69 @@ def test_sql_row_data_may_still_hold_bytes(run):
     )
     assert result.success is True
     assert run({"type": "sql", "action": "select", "table": "b"}).data[0]["v"] == b"\x00\x01"
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        {"s": "x", "i": 1, "f": 1.5, "b": True, "n": None, "l": [1, [2]], "t": (1, 2)},
+        {1, 2},
+        frozenset(),
+        object(),
+        b"bytes",
+        {"deep": [{"x": {3}}]},
+    ],
+)
+def test_the_parser_refuses_exactly_what_json_dumps_refuses(value):
+    # The storability check walks the value instead of serializing it, so it
+    # must agree with json.dumps(), which the store then calls.
+    import json
+
+    from edb.query.parser import QueryParseError
+
+    try:
+        json.dumps(value)
+        storable = True
+    except TypeError:
+        storable = False
+    query = {"type": "kv", "action": "set", "key": "k", "value": value}
+    if storable:
+        QueryParser().parse(query)
+    else:
+        with pytest.raises(QueryParseError, match="value is not JSON"):
+            QueryParser().parse(query)
+
+
+def test_a_value_is_checked_without_serializing_it(monkeypatch):
+    # The store serializes it once to write it; the check used to serialize it
+    # a second time, about a fifth of a document insert's time (eDB#367 review).
+    import json
+
+    calls = []
+    real_dumps = json.dumps
+
+    def counting_dumps(*args, **kwargs):
+        calls.append(args)
+        return real_dumps(*args, **kwargs)
+
+    monkeypatch.setattr(json, "dumps", counting_dumps)
+    QueryParser().parse(
+        {"type": "document", "action": "insert", "collection": "c", "data": {"a": [1, {"b": 2}]}}
+    )
+    QueryParser().parse({"type": "kv", "action": "set", "key": "k", "value": {"a": 1}})
+    assert calls == []
+
+
+def test_stored_text_that_is_not_utf8_is_still_reported_in_the_result():
+    # A limit, pinned: this is damage in the database too, but SQLite raises it
+    # as sqlite3.OperationalError, the same class as a query error, so it stays
+    # a result. Telling them apart would mean matching SQLite's messages.
+    db = Database(":memory:")
+    db.docs.insert("c", {"a": 1}, doc_id="d1")
+    db.engine.execute("UPDATE _documents SET data = CAST(X'7B2261223AFF7D' AS TEXT)")
+    result = QueryPlanner(db).execute(
+        QueryParser().parse({"type": "document", "action": "find", "collection": "c"})
+    )
+    assert result.success is False
+    assert "UTF-8" in (result.error or "")
+    db.close()
