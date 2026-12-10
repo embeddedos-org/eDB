@@ -11,7 +11,7 @@ from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from edb.auth.jwt_handler import JWTHandler
-from edb.auth.models import Permission
+from edb.auth.models import Permission, Role
 from edb.auth.rbac import RBACManager
 from edb.auth.token_blacklist import TokenBlacklist
 from edb.auth.users import UserManager
@@ -82,12 +82,61 @@ class AppState:
             logger.warning(
                 "Audit logging is disabled (EDB_AUDIT_ENABLED=false): no audit entries are written"
             )
+        if self.config.create_admin:
+            self._create_admin()
         self.encryption = EncryptionManager(self.config.encryption_key)
         self.validator = InputValidator()
         # Last, once every internal table exists: a view over _edb_audit_log
         # cannot be prepared before AuditLogger creates the table, and would
         # be missed.
         self._warn_about_internal_reach()
+
+    def _create_admin(self) -> None:
+        """Create the admin EDB_CREATE_ADMIN asks for, if there is no active admin (eDB#383).
+
+        The same rule as `edb admin create`: with an active admin already in
+        the database nothing changes, so a restart neither adds a second admin
+        nor resets the password, and the credentials are not needed.
+
+        Raises:
+            RuntimeError: No active admin exists, and the credentials are
+                missing or weak, or the username belongs to another user (a
+                non-admin, or a deactivated admin), so none could be created.
+        """
+        if any(u.role == Role.ADMIN and u.is_active for u in self.user_manager.list_users()):
+            return
+        # Only now, when an admin is to be created: a missing or weak credential
+        # stops startup with the setting's name, rather than starting without
+        # the admin it was asked for.
+        try:
+            self.config.check_admin_settings()
+        except ValueError as e:
+            raise RuntimeError(str(e)) from None
+        username = self.config.admin_username
+        try:
+            created = self.user_manager.ensure_admin_exists(
+                username=username,
+                password=self.config.admin_password.get_secret_value(),
+            )
+        except ValueError as e:
+            # Two workers starting together both see no admin, and the second
+            # finds the username taken by the admin the first just created.
+            existing = self.user_manager.get_by_username(username)
+            if existing and existing.role == Role.ADMIN and existing.is_active:
+                return
+            raise RuntimeError(
+                f"EDB_CREATE_ADMIN: no active admin exists, and none could be created: {e}"
+            ) from None
+        if not created:
+            return
+        user = self.user_manager.get_by_username(username)
+        self.log_audit(
+            event_type="admin",
+            action="admin_created_at_startup",
+            user_id=user.id if user else None,
+            username=username,
+            details={"source": "EDB_CREATE_ADMIN"},
+        )
 
     def log_audit(
         self,
