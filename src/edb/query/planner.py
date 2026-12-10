@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from typing import Any
 
 from edb.core.database import Database
-from edb.core.models import ColumnDefinition, TableSchema
+from edb.core.models import ColumnDefinition, ColumnType, TableSchema
 from edb.query.models import (
     DocumentQuery,
     KVQuery,
@@ -23,6 +24,31 @@ from edb.query.models import (
 # sqlite3.Error also covers a locked or failing database, which is not the
 # query's fault; telling those apart would mean matching SQLite's messages.
 _QUERY_ERRORS = (sqlite3.Error, ValueError, OverflowError)
+
+
+def _column_definitions(columns: Any) -> list[ColumnDefinition]:
+    """Build create_table's columns, or raise ValueError for a malformed one.
+
+    They come from the query's free-form data, so a wrong shape is the query's
+    fault: an entry that is not an object, a missing or unknown field, a name
+    that is not a string or an unknown col_type. Each used to surface as a
+    TypeError or KeyError from deep in the store (eDB#367).
+    """
+    if not isinstance(columns, list):
+        raise ValueError("create_table 'columns' must be a list of column objects")
+    defs = []
+    for col in columns:
+        try:
+            if not isinstance(col, dict):
+                raise TypeError("a column must be an object")
+            definition = ColumnDefinition(**col)
+            if not isinstance(definition.name, str):
+                raise TypeError("name must be a string")
+            definition.col_type = ColumnType(definition.col_type)
+        except (TypeError, ValueError) as e:
+            raise ValueError(f"Invalid column definition {col!r}: {e}") from e
+        defs.append(definition)
+    return defs
 
 
 def _page(limit: int, offset: int, fetched: int) -> dict[str, Any]:
@@ -62,6 +88,11 @@ class QueryPlanner:
                     query_type=query.type,
                     error="Invalid query: missing type-specific query data",
                 )
+        except json.JSONDecodeError:
+            # A ValueError, but never the query's: client values are checked
+            # before they are stored, so stored data that is not JSON is
+            # damage in the database, a server fault (eDB#367).
+            raise
         except _QUERY_ERRORS as e:
             return UnifiedQueryResult(
                 success=False,
@@ -162,7 +193,7 @@ class QueryPlanner:
             # `columns` is already bound as list[str] earlier in this
             # function (line 61), so build the ColumnDefinitions under a
             # fresh name instead of reusing it.
-            col_defs = [ColumnDefinition(**col) for col in q.data["columns"]]
+            col_defs = _column_definitions(q.data["columns"])
             schema = TableSchema(name=q.table, columns=col_defs)
             store.create_table(schema)
             return UnifiedQueryResult(query_type=QueryType.SQL, data={"table_created": q.table})

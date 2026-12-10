@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from enum import StrEnum
 from typing import Annotated, Any
 
@@ -15,6 +16,29 @@ from edb.core.paging import MAX_PAGE_LIMIT, MAX_PAGE_OFFSET
 # stored and then failed every response that tried to return it.
 _StoredValue = Annotated[Any, AfterValidator(check_json_value)]
 _StoredObject = Annotated[dict[str, Any], AfterValidator(check_json_value)]
+
+
+def _json_encodable(value: Any) -> Any:
+    """Return `value` unchanged, or raise ValueError if json.dumps() refuses it.
+
+    The document and key-value stores store a value as JSON, so a value only a
+    Python caller can pass (a set, an object) made the store raise TypeError
+    from json.dumps(). The planner reports only a store's query errors since
+    eDB#367, so that became an exception instead of a refused query; it is
+    refused here, with the other unstorable values. Not for SQL row data,
+    where bytes (for a BLOB column) are valid and are not JSON.
+    """
+    try:
+        json.dumps(value)
+    except (TypeError, ValueError) as e:
+        raise ValueError(f"value is not JSON: {e}") from e
+    return value
+
+
+# Checked by check_json_value() first, so json.dumps() never meets a value
+# nested deep enough to exceed the recursion limit.
+_JsonValue = Annotated[_StoredValue, AfterValidator(_json_encodable)]
+_JsonObject = Annotated[_StoredObject, AfterValidator(_json_encodable)]
 
 
 class QueryType(StrEnum):
@@ -50,7 +74,7 @@ class DocumentQuery(BaseModel):
     type: QueryType = QueryType.DOCUMENT
     action: str  # find, insert, update, delete, count
     collection: str
-    data: _StoredObject | None = None
+    data: _JsonObject | None = None
     filter: dict[str, Any] | None = None
     doc_id: str | None = None
     merge: bool = True
@@ -67,7 +91,7 @@ class KVQuery(BaseModel):
     type: QueryType = QueryType.KV
     action: str  # get, set, delete, list, exists
     key: str | None = None
-    value: _StoredValue = None
+    value: _JsonValue = None
     # Seconds, as KeyValueStore.set() accepts. A zero, negative or non-finite TTL
     # gives an expires_at that is already past (the write is silently lost) or
     # never reached (the key never expires), so only positive finite values pass.

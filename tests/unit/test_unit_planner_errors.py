@@ -81,3 +81,92 @@ def test_an_outage_is_still_reported_in_the_result(run, monkeypatch):
     monkeypatch.setattr(RelationalStore, "select", select)
     result = run({"type": "sql", "action": "select", "table": "t"})
     assert (result.success, result.error) == (False, "database is locked")
+
+
+@pytest.mark.parametrize(
+    "columns",
+    [
+        [{"nme": "id", "col_type": "INTEGER"}],  # an unknown field
+        [{"name": "id"}],  # no col_type
+        ["id INTEGER"],  # not an object
+        [{"name": 5, "col_type": "INTEGER"}],  # a name that is not a string
+        [{"name": "id", "col_type": "BLOBBY"}],  # an unknown type
+        5,  # not a list
+    ],
+)
+def test_a_malformed_create_table_column_is_reported_in_the_result(run, columns):
+    # Each raised TypeError or KeyError from inside the planner: a 500 once
+    # only the store's own errors were reported (eDB#367 review).
+    result = run(
+        {"type": "sql", "action": "create_table", "table": "x", "data": {"columns": columns}}
+    )
+    assert result.success is False
+    assert "column" in result.error
+    assert result.error.startswith(("Invalid column definition", "create_table 'columns'"))
+
+
+def test_a_well_formed_create_table_still_works(run):
+    result = run(
+        {
+            "type": "sql",
+            "action": "create_table",
+            "table": "x",
+            "data": {"columns": [{"name": "id", "col_type": "INTEGER", "primary_key": True}]},
+        }
+    )
+    assert result.success is True
+    assert run({"type": "sql", "action": "select", "table": "x"}).success is True
+
+
+@pytest.mark.parametrize(
+    ("damage", "query"),
+    [
+        (
+            "UPDATE _documents SET data = '{bad' WHERE doc_id = 'd1'",
+            {"type": "document", "action": "find", "collection": "c"},
+        ),
+        (
+            "UPDATE _kv SET value = '{bad' WHERE key = 'k'",
+            {"type": "kv", "action": "get", "key": "k"},
+        ),
+    ],
+)
+def test_stored_data_that_is_not_json_is_raised(damage, query):
+    # It was reported as success=False, the client's fault; it is damage in
+    # the database (eDB#367 review).
+    import json
+
+    db = Database(":memory:")
+    db.docs.insert("c", {"a": 1}, doc_id="d1")
+    db.kv.set("k", 1)
+    db.engine.execute(damage)
+    with pytest.raises(json.JSONDecodeError):
+        QueryPlanner(db).execute(QueryParser().parse(query))
+    db.close()
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        {"type": "kv", "action": "set", "key": "k", "value": {1, 2}},
+        {"type": "document", "action": "insert", "collection": "c", "data": {"a": {1}}},
+        {"type": "document", "action": "insert", "collection": "c", "data": {"a": object()}},
+    ],
+)
+def test_a_value_only_python_can_pass_is_refused_by_the_parser(query):
+    # The store's json.dumps() raised TypeError, which the planner no longer
+    # reports as a refused query (eDB#367 review): the parser refuses it first.
+    from edb.query.parser import QueryParseError
+
+    with pytest.raises(QueryParseError, match="value is not JSON"):
+        QueryParser().parse(query)
+
+
+def test_sql_row_data_may_still_hold_bytes(run):
+    # SQL data is not stored as JSON: bytes are a BLOB, so they are not refused.
+    run({"type": "sql", "action": "raw", "raw_sql": "CREATE TABLE b (id INTEGER, v BLOB)"})
+    result = run(
+        {"type": "sql", "action": "insert", "table": "b", "data": {"id": 1, "v": b"\x00\x01"}}
+    )
+    assert result.success is True
+    assert run({"type": "sql", "action": "select", "table": "b"}).data[0]["v"] == b"\x00\x01"

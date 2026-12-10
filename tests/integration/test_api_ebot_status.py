@@ -85,6 +85,9 @@ def test_a_bug_in_a_store_is_a_500_not_a_400(app_client, h, items, monkeypatch):
     resp = client.post("/ebot/query", json={"text": "show all items"}, headers=h)
     assert resp.status_code == 500
     assert "internal detail" not in resp.text
+    # The failed query is in the audit log, as an executed one is.
+    entries = app_client.app.state.edb.audit.get_logs(event_type="ebot")
+    assert [e["action"] for e in entries][:1] == ["nl_query_failed"]
 
 
 def test_a_translation_only_request_is_200(app_client, h):

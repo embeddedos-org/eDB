@@ -417,8 +417,14 @@
   in eDB looked like a fault in the query, and `POST /ebot/query` answered it with a 400 and that
   text. It now reports only `sqlite3.Error` (no such table or column, a constraint, bad raw SQL),
   `ValueError` (a store's own check, such as a bad name or `ORDER BY`) and `OverflowError` (an
-  integer above 2^63 - 1); any other exception is raised, and the route answers 500. A locked or
-  failing database is still reported as `success: false`, as SQLite raises it as an `sqlite3.Error`.
+  integer above 2^63 - 1); any other exception is raised, and the route answers 500, after writing
+  an `nl_query_failed` audit entry. A malformed `create_table` column (not an object, an unknown
+  field or `col_type`, a name that is not a string) is checked first and reported as `Invalid column
+  definition`. A document or key-value value that `json.dumps()` refuses (a set, an object: only a
+  Python caller can pass one) is refused by `QueryParser` with the other unstorable values. Stored
+  document or key data that is not valid JSON is raised, not reported: it is damage in the database.
+  A locked or failing database is still reported as `success: false`, as SQLite raises it as an
+  `sqlite3.Error`.
 - **Behavior change: `GraphStore` defaults match the `/graph` routes** (#286). `traverse()` walks 1
   hop by default, as `POST /graph/traverse` does (it walked 10), and `get_edges()` returns edges in
   both directions by default, as `GET /graph/nodes/{node_id}/edges` does (it returned outgoing
