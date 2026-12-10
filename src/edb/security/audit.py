@@ -164,13 +164,29 @@ class AuditLogger:
             # written in that transaction, as before, and the caller commits it.
             engine = self._engine
             if engine.conn.in_transaction:
-                return self._append(event_type, action, user_id, username, details_json, ip_address)
+                # By name: user_id and username are both str | None, and swapped
+                # they would misattribute the entry without any error.
+                return self._append(
+                    event_type=event_type,
+                    action=action,
+                    user_id=user_id,
+                    username=username,
+                    details_json=details_json,
+                    ip_address=ip_address,
+                )
             try:
                 # Inside the try, so an interrupt just after BEGIN still rolls back.
                 engine.execute("BEGIN IMMEDIATE")
                 entry_id = self._append(
-                    event_type, action, user_id, username, details_json, ip_address
+                    event_type=event_type,
+                    action=action,
+                    user_id=user_id,
+                    username=username,
+                    details_json=details_json,
+                    ip_address=ip_address,
                 )
+                # Raw COMMIT, not engine.commit(): that returns early inside an
+                # explicit transaction, so it would commit nothing.
                 engine.execute("COMMIT")
             except BaseException:
                 # BaseException, so an interrupt does not leave the connection in

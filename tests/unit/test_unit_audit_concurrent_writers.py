@@ -145,3 +145,33 @@ def test_a_failed_rollback_does_not_replace_the_error(tmp_path, monkeypatch, cap
     assert not engine.conn.in_transaction
     # Not raised, but not lost either: the rollback's failure is logged.
     assert "Could not roll back a failed audit write: disk I/O error" in caplog.text
+
+
+@pytest.mark.parametrize("in_callers_transaction", [False, True])
+def test_every_field_is_stored_where_it_belongs(tmp_path, in_callers_transaction):
+    # The fields reach the entry by name, on both paths: user_id and username
+    # have the same type, so swapped they would misattribute it without an error.
+    path = str(tmp_path / "audit.db")
+    engine = StorageEngine(path)
+    audit = AuditLogger(engine)
+    if in_callers_transaction:
+        engine.execute("BEGIN")
+    audit.log(
+        event_type="auth",
+        action="login",
+        user_id="u-1",
+        username="alice",
+        details={"k": "v"},
+        ip_address="10.0.0.1",
+    )
+    if in_callers_transaction:
+        engine.execute("COMMIT")
+    # Read from another connection: the entry must be committed, not only
+    # visible to the connection that wrote it.
+    entries = AuditLogger(StorageEngine(path)).get_logs()
+    assert len(entries) == 1
+    entry = entries[0]
+    assert (entry["event_type"], entry["action"]) == ("auth", "login")
+    assert (entry["user_id"], entry["username"]) == ("u-1", "alice")
+    assert entry["ip_address"] == "10.0.0.1"
+    assert "v" in str(entry["details"])
