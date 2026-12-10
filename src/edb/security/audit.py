@@ -11,6 +11,7 @@ import hmac
 import json
 import sqlite3
 import threading
+from contextlib import suppress
 from datetime import UTC, datetime
 from typing import Any
 
@@ -146,39 +147,76 @@ class AuditLogger:
             return 0
         details_json = json.dumps(details) if details else None
         with self._lock:
-            timestamp = datetime.now(UTC).isoformat()
-            prev_hash = self._get_last_hash()
-            entry = {
-                "timestamp": timestamp,
-                "event_type": event_type,
-                "user_id": user_id,
-                "username": username,
-                "action": action,
-                "details": details_json,
-                "ip_address": ip_address,
-            }
-            entry_hash = self._hash(entry, prev_hash, self._version)
+            # The thread lock covers this process only. Another process writing
+            # to the same database (uvicorn --workers N, or an edb command) could
+            # read the same newest hash, and both entries would chain to it, so
+            # the write lock is taken before the hash is read: a second writer
+            # waits, up to the busy timeout, and then reads this entry (eDB#399).
+            # Inside a caller's transaction BEGIN would fail, so the entry is
+            # written in that transaction, as before, and the caller commits it.
+            engine = self._engine
+            if engine.conn.in_transaction:
+                return self._append(event_type, action, user_id, username, details_json, ip_address)
+            try:
+                # Inside the try, so an interrupt just after BEGIN still rolls back.
+                engine.execute("BEGIN IMMEDIATE")
+                entry_id = self._append(
+                    event_type, action, user_id, username, details_json, ip_address
+                )
+                engine.execute("COMMIT")
+            except BaseException:
+                # BaseException, so an interrupt does not leave the connection in
+                # the transaction (eDB#267, eDB#359); harmless if BEGIN failed.
+                # A failed ROLLBACK must not replace the error being raised:
+                # rollback() has then discarded the connection, so nothing is
+                # left in the transaction.
+                with suppress(sqlite3.Error):
+                    engine.rollback()
+                raise
+            return entry_id
 
-            cursor = self._engine.execute(
-                f"""INSERT INTO "{AUDIT_TABLE}"
-                (timestamp, event_type, user_id, username, action,
-                 details, ip_address, prev_hash, entry_hash, hash_version)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                (
-                    timestamp,
-                    event_type,
-                    user_id,
-                    username,
-                    action,
-                    details_json,
-                    ip_address,
-                    prev_hash,
-                    entry_hash,
-                    self._version,
-                ),
-            )
-            self._engine.commit()
-            return cursor.lastrowid or 0
+    def _append(
+        self,
+        event_type: str,
+        action: str,
+        user_id: str | None,
+        username: str | None,
+        details_json: str | None,
+        ip_address: str | None,
+    ) -> int:
+        """Insert one entry chained to the newest; the caller holds the locks."""
+        timestamp = datetime.now(UTC).isoformat()
+        prev_hash = self._get_last_hash()
+        entry = {
+            "timestamp": timestamp,
+            "event_type": event_type,
+            "user_id": user_id,
+            "username": username,
+            "action": action,
+            "details": details_json,
+            "ip_address": ip_address,
+        }
+        entry_hash = self._hash(entry, prev_hash, self._version)
+
+        cursor = self._engine.execute(
+            f"""INSERT INTO "{AUDIT_TABLE}"
+            (timestamp, event_type, user_id, username, action,
+             details, ip_address, prev_hash, entry_hash, hash_version)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (
+                timestamp,
+                event_type,
+                user_id,
+                username,
+                action,
+                details_json,
+                ip_address,
+                prev_hash,
+                entry_hash,
+                self._version,
+            ),
+        )
+        return cursor.lastrowid or 0
 
     def get_logs(
         self,
