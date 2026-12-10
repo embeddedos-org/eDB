@@ -67,6 +67,14 @@
   the field and says to wrap the value in the other quote (`name="Ada's book"`), which already
   worked. There is no escape syntax. A quote that is not closed before a comma, at the end or before
   the next pair reads as before (`name='Ada, city='Paris'` and `a='x b='y'` are still two pairs).
+- Audit entries written by several processes at once keep one chain (#399). `AuditLogger.log()`
+  read the newest entry's hash and inserted the next entry under a thread lock, which does not
+  reach other processes, so two workers (`uvicorn --workers N`, or an `edb` command beside the API)
+  could chain two entries to the same predecessor, and `verify_chain()` then reported the log as
+  tampered. `log()` now takes SQLite's write lock (`BEGIN IMMEDIATE`) before reading the hash and
+  commits after the insert, so a second writer waits, up to the busy timeout, and chains to the
+  first one's entry. Inside a caller's transaction the entry is still written in that transaction
+  and committed by the caller. A log already broken this way still fails `verify_chain()`.
 - `POST /ebot/query` no longer takes quadratic time over insert data. Reading `key=value` pairs
   re-tried a run of word characters from every offset when no `=` followed it, so a 16,000-character
   insert took 1.7s of CPU and a longer one proportionally more (CodeQL `py/polynomial-redos`). The

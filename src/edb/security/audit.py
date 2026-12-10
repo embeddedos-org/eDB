@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import logging
 import sqlite3
 import threading
 from datetime import UTC, datetime
@@ -16,6 +17,8 @@ from typing import Any
 
 from edb.core.engine import StorageEngine
 from edb.core.paging import MAX_SQLITE_INT, check_page_arg
+
+logger = logging.getLogger("edb.security.audit")
 
 AUDIT_TABLE = "_edb_audit_log"
 # The largest id SQLite can store; a larger last_id would make it raise OverflowError.
@@ -141,44 +144,105 @@ class AuditLogger:
 
         Returns:
             The new entry's id, or 0 when logging is disabled (nothing is written).
+
+        Writers in other processes are serialised by SQLite's write lock, so each
+        entry chains to the one before it (eDB#399). Inside a caller's
+        transaction the lock is the caller's: call this after the transaction's
+        first write, or after BEGIN IMMEDIATE, or a concurrent writer can make
+        this one fail with "database is locked" instead of waiting.
         """
         if not self._enabled:
             return 0
         details_json = json.dumps(details) if details else None
         with self._lock:
-            timestamp = datetime.now(UTC).isoformat()
-            prev_hash = self._get_last_hash()
-            entry = {
-                "timestamp": timestamp,
-                "event_type": event_type,
-                "user_id": user_id,
-                "username": username,
-                "action": action,
-                "details": details_json,
-                "ip_address": ip_address,
-            }
-            entry_hash = self._hash(entry, prev_hash, self._version)
+            # The thread lock covers this process only. Another process writing
+            # to the same database (uvicorn --workers N, or an edb command) could
+            # read the same newest hash, and both entries would chain to it, so
+            # the write lock is taken before the hash is read: a second writer
+            # waits, up to the busy timeout, and then reads this entry (eDB#399).
+            # Inside a caller's transaction BEGIN would fail, so the entry is
+            # written in that transaction, as before, and the caller commits it.
+            engine = self._engine
+            if engine.conn.in_transaction:
+                # By name: user_id and username are both str | None, and swapped
+                # they would misattribute the entry without any error.
+                return self._append(
+                    event_type=event_type,
+                    action=action,
+                    user_id=user_id,
+                    username=username,
+                    details_json=details_json,
+                    ip_address=ip_address,
+                )
+            try:
+                # Inside the try, so an interrupt just after BEGIN still rolls back.
+                engine.execute("BEGIN IMMEDIATE")
+                entry_id = self._append(
+                    event_type=event_type,
+                    action=action,
+                    user_id=user_id,
+                    username=username,
+                    details_json=details_json,
+                    ip_address=ip_address,
+                )
+                # Raw COMMIT, not engine.commit(): that returns early inside an
+                # explicit transaction, so it would commit nothing.
+                engine.execute("COMMIT")
+            except BaseException:
+                # BaseException, so an interrupt does not leave the connection in
+                # the transaction (eDB#267, eDB#359); harmless if BEGIN failed.
+                # A failed ROLLBACK must not replace the error being raised, so
+                # it is logged instead: rollback() has then discarded the
+                # connection, so nothing is left in the transaction.
+                try:
+                    engine.rollback()
+                except sqlite3.Error as rollback_error:
+                    logger.error("Could not roll back a failed audit write: %s", rollback_error)
+                raise
+            return entry_id
 
-            cursor = self._engine.execute(
-                f"""INSERT INTO "{AUDIT_TABLE}"
-                (timestamp, event_type, user_id, username, action,
-                 details, ip_address, prev_hash, entry_hash, hash_version)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                (
-                    timestamp,
-                    event_type,
-                    user_id,
-                    username,
-                    action,
-                    details_json,
-                    ip_address,
-                    prev_hash,
-                    entry_hash,
-                    self._version,
-                ),
-            )
-            self._engine.commit()
-            return cursor.lastrowid or 0
+    def _append(
+        self,
+        event_type: str,
+        action: str,
+        user_id: str | None,
+        username: str | None,
+        details_json: str | None,
+        ip_address: str | None,
+    ) -> int:
+        """Insert one entry chained to the newest; the caller holds the locks."""
+        timestamp = datetime.now(UTC).isoformat()
+        prev_hash = self._get_last_hash()
+        entry = {
+            "timestamp": timestamp,
+            "event_type": event_type,
+            "user_id": user_id,
+            "username": username,
+            "action": action,
+            "details": details_json,
+            "ip_address": ip_address,
+        }
+        entry_hash = self._hash(entry, prev_hash, self._version)
+
+        cursor = self._engine.execute(
+            f"""INSERT INTO "{AUDIT_TABLE}"
+            (timestamp, event_type, user_id, username, action,
+             details, ip_address, prev_hash, entry_hash, hash_version)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (
+                timestamp,
+                event_type,
+                user_id,
+                username,
+                action,
+                details_json,
+                ip_address,
+                prev_hash,
+                entry_hash,
+                self._version,
+            ),
+        )
+        return cursor.lastrowid or 0
 
     def get_logs(
         self,
