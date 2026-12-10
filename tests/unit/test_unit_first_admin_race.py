@@ -7,6 +7,7 @@ saw no admin and each created one. Two managers on two engines here stand in
 for two processes.
 """
 
+import logging
 import sqlite3
 import threading
 
@@ -30,25 +31,35 @@ def _admins(engine):
 def test_a_caller_that_found_no_admin_is_not_overtaken(tmp_path):
     path = str(tmp_path / "users.db")
     first = UserManager(StorageEngine(path))
-    second = UserManager(StorageEngine(path))
+    second_engine = StorageEngine(path)
+    second = UserManager(second_engine)
     checked = threading.Event()
-    second_done = threading.Event()
+    # Set when the second caller reaches the write lock, or, without the lock
+    # (master), when it has created its admin. No timer decides the order.
+    second_moved = threading.Event()
     real_create_user = first.create_user
+    real_execute = second_engine.execute
 
     def create_user_after_a_pause(*args, **kwargs):
-        # The first caller has found no admin; give the second time to create
-        # one before the first inserts its own.
+        # The first caller has found no admin; it goes on only once the second
+        # caller has reached the lock or created its own admin.
         checked.set()
-        second_done.wait(timeout=1.0)
+        assert second_moved.wait(timeout=10.0), "the second caller never ran"
         return real_create_user(*args, **kwargs)
 
+    def execute_and_report(sql, params=()):
+        if sql.startswith("BEGIN"):
+            second_moved.set()
+        return real_execute(sql, params)
+
     first.create_user = create_user_after_a_pause  # type: ignore[method-assign]
+    second_engine.execute = execute_and_report  # type: ignore[method-assign]
     results = {}
 
     def second_caller():
-        checked.wait(timeout=5.0)
+        assert checked.wait(timeout=10.0)
         results["second"] = second.ensure_admin_exists("admin2", PASSWORD)
-        second_done.set()
+        second_moved.set()
 
     thread = threading.Thread(target=second_caller)
     thread.start()
@@ -132,7 +143,7 @@ def test_a_failed_creation_leaves_no_transaction_open(tmp_path, monkeypatch):
     assert _admins(engine) == ["admin1"]
 
 
-def test_a_failed_rollback_does_not_replace_the_error(tmp_path, monkeypatch):
+def test_a_failed_rollback_does_not_replace_the_error(tmp_path, monkeypatch, caplog):
     engine = StorageEngine(str(tmp_path / "users.db"))
     manager = UserManager(engine)
     real_rollback = engine.rollback
@@ -146,6 +157,11 @@ def test_a_failed_rollback_does_not_replace_the_error(tmp_path, monkeypatch):
 
     monkeypatch.setattr(manager, "create_user", interrupted)
     monkeypatch.setattr(engine, "rollback", rollback_fails)
-    with pytest.raises(KeyboardInterrupt):
+    with (
+        caplog.at_level(logging.ERROR, logger="edb.auth.users"),
+        pytest.raises(KeyboardInterrupt),
+    ):
         manager.ensure_admin_exists("admin1", PASSWORD)
     assert not engine.conn.in_transaction
+    # Not raised, but not lost either: the rollback's failure is logged.
+    assert "Could not roll back a failed admin creation: disk I/O error" in caplog.text

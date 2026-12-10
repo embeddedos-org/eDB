@@ -8,7 +8,6 @@ import re
 import secrets
 import sqlite3
 import uuid
-from contextlib import suppress
 from datetime import UTC, datetime
 from typing import Any
 
@@ -288,10 +287,13 @@ class UserManager:
             except BaseException:
                 # BaseException, so an interrupt does not leave the connection in
                 # the transaction (eDB#267, eDB#359). A failed ROLLBACK must not
-                # replace the error being raised: rollback() has then discarded
-                # the connection, so nothing is left in the transaction.
-                with suppress(sqlite3.Error):
+                # replace the error being raised, so it is logged instead:
+                # rollback() has then discarded the connection, so nothing is
+                # left in the transaction.
+                try:
                     engine.rollback()
+                except sqlite3.Error as rollback_error:
+                    logger.error("Could not roll back a failed admin creation: %s", rollback_error)
                 raise
         if created:
             logger.info("Admin user '%s' created.", username)
