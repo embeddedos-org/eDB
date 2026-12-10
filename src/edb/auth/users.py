@@ -283,6 +283,8 @@ class UserManager:
                 # Inside the try, so an interrupt just after BEGIN still rolls back.
                 engine.execute("BEGIN IMMEDIATE")
                 created = self._create_first_admin(username, password)
+                # Raw COMMIT, not engine.commit(): that returns early inside an
+                # explicit transaction, so it would commit nothing.
                 engine.execute("COMMIT")
             except BaseException:
                 # BaseException, so an interrupt does not leave the connection in
