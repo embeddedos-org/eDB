@@ -878,8 +878,10 @@ back through `GET`. Avoid `keys` as a key name.
 curl -X POST http://localhost:8000/ebot/query \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
-  -d '{"text": "Show me all users who signed up last month"}'
+  -d '{"text": "Show me all users"}'
 ```
+
+The response carries the translated query and, with `"execute": true` (the default), its `result`. A select, find or key list holds at most one page of 100: `result.metadata.truncated` is `true` when more matches exist, and eBot cannot ask for the next page. Read further pages from the store's own routes with `limit` and `offset` (`GET /sql/tables/{table_name}`, `POST /docs/{collection}/find`, `GET /kv/keys`). These are offset pages over live data: a row, document or key written, deleted or expired between two requests shifts the later pages, so one can be repeated or missed. The full response and its status codes are in `docs/api-reference.md`.
 
 ---
 
@@ -1187,7 +1189,7 @@ The patterns are tried in this order, case-insensitively; the three `list`/`show
 | `insert`/`add`/`create` `<key>=<value>, ...` `into`/`to`/`in` `<table>` | "insert name='Ada', age=36 into users" | SQL `insert` |
 | `delete`/`remove` `[from] <table> where <column> = <value>` | "delete from users where id = 3" | SQL `delete` |
 
-The name is the first word after the verb that is not a filler word (`me`, `the`, `all`, `every`, `my`, `from`, `of`), so "show me all users" and "how many of the orders" both find their name. `count` and `how many` count a SQL table when the name is one (case-insensitively, so "count Users" counts the table `users`) and otherwise a document collection. `POST /ebot/query` passes the table names for this; a direct `translate()` call does not unless you pass `context={"tables": db.sql.list_tables()}`, so without it the count is always of a document collection. In a `find` filter a number is matched as a number (`age = 36` finds `36`, not `"36"`); in `insert` and `delete` values stay text, which SQLite stores as a number in a numeric column. There are no conditions beyond one `=`, and no sorting, limits or aggregates: for those, write the query in the dict format (Chapter 8) or SQL.
+The name is the first word after the verb that is not a filler word (`me`, `the`, `all`, `every`, `my`, `from`, `of`), so "show me all users" and "how many of the orders" both find their name. `count` and `how many` count a SQL table when the name is one (case-insensitively, so "count Users" counts the table `users`) and otherwise a document collection. `POST /ebot/query` passes the table names for this; a direct `translate()` call does not unless you pass `context={"tables": db.sql.list_tables()}`, so without it the count is always of a document collection. In a `find` filter a number is matched as a number (`age = 36` finds `36`, not `"36"`); in `insert` and `delete` values stay text, which SQLite stores as a number in a numeric column. There are no conditions beyond one `=`, and no sorting, limits or aggregates: for those, write the query in the dict format (Chapter 8) or SQL. A select (`show all users`), a `find` or `list keys` returns at most the first 100 results; `metadata.truncated` in the result says whether there were more (Chapter 10.7).
 
 ## 14.4 Prompt Injection Protection
 

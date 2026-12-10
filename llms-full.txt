@@ -132,6 +132,8 @@ curl -X POST http://localhost:8000/ebot/query \
   -d '{"text": "show all products"}'
 ```
 
+eBot returns at most the first 100 rows, documents or keys; `result.metadata.truncated` is `true` when there are more (see `POST /ebot/query` in [api-reference.md](api-reference.md)).
+
 ## Configuration
 
 eDB is configured via environment variables (prefixed with `EDB_`):
@@ -496,11 +498,14 @@ Natural language query.
   "confidence": 0.7,
   "explanation": "SELECT all from 'users'",
   "result": {"success": true, "query_type": "sql", "data": [...], "error": null,
-             "row_count": 5, "metadata": {"columns": ["id", "name"]}}
+             "row_count": 100,
+             "metadata": {"columns": ["id", "name"], "limit": 100, "offset": 0, "truncated": true}}
 }
 ```
 
 With `"execute": false` the response stops after `explanation`: the query is translated and checked, not run.
+
+**One page at most:** a SQL `select`, a document `find` and a `list keys` return at most 100 results. `metadata` describes the page: `limit` (100), `offset` (0), and `truncated`, which is `true` when more matches exist; `row_count` is the number returned. eBot's translator sets no `limit` or `offset`, so this route only returns the first page. To read the rest, use the store's own routes, which take `limit` and `offset`: `GET /sql/tables/{table_name}` or `POST /sql/tables/{table_name}/select`, `POST /docs/{collection}/find`, and `GET /kv/keys`. These are offset pages over live data: a row, document or key written, deleted or expired between two requests shifts the later pages, so one can be repeated or missed.
 
 **Status codes:** check the status code, and `result.success` when the body has a `result` (a request with `"execute": false`, or one refused before it ran, has none).
 
