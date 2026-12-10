@@ -8,6 +8,7 @@ import re
 import secrets
 import sqlite3
 import uuid
+from contextlib import suppress
 from datetime import UTC, datetime
 from typing import Any
 
@@ -254,21 +255,66 @@ class UserManager:
         Returns True if the admin was created, False if an active admin already existed.
         A deactivated admin does not count: it cannot log in, so with only such admins
         left this is the way back to an admin (`edb admin create`).
+
+        Callers in other processes are serialised by SQLite's write lock, so only
+        one of them creates the admin (eDB#401). Inside a caller's transaction the
+        lock is the caller's: call it after the transaction's first write, or
+        after BEGIN IMMEDIATE, or a concurrent caller can fail with "database is
+        locked" instead of waiting.
         """
         validate_password_strength(password)
+        # Without the lock first: an admin usually exists, and then no write
+        # lock is needed.
+        if self._active_admin_exists():
+            logger.info("Admin user already exists, skipping creation.")
+            return False
+        # The check and the insert must not interleave with another process's
+        # (two `edb admin create` runs at once), or each sees no admin and each
+        # creates one (eDB#401). The write lock is taken before the check is repeated, so a
+        # second writer waits, up to the busy timeout, and then finds this
+        # admin. It is held while create_user() hashes the password, which
+        # happens once, for the first admin. Inside a caller's transaction BEGIN
+        # would fail, so the caller's transaction is used, and the caller
+        # commits the admin.
+        engine = self._engine
+        if engine.conn.in_transaction:
+            created = self._create_first_admin(username, password)
+        else:
+            try:
+                # Inside the try, so an interrupt just after BEGIN still rolls back.
+                engine.execute("BEGIN IMMEDIATE")
+                created = self._create_first_admin(username, password)
+                engine.execute("COMMIT")
+            except BaseException:
+                # BaseException, so an interrupt does not leave the connection in
+                # the transaction (eDB#267, eDB#359). A failed ROLLBACK must not
+                # replace the error being raised: rollback() has then discarded
+                # the connection, so nothing is left in the transaction.
+                with suppress(sqlite3.Error):
+                    engine.rollback()
+                raise
+        if created:
+            logger.info("Admin user '%s' created.", username)
+        else:
+            logger.info("Admin user already exists, skipping creation.")
+        return created
+
+    def _active_admin_exists(self) -> bool:
         row = self._engine.fetchone(
             f'SELECT id FROM "{USERS_TABLE}" WHERE role = ? AND is_active = 1',
             (Role.ADMIN.value,),
         )
-        if row is None:
-            self.create_user(
-                UserCreate(username=username, password=password, role=Role.ADMIN),
-                skip_password_check=True,
-            )
-            logger.info("Admin user '%s' created.", username)
-            return True
-        logger.info("Admin user already exists, skipping creation.")
-        return False
+        return row is not None
+
+    def _create_first_admin(self, username: str, password: str) -> bool:
+        """Create the admin unless one is active; the caller holds the write lock."""
+        if self._active_admin_exists():
+            return False
+        self.create_user(
+            UserCreate(username=username, password=password, role=Role.ADMIN),
+            skip_password_check=True,
+        )
+        return True
 
     def change_password(self, user_id: str, current_password: str, new_password: str) -> bool:
         """Change a user password after verifying the current one."""
