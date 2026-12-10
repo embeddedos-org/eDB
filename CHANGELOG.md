@@ -85,6 +85,13 @@
   back inside its block, for documents too. Now an error on its way out is re-raised unchanged, and
   a block that ends normally after such a rollback raises an `OperationalError` that says so; a write
   made after the rollback was outside any transaction and was saved, as before.
+- Stored text that is not valid UTF-8 is raised as damage in the database, not reported as a bad
+  query, and its error no longer quotes the stored text (#406). `sqlite3` raised
+  `OperationalError`, the error a bad query gives, so `QueryPlanner.execute()` returned it as
+  `success: false` and `POST /ebot/query` answered 400 with the row's text in the body.
+  `StorageEngine` now decodes stored text itself and raises `StoredTextError`, an
+  `sqlite3.DataError`, whose message leaves the text out; the planner raises it as it raises stored
+  data that is not JSON, so `POST /ebot/query` answers 500.
 - An eBot insert value that a quote would cut short is refused instead of stored short (#341).
   `insert name='Ada''s book' into books`, `name='Ada\'s book'`, `name=Ada's` and
   `title="The ""Best"" one"` each stored only the text before the inner quote (`Ada`, `The`) and

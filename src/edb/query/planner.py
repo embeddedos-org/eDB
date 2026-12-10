@@ -7,6 +7,7 @@ import sqlite3
 from typing import Any
 
 from edb.core.database import Database
+from edb.core.engine import StoredTextError
 from edb.core.models import ColumnDefinition, ColumnType, TableSchema
 from edb.query.models import (
     DocumentQuery,
@@ -21,9 +22,9 @@ from edb.query.models import (
 # (no such table or column, a constraint, bad raw SQL), a store's own check
 # (a bad name, ORDER BY or value: ValueError), or an integer SQLite cannot
 # hold (OverflowError, above 2**63 - 1). These are reported in the result.
-# sqlite3.Error also covers a locked or failing database, and stored text that
-# is not valid UTF-8 (damage in the database), which are not the query's fault;
-# telling those apart would mean matching SQLite's messages.
+# sqlite3.Error also covers a locked or failing database, which is not the
+# query's fault; telling it apart would mean matching SQLite's messages. Stored
+# text that is not valid UTF-8 is told apart: it is a StoredTextError, raised.
 _QUERY_ERRORS = (sqlite3.Error, ValueError, OverflowError)
 
 
@@ -89,10 +90,11 @@ class QueryPlanner:
                     query_type=query.type,
                     error="Invalid query: missing type-specific query data",
                 )
-        except json.JSONDecodeError:
-            # A ValueError, but never the query's: client values are checked
-            # before they are stored, so stored data that is not JSON is
-            # damage in the database, a server fault (eDB#367).
+        except (json.JSONDecodeError, StoredTextError):
+            # A ValueError and an sqlite3.Error, but never the query's: client
+            # values are checked before they are stored, so stored data that is
+            # not JSON or not UTF-8 is damage in the database, a server fault
+            # (eDB#367, eDB#406).
             raise
         except _QUERY_ERRORS as e:
             return UnifiedQueryResult(
