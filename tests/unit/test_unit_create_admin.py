@@ -12,6 +12,7 @@ from edb.api.dependencies import AppState
 from edb.auth.models import Role, UserCreate
 from edb.auth.users import UserManager
 from edb.config import EDBConfig
+from edb.core.engine import StorageEngine
 
 SECRET = "x" * 40
 PASSWORD = "Start-Admin-Pw1"
@@ -96,6 +97,8 @@ def test_a_second_worker_finds_the_admin_the_first_created(tmp_path, monkeypatch
         calls.append(username)
         raise ValueError(f"Username '{username}' already exists")
 
+    # The second worker looked for an admin before the first created it.
+    monkeypatch.setattr(UserManager, "list_users", lambda self: [])
     monkeypatch.setattr(UserManager, "ensure_admin_exists", lost_the_race)
     state = AppState(_admin_config(tmp_path))
     assert calls == ["root"]
@@ -121,9 +124,49 @@ def test_nothing_is_created_by_default(tmp_path):
     ],
 )
 def test_a_missing_or_weak_credential_stops_startup(tmp_path, settings, message):
-    with pytest.raises(ValidationError, match=message) as e:
-        _admin_config(tmp_path, **settings)
+    config = _admin_config(tmp_path, **settings)
+    with pytest.raises(RuntimeError, match=message) as e:
+        AppState(config)
     assert "weak-but-long-pw" not in str(e.value)
+
+
+@pytest.mark.parametrize(
+    "settings",
+    [{"admin_username": "", "admin_password": ""}, {"admin_password": "weak-but-long-pw"}],
+)
+def test_with_an_admin_already_there_the_credentials_are_not_needed(tmp_path, settings):
+    # A deployment that kept EDB_CREATE_ADMIN=true from before, when it did
+    # nothing, and already has its admin, keeps starting.
+    UserManager(StorageEngine(str(tmp_path / "edb.db"))).ensure_admin_exists("first", PASSWORD)
+    state = AppState(_admin_config(tmp_path, **settings))
+    assert _admins(state) == ["first"]
+    state.database.close()
+
+
+def test_a_deactivated_admin_does_not_count(tmp_path):
+    # It cannot log in, so with only such an admin left the configured one is
+    # created, and its credentials are checked. deactivate_user() refuses the
+    # last active admin, so the database is set up as one left that way.
+    engine = StorageEngine(str(tmp_path / "edb.db"))
+    UserManager(engine).ensure_admin_exists("first", PASSWORD)
+    engine.execute("UPDATE _edb_users SET is_active = 0 WHERE username = 'first'")
+    engine.commit()
+    engine.close()
+    with pytest.raises(RuntimeError, match="needs EDB_ADMIN_PASSWORD"):
+        AppState(_admin_config(tmp_path, admin_password=""))
+    state = AppState(_admin_config(tmp_path))
+    assert _admins(state) == ["root"]
+    state.database.close()
+
+
+def test_spaces_around_the_username_are_not_part_of_it(tmp_path):
+    state = AppState(_admin_config(tmp_path, admin_username="  root  "))
+    assert _admins(state) == ["root"]
+    state.database.close()
+    # Without the spaces, "  a  " is one character: too short.
+    (tmp_path / "other").mkdir()
+    with pytest.raises(RuntimeError, match="3 to 50 characters"):
+        AppState(_admin_config(tmp_path / "other", admin_username="  a  "))
 
 
 def test_the_settings_are_read_from_the_environment(tmp_path, monkeypatch):
@@ -135,12 +178,13 @@ def test_the_settings_are_read_from_the_environment(tmp_path, monkeypatch):
     state.database.close()
 
 
-def test_the_password_is_never_shown(tmp_path, monkeypatch):
+def test_the_password_is_never_shown(tmp_path):
     config = _admin_config(tmp_path)
     assert PASSWORD not in repr(config)
     assert PASSWORD not in str(config.model_dump())
-    # A settings error does not quote the settings it was given.
-    monkeypatch.setenv("EDB_ADMIN_PASSWORD", "Start-Admin-Pw1")
+    # A settings error does not quote the value it was given: here the password,
+    # given as a list instead of a string.
     with pytest.raises(ValidationError) as e:
-        EDBConfig(create_admin=True, admin_username="ab", jwt_secret=SECRET)
+        EDBConfig(admin_password=[PASSWORD], jwt_secret=SECRET)  # type: ignore[arg-type]
+    assert "EDB_ADMIN_PASSWORD" in str(e.value) or "admin_password" in str(e.value)
     assert PASSWORD not in str(e.value)

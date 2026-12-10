@@ -40,6 +40,11 @@ ROLE_PERMISSIONS: dict[Role, set[Permission]] = {
 }
 
 
+# The username rule, in one place: EDB_ADMIN_USERNAME is checked against it too.
+USERNAME_MIN_LENGTH = 3
+USERNAME_MAX_LENGTH = 50
+
+
 class User(BaseModel):
     id: str
     username: str
@@ -51,7 +56,7 @@ class User(BaseModel):
 
 
 class UserCreate(BaseModel):
-    username: str = Field(..., min_length=3, max_length=50)
+    username: str = Field(..., min_length=USERNAME_MIN_LENGTH, max_length=USERNAME_MAX_LENGTH)
     password: str = Field(..., min_length=8, max_length=128)
     role: Role = Role.READ_ONLY
 
@@ -60,7 +65,7 @@ class UserRegister(BaseModel):
     """Public self-registration body. Carries no role: new accounts are always
     read-only, and only an admin can raise a role (PUT /admin/users/{id}/role)."""
 
-    username: str = Field(..., min_length=3, max_length=50)
+    username: str = Field(..., min_length=USERNAME_MIN_LENGTH, max_length=USERNAME_MAX_LENGTH)
     password: str = Field(..., min_length=8, max_length=128)
 
 

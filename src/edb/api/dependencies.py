@@ -96,13 +96,22 @@ class AppState:
 
         The same rule as `edb admin create`: with an active admin already in
         the database nothing changes, so a restart neither adds a second admin
-        nor resets the password. EDBConfig has already checked the username and
-        the password's strength.
+        nor resets the password, and the credentials are not needed.
 
         Raises:
-            RuntimeError: The username belongs to another user (a non-admin,
-                or a deactivated admin), so no admin could be created.
+            RuntimeError: No active admin exists, and the credentials are
+                missing or weak, or the username belongs to another user (a
+                non-admin, or a deactivated admin), so none could be created.
         """
+        if any(u.role == Role.ADMIN and u.is_active for u in self.user_manager.list_users()):
+            return
+        # Only now, when an admin is to be created: a missing or weak credential
+        # stops startup with the setting's name, rather than starting without
+        # the admin it was asked for.
+        try:
+            self.config.check_admin_settings()
+        except ValueError as e:
+            raise RuntimeError(str(e)) from None
         username = self.config.admin_username
         try:
             created = self.user_manager.ensure_admin_exists(
