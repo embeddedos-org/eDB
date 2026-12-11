@@ -32,24 +32,37 @@ def _enable_wal(
     clock: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
 ) -> None:
-    """Put the database in WAL mode, waiting for a connection doing the same.
+    """Ask SQLite for WAL mode, waiting for a connection doing the same.
 
     The first switch of a new file needs the file to itself, and SQLite does
     not wait for the busy timeout there: a process that opened the same new
     file at the same moment got "database is locked" at once (eDB#405). The
-    switch is retried until the busy timeout, as any other lock is waited for,
-    and then the error is raised. Once another connection has switched the
-    file, the retry finds it in WAL mode and returns at once.
+    switch is retried until `timeout`, as any other lock is waited for, and
+    then the error is raised. Once another connection has switched the file,
+    the retry finds it in WAL mode and returns at once.
+
+    SQLite does wait for its busy timeout on some other locks, so an attempt
+    started just before the deadline could wait that long again: the
+    connection's busy timeout is 0 during the loop, which makes each attempt
+    fail at once and leaves all the waiting to the loop, and it is restored
+    after. SQLite can also decline WAL mode without an error (a file system
+    that does not support it); the file then keeps the mode it had, as it did
+    before this retry existed.
     """
     deadline = clock() + timeout
-    while True:
-        try:
-            conn.execute("PRAGMA journal_mode=WAL")
-            return
-        except sqlite3.OperationalError as error:
-            if not _is_busy(error) or clock() >= deadline:
-                raise
-        sleep(0.01)
+    restore = conn.execute("PRAGMA busy_timeout").fetchone()[0]
+    conn.execute("PRAGMA busy_timeout=0")
+    try:
+        while True:
+            try:
+                conn.execute("PRAGMA journal_mode=WAL")
+                return
+            except sqlite3.OperationalError as error:
+                if not _is_busy(error) or clock() >= deadline:
+                    raise
+            sleep(0.01)
+    finally:
+        conn.execute(f"PRAGMA busy_timeout={int(restore)}")
 
 
 class _Connection(sqlite3.Connection):

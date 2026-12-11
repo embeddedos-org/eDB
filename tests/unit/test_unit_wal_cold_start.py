@@ -4,11 +4,13 @@ The first switch of a new file to WAL mode needs the file to itself, and SQLite
 does not wait for the busy timeout there: every connection but the first got
 "database is locked" at once. _enable_wal() now waits for the switch the way any
 other lock is waited for. The fake connection and clock below make each case
-deterministic; the last test races real processes.
+deterministic. tests/integration/test_wal_cold_start_processes.py races real
+processes.
 """
 
-import multiprocessing
 import sqlite3
+import time
+from contextlib import suppress
 
 import pytest
 
@@ -25,19 +27,39 @@ def _locked() -> sqlite3.OperationalError:
     return _error("database is locked", sqlite3.SQLITE_BUSY)
 
 
+class _Result:
+    def __init__(self, value: int) -> None:
+        self._value = value
+
+    def fetchone(self) -> tuple[int]:
+        return (self._value,)
+
+
 class _Connection:
-    """Answers PRAGMA journal_mode=WAL from a script, counting the attempts."""
+    """Answers PRAGMA journal_mode=WAL from a script, counting the attempts.
+
+    It also keeps a busy timeout, recording what it was at each attempt.
+    """
 
     def __init__(self, switches: list[Exception | None]) -> None:
         self._switches = switches
         self.attempts = 0
+        self.busy_timeout = 5000
+        self.busy_timeouts_seen: list[int] = []
 
-    def execute(self, sql: str) -> None:
+    def execute(self, sql: str) -> _Result | None:
+        if sql == "PRAGMA busy_timeout":
+            return _Result(self.busy_timeout)
+        if sql.startswith("PRAGMA busy_timeout="):
+            self.busy_timeout = int(sql.split("=")[1])
+            return None
         assert sql == "PRAGMA journal_mode=WAL"
         self.attempts += 1
+        self.busy_timeouts_seen.append(self.busy_timeout)
         outcome = self._switches.pop(0)
         if outcome is not None:
             raise outcome
+        return None
 
 
 class _Clock:
@@ -95,42 +117,43 @@ def test_any_other_error_is_raised_at_once():
     assert clock.sleeps == []
 
 
+@pytest.mark.parametrize(
+    "switches",
+    [[_locked(), None], [_error("disk I/O error", sqlite3.SQLITE_IOERR)], [_locked()] * 1000],
+    ids=["switched", "other error", "timed out"],
+)
+def test_each_attempt_fails_at_once_and_the_busy_timeout_is_restored(switches):
+    # An attempt SQLite waits on would wait the connection's whole busy
+    # timeout, so a late one could double the bound: the loop does the waiting.
+    conn = _Connection(switches=switches)
+    clock = _Clock()
+    with suppress(sqlite3.OperationalError):
+        _enable(conn, clock, timeout=0.05)
+    assert conn.busy_timeouts_seen and set(conn.busy_timeouts_seen) == {0}
+    assert conn.busy_timeout == 5000
+
+
+def test_a_lock_sqlite_waits_on_is_waited_for_once(tmp_path):
+    # A writer holding an exclusive lock on a file not yet in WAL mode is a
+    # lock SQLite applies the busy timeout to: each attempt used to wait the
+    # connection's 5 seconds before failing, whatever the loop's own timeout.
+    path = str(tmp_path / "held.db")
+    holder = sqlite3.connect(path, isolation_level=None)
+    holder.execute("BEGIN EXCLUSIVE")
+    holder.execute("CREATE TABLE t (a)")
+    conn = sqlite3.connect(path, timeout=5.0)
+    started = time.monotonic()
+    try:
+        with pytest.raises(sqlite3.OperationalError, match="database is locked"):
+            _enable_wal(conn, timeout=0.2)
+        assert time.monotonic() - started < 2.5
+        assert conn.execute("PRAGMA busy_timeout").fetchone()[0] == 5000
+    finally:
+        conn.close()
+        holder.close()
+
+
 def test_a_new_file_is_opened_in_wal_mode(tmp_path):
     engine = StorageEngine(str(tmp_path / "new.db"))
     assert engine.conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
     engine.close()
-
-
-def _open(path, start, results):
-    # A time limit, so a process that never arrives cannot leave the others waiting.
-    start.wait(timeout=30)
-    try:
-        StorageEngine(path).close()
-        results.put("ok")
-    except Exception as e:  # reported by the test, not lost in the child
-        results.put(f"{type(e).__name__}: {e}")
-
-
-def test_processes_that_open_a_new_file_at_once_all_get_it(tmp_path):
-    # Real processes, started together on a file none has created: on master
-    # most of them failed at once with "database is locked".
-    context = multiprocessing.get_context("spawn")
-    workers = 4
-    for trial in range(5):
-        path = str(tmp_path / f"new-{trial}.db")
-        start, results = context.Barrier(workers), context.Queue()
-        processes = [
-            context.Process(target=_open, args=(path, start, results), daemon=True)
-            for _ in range(workers)
-        ]
-        for process in processes:
-            process.start()
-        try:
-            outcomes = [results.get(timeout=60) for _ in processes]
-        finally:
-            # Stopped even when one failed to report, so none is left running.
-            for process in processes:
-                process.join(timeout=10)
-                if process.is_alive():
-                    process.terminate()
-        assert outcomes == ["ok"] * workers
