@@ -27,12 +27,18 @@ def test_find_route(app_client, h, flags, wanted, expected):
     assert sorted(d["data"]["name"] for d in resp.json()["documents"]) == expected
 
 
-def test_ebot_find_with_a_number(app_client, h, flags):
-    resp = app_client.post(
-        "/ebot/query", json={"text": "find in flags where enabled = 1"}, headers=h
-    )
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("find in flags where enabled = 1", ["int_one"]),
+        ("find in flags where enabled = true", ["bool_true"]),
+        ("find in flags where enabled = false", ["bool_false"]),
+        ('find in flags where enabled = "true"', []),
+    ],
+)
+def test_ebot_find(app_client, h, flags, text, expected):
+    resp = app_client.post("/ebot/query", json={"text": text}, headers=h)
     assert resp.status_code == 200, resp.text
     result = resp.json()["result"]
     assert result["success"] is True, result
-    assert [d["data"]["name"] for d in result["data"]] == ["int_one"]
-    assert result["row_count"] == 1
+    assert sorted(d["data"]["name"] for d in result["data"]) == expected

@@ -55,7 +55,9 @@ def _json_equal(stored: Any, wanted: Any) -> bool:
     keeps a mismatch as fast as it was. Once == holds, lists have the same
     length, objects the same keys and every pair of items is ==, so all that
     is left is to find a bool paired with a number. The walk uses a list, not
-    recursion, so a deeply nested value cannot exhaust the stack.
+    recursion, so a deeply nested value cannot exhaust the stack. Only values
+    are checked, not object keys: a stored value is decoded JSON, so its keys
+    are always strings, and a filter with a bool key fails the == check.
     """
     if stored != wanted:
         return False

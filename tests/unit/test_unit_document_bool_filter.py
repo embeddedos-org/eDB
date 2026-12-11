@@ -9,6 +9,7 @@ import pytest
 
 from edb.core.database import Database
 from edb.core.document import _json_equal
+from edb.ebot.translator import NLQueryTranslator
 
 STORED = {
     "bool_true": True,
@@ -118,3 +119,26 @@ def test_filters_without_booleans_are_unchanged(db):
     assert [d.data["name"] for d in db.docs.find("people", {"name": "ada", "tags": ["x"]})] == [
         "ada"
     ]
+
+
+@pytest.mark.parametrize(
+    ("text", "value"),
+    [
+        ("find flags where enabled=true", True),
+        ("find flags where enabled=false", False),
+        ("find flags where enabled = true", True),
+        ('find flags where enabled="true"', "true"),
+        ("find flags where enabled='false'", "false"),
+        ("find flags where enabled=True", "True"),
+        ("find flags where enabled=TRUE", "TRUE"),
+        ("find flags where enabled=1", 1),
+        ("find flags where enabled=truth", "truth"),
+    ],
+)
+def test_ebot_reads_unquoted_true_and_false_as_booleans(text, value):
+    # The query text had no way to write a boolean, so once 1 stopped matching
+    # true, eBot could not filter on one. Only JSON's own spelling is read as
+    # a boolean; a quoted value stays text.
+    query = NLQueryTranslator().translate(text).translated_query
+    assert query["filter"] == {"enabled": value}
+    assert type(query["filter"]["enabled"]) is type(value)

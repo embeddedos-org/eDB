@@ -246,9 +246,10 @@ def _coerce_numeric(value: str) -> int | float | str:
     """Interpret *value* as a JSON number, or return it unchanged.
 
     Document filters compare JSON values (numbers as numbers, eDB#340), so a
-    stored ``25`` (int) does not match a filter value of ``"25"`` (str). Text that is exactly a JSON
-    number is therefore returned as its Python numeric type so that the filter
-    matches; anything else is left as the string it came in as.
+    stored ``25`` (int) does not match a filter value of ``"25"`` (str). Text
+    that is exactly a JSON number is therefore returned as its Python numeric
+    type so that the filter matches; anything else is left as the string it
+    came in as.
     """
     if not _JSON_NUMBER.fullmatch(value):
         return value
@@ -268,6 +269,22 @@ def _coerce_numeric(value: str) -> int | float | str:
     # and could not have been stored, so no filter value should become one.
     # NaN cannot arise here: the grammar above has no spelling for it.
     return value if math.isinf(f) else f
+
+
+def _coerce_literal(value: str) -> bool | int | float | str:
+    """Interpret *value* as a JSON boolean or number, or return it unchanged.
+
+    Exactly ``true`` or ``false``, as JSON spells them, is the boolean: a
+    document filter matches a stored boolean only with a boolean (eDB#340), and
+    the query text has no other way to write one. Anything else goes through
+    _coerce_numeric(). A quoted value is never coerced (see the caller), so
+    ``where flag="true"`` still matches the string.
+    """
+    if value == "true":
+        return True
+    if value == "false":
+        return False
+    return _coerce_numeric(value)
 
 
 def _extract_value(raw: str) -> str | None:
@@ -415,7 +432,7 @@ class NLQueryTranslator:
                 # An explicitly quoted value is text the user asked for by name,
                 # so it is never coerced: `where id="25"` has to keep matching a
                 # stored "25" string, which is the only way to query one at all.
-                filter_value = value if quoted else _coerce_numeric(value)
+                filter_value = value if quoted else _coerce_literal(value)
                 return TranslationResult(
                     original_text=text,
                     translated_query={

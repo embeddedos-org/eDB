@@ -65,14 +65,6 @@
 
 ### Fixed
 
-- `DocumentStore.find()` and `count()` no longer match JSON `true` with `1` or `false` with `0`
-  (#340). Filter values were compared with Python's `==`, where `True == 1`, also inside lists and
-  objects, so `{"enabled": 1}` returned documents storing `true` and `{"enabled": true}` returned
-  documents storing `1`. A boolean now matches only a boolean; numbers still match as numbers (`1`
-  matches `1.0`). This is a behaviour change: a caller that relied on `1` matching a stored `true`
-  must filter for `true`. It applies to `POST /docs/{collection}/find`, the query planner and eBot,
-  which all filter through `find()`. eBot's `find ... where flag = 1` no longer finds stored `true`
-  values, and its query text has no way to write a boolean, so it cannot filter on one.
 - eBot inserts keep a quoted value whole: `insert name='Ada Lovelace' into users` now inserts
   `Ada Lovelace`. Before, a quoted value stopped at its first space or comma and the rest was dropped
   with no error. `into`, `to` and `in` are recognised as the table separator only outside a quoted
@@ -112,6 +104,16 @@
   re-tried a run of word characters from every offset when no `=` followed it, so a 16,000-character
   insert took 1.7s of CPU and a longer one proportionally more (CodeQL `py/polynomial-redos`). The
   pairs are now read in a single pass: the same input takes 0.6ms.
+- `DocumentStore.find()` and `count()` no longer match JSON `true` with `1` or `false` with `0`
+  (#340). Filter values were compared with Python's `==`, where `True == 1`, also inside lists and
+  objects, so `{"enabled": 1}` returned documents storing `true` and `{"enabled": true}` returned
+  documents storing `1`. A boolean now matches only a boolean; numbers still match as numbers (`1`
+  matches `1.0`). This is a behaviour change: a caller that relied on `1` matching a stored `true`
+  must filter for `true`. It applies to `POST /docs/{collection}/find`, the query planner and eBot,
+  which all filter through `find()`. eBot's `find ... where flag = 1` no longer finds stored `true`
+  values; `where flag = true` (or `false`), unquoted and in lowercase, now filters for the boolean,
+  so it no longer matches a stored string `"true"` or `"false"`: quote the value (`where flag =
+  "true"`) to match the string.
 - `EDB_EBOT_PROVIDER=openai` now makes eBot translate with the LLM (`LLMTranslator`, with the `ebot`
   extra), using `EDB_EBOT_OPENAI_API_KEY` and `EDB_EBOT_OPENAI_MODEL`. Before, nothing built the LLM
   translator, the two settings were never read, and every `POST /ebot/query` answered "Provider
