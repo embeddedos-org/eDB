@@ -15,7 +15,7 @@ import threading
 import pytest
 
 from edb.core.engine import StorageEngine
-from edb.core.fts import FullTextSearch, SearchResult
+from edb.core.fts import FTSQueryError, FullTextSearch, SearchResult
 
 
 @pytest.fixture
@@ -148,7 +148,7 @@ class TestSearch:
     def test_malformed_query_raises_value_error(self, articles):
         # It returned [], the same as no match (eDB#413).
         articles.index_document("articles", "1", {"title": "Hello", "body": "world"})
-        with pytest.raises(ValueError, match="refused query"):
+        with pytest.raises(FTSQueryError, match="refused query"):
             articles.search("articles", '"unclosed')
 
     def test_search_respects_limit(self, articles):

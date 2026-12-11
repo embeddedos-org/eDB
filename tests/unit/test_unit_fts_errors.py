@@ -2,15 +2,20 @@
 
 Every error came back as [], the same as a search that matched nothing, so a
 caller could not tell a malformed query or a failing database from no match.
-A query FTS5 refuses is now a ValueError; any other error is raised unchanged.
+A query FTS5 refuses is now an FTSQueryError (a ValueError); damage to the
+index and any other error are raised unchanged. quote_query() makes any text a
+query FTS5 accepts. SQLite's own wording differs between versions, so the
+tests check codes and types, not its messages.
 """
 
+import json
 import sqlite3
 
 import pytest
 
 from edb.core import engine as engine_module
 from edb.core.database import Database
+from edb.core.fts import FTSQueryError, quote_query
 
 
 @pytest.fixture
@@ -22,22 +27,18 @@ def db():
     database.close()
 
 
-@pytest.mark.parametrize(
-    ("query", "reason"),
-    [
-        ('"hello', "unterminated string"),
-        ("nosuchcol:hello", "no such column"),
-        ("hello AND", "syntax error"),
-        ("it's", "syntax error"),
-        ("", "syntax error"),
-    ],
-)
-def test_a_query_fts5_refuses_is_a_value_error(db, query, reason):
-    with pytest.raises(ValueError, match="refused query") as caught:
+@pytest.mark.parametrize("query", ['"hello', "nosuchcol:hello", "hello AND", "it's", ""])
+def test_a_query_fts5_refuses_is_an_fts_query_error(db, query):
+    with pytest.raises(FTSQueryError) as caught:
         db.fts.search("notes", query)
-    assert reason in str(caught.value)
+    # A ValueError still, so code that catches ValueError keeps working.
+    assert isinstance(caught.value, ValueError)
+    assert "index 'notes'" in str(caught.value)
+    assert repr(query) in str(caught.value)
     # SQLite's own error is kept as the cause.
-    assert isinstance(caught.value.__cause__, sqlite3.OperationalError)
+    cause = caught.value.__cause__
+    assert isinstance(cause, sqlite3.OperationalError)
+    assert cause.sqlite_errorcode == sqlite3.SQLITE_ERROR
 
 
 @pytest.mark.parametrize(
@@ -91,13 +92,60 @@ def test_a_bug_is_raised_as_it_is(db, monkeypatch):
         db.fts.search("notes", "hello")
 
 
-def test_an_index_whose_table_was_dropped_outside_edb_raises(db):
-    # SQLITE_ERROR too, but not the query's fault: the message gives the index
-    # and SQLite's reason.
+def _drop_body_column(db):
     db.engine.execute("DROP TABLE _fts_notes")
-    with pytest.raises(ValueError, match="index 'notes'") as caught:
+    db.engine.execute("CREATE VIRTUAL TABLE _fts_notes USING fts5(doc_id UNINDEXED, title)")
+
+
+def _record_a_missing_field(db):
+    fields = json.dumps(["title", "body", "gone"])
+    db.engine.execute("UPDATE _fts_meta SET fields = ? WHERE index_name = 'notes'", (fields,))
+
+
+@pytest.mark.parametrize(
+    "damage",
+    [
+        lambda db: db.engine.execute("DROP TABLE _fts_notes"),
+        _drop_body_column,
+        _record_a_missing_field,
+    ],
+    ids=["table dropped", "column dropped", "field not in the table"],
+)
+def test_damage_to_the_index_is_raised_as_sqlites_error(db, damage):
+    # SQLITE_ERROR too, but not the query's fault, so not an FTSQueryError.
+    damage(db)
+    with pytest.raises(sqlite3.OperationalError) as caught:
         db.fts.search("notes", "hello")
-    assert "no such table" in str(caught.value)
+    assert not isinstance(caught.value, ValueError)
+    assert caught.value.sqlite_errorcode == sqlite3.SQLITE_ERROR
+
+
+def test_a_bad_query_on_an_intact_index_is_still_the_querys_fault(db):
+    # The damage check passes for an index whose table has every field, even
+    # when the query names a column that does not exist.
+    with pytest.raises(FTSQueryError):
+        db.fts.search("notes", "gone:hello")
+
+
+@pytest.mark.parametrize(
+    "text", ["it's", "hello-world", "C++", 'say "hi"', "a AND", "(x", "", "x\x00y"]
+)
+def test_quote_query_makes_any_text_a_literal_phrase(db, text):
+    db.fts.index_document("notes", "d2", {"title": text, "body": "other"})
+    found = [r.doc_id for r in db.fts.search("notes", quote_query(text))]
+    if text:
+        assert "d2" in found
+    else:
+        assert found == []
+
+
+def test_quote_query_doubles_quotes():
+    assert quote_query('say "hi"') == '"say ""hi"""'
+
+
+def test_quote_query_turns_nul_into_a_space():
+    # FTS5 stops reading a query at NUL, which left the phrase unterminated.
+    assert quote_query("x\x00y") == '"x y"'
 
 
 def test_valid_searches_and_a_missing_index_are_unchanged(db):

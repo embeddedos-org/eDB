@@ -103,11 +103,13 @@
 - `FullTextSearch.search()` no longer returns no results for every error (#413). It caught any
   exception around its `MATCH` query and returned `[]`, the same as a search that matched nothing,
   so a malformed query, a failing or locked database, or a bug all looked like "no matches". A query
-  FTS5 refuses (`SQLITE_ERROR`: an unclosed quote, a bare `AND`, a column the index does not have,
-  an empty query) now raises `ValueError` naming the index, the query and SQLite's reason, as does
-  an index whose table was dropped or altered outside eDB; any other error is raised as it is. Text
-  such as `it's` or `hello-world` is FTS5 syntax too, so a caller that passes user input straight in
-  now gets that `ValueError`. A search on an index that does not exist still returns `[]`.
+  FTS5 refuses (an unclosed quote, a bare `AND`, a column the index does not have, an empty query)
+  now raises `FTSQueryError`, a `ValueError`, naming the index, the query and SQLite's reason. An
+  index whose table was dropped or altered outside eDB raises SQLite's own error, as does any other
+  failure. This is a breaking change for text passed straight in: `it's`, `hello-world` or `C++` is
+  FTS5 syntax and now raises where it returned `[]`. `edb.core.fts.quote_query(text)` makes any text
+  a literal phrase, so `search(index, quote_query(user_text))` finds what the user typed. A search
+  on an index that does not exist still returns `[]`.
 - `POST /ebot/query` no longer takes quadratic time over insert data. Reading `key=value` pairs
   re-tried a run of word characters from every offset when no `=` followed it, so a 16,000-character
   insert took 1.7s of CPU and a longer one proportionally more (CodeQL `py/polynomial-redos`). The
