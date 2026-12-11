@@ -245,8 +245,8 @@ _JSON_NUMBER = re.compile(r"-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?
 def _coerce_numeric(value: str) -> int | float | str:
     """Interpret *value* as a JSON number, or return it unchanged.
 
-    Document filter comparisons are ``==``-based, so a stored ``25`` (int) does
-    not match a filter value of ``"25"`` (str). Text that is exactly a JSON
+    Document filters compare JSON values (numbers as numbers, eDB#340), so a
+    stored ``25`` (int) does not match a filter value of ``"25"`` (str). Text that is exactly a JSON
     number is therefore returned as its Python numeric type so that the filter
     matches; anything else is left as the string it came in as.
     """
