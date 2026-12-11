@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import re
+import sqlite3
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, TypeVar
@@ -30,6 +31,28 @@ class SearchResult:
     doc_id: str
     score: float
     fields: dict[str, Any]
+
+
+class FTSQueryError(ValueError):
+    """FTS5 refused a search query as malformed (eDB#413).
+
+    A ValueError, so code that catches ValueError still catches it; catch this
+    class to handle only a bad query. A query built with quote_query() is
+    never refused.
+    """
+
+
+def quote_query(text: str) -> str:
+    """Make `text` an FTS5 query that searches for it literally, as one phrase.
+
+    FTS5 reads quotes, -, +, *, :, ^, parentheses and AND/OR/NOT as syntax, so
+    ordinary text such as "it's", "hello-world" or "C++" is a malformed query.
+    Inside double quotes all of it is plain text, and a double quote is written
+    twice. A NUL character ends a query for FTS5, so it becomes a space, which
+    separates words as it would. For example,
+    db.fts.search("notes", quote_query(user_text)).
+    """
+    return '"' + text.replace('"', '""').replace("\x00", " ") + '"'
 
 
 class FullTextSearch:
@@ -183,8 +206,27 @@ class FullTextSearch:
                 f"WHERE {tbl} MATCH ? ORDER BY rank LIMIT ?",
                 (query, limit),
             ).fetchall()
-        except Exception:
-            return []
+        except sqlite3.OperationalError as e:
+            # FTS5 refuses a malformed query (an unclosed quote, a bare AND, a
+            # column the index lacks) with SQLITE_ERROR. A failing or locked
+            # database has codes of its own, and is raised as it is: every
+            # error used to be returned as no results, so a caller could not
+            # tell a bad query or a failing disk from no match (eDB#413).
+            if getattr(e, "sqlite_errorcode", None) != sqlite3.SQLITE_ERROR:
+                raise
+            # SQLITE_ERROR also covers an index whose table was dropped or
+            # altered outside eDB. That is damage, not the query's fault, so
+            # SQLite's error is raised as it is unless the table still has
+            # every column the index records.
+            columns = {
+                row["name"].lower()
+                for row in self._e.execute(f"PRAGMA table_info({tbl})").fetchall()
+            }
+            if not {"doc_id", *(f.lower() for f in fields)} <= columns:
+                raise
+            raise FTSQueryError(
+                f"Full-text search of index {index!r} refused query {query!r}: {e}"
+            ) from e
         results = []
         for row in rows:
             fd = {f: row[f] for f in fields}
