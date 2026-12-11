@@ -43,6 +43,10 @@ class StorageEngine:
         # Connections discard_connection() had to keep, possibly still in their
         # transaction (see kept_after_failed_rollback()).
         self._kept_in_transaction: weakref.WeakSet[sqlite3.Connection] = weakref.WeakSet()
+        # Whether that set may hold a connection. _get_conn() runs before every
+        # statement, and a bool is cheaper to test there than the WeakSet is. It
+        # is changed only under _conns_lock, together with the set.
+        self._has_kept = False
         # Ensure the file exists
         if path != ":memory:":
             Path(path).parent.mkdir(parents=True, exist_ok=True)
@@ -88,11 +92,18 @@ class StorageEngine:
             conn = self._connect()
             self._local.conn = conn
             self._local.generation = generation
-        elif self._kept_in_transaction and not conn.in_transaction:
+        elif (
+            self._has_kept
+            and not conn.in_transaction
+            and conn in self._kept_in_transaction
+        ):
             # A kept connection's transaction has ended, with whatever a failed
             # rollback left in it: clear the mark before this call can start a
-            # new transaction on it (eDB#394).
-            self._kept_in_transaction.discard(conn)
+            # new transaction on it (eDB#394). Only that connection's own thread
+            # marks it, so other threads skip the lock while a mark is set.
+            with self._conns_lock:
+                self._kept_in_transaction.discard(conn)
+                self._has_kept = bool(self._kept_in_transaction)
         return conn
 
     @property
@@ -201,8 +212,13 @@ class StorageEngine:
                     "so later writes on this thread may not be saved."
                 )
                 self._kept_in_transaction.add(old)
+                self._has_kept = True
                 return
             self._conns.discard(cast(_Connection, old))
+            # A connection kept earlier may be closed now that another one
+            # exists; a closed connection is no longer kept.
+            self._kept_in_transaction.discard(old)
+            self._has_kept = bool(self._kept_in_transaction)
             if self._keeper is old:
                 self._keeper = others[0] if others else None
         self._local.conn = None
@@ -223,6 +239,7 @@ class StorageEngine:
                 conn.close()
             self._conns.clear()
             self._kept_in_transaction.clear()
+            self._has_kept = False
             self._keeper = None
             self._generation += 1
 

@@ -8,6 +8,7 @@ connection and committed the work the rollback should have undone.
 """
 
 import sqlite3
+import threading
 
 import pytest
 
@@ -87,7 +88,7 @@ def test_a_batch_whose_undo_failed_is_not_committed(db, failures):
         with pytest.raises(sqlite3.OperationalError, match="simulated"):
             db.docs.insert_many("c", [{"a": 1}, {"a": 2}])
         failures.off()
-    expected = "kept" if "':memory:'" in repr(db) else "discarded"
+    expected = "kept" if db.engine._uri is not None else "discarded"
     assert expected in str(caught.value)
     # On master the ":memory:" one kept both {"keep": 1} and the batch's {"a": 1}.
     assert db.docs.find("c") == []
@@ -199,3 +200,36 @@ def test_close_forgets_the_mark(failures):
     db.close()
     # Asking about the closed connection says no rather than raising.
     assert not db.engine.kept_after_failed_rollback(conn)
+
+
+def test_a_kept_connection_closed_later_is_no_longer_kept(mem_db):
+    # The kept connection is closed by a later discard once another thread has
+    # a connection of its own; asking about it then says no rather than raising.
+    engine = mem_db.engine
+    kept = engine.conn
+    engine.execute("BEGIN")
+    engine.discard_connection()
+    assert engine.kept_after_failed_rollback(kept)
+    other = threading.Thread(target=lambda: engine.conn)
+    other.start()
+    other.join()
+    engine.discard_connection()
+    assert engine.conn is not kept
+    assert engine.kept_after_failed_rollback(kept) is False
+    assert not engine._has_kept
+
+
+@pytest.mark.parametrize("how", ["transaction ends", "close"])
+def test_the_hot_path_flag_goes_back_down(mem_db, how):
+    # _get_conn() checks a flag before the set; once no connection is kept, the
+    # flag is down again, so every later statement skips the set.
+    engine = mem_db.engine
+    engine.execute("BEGIN")
+    engine.discard_connection()
+    assert engine._has_kept
+    if how == "close":
+        engine.close()
+    else:
+        engine.conn.rollback()
+        engine.conn  # noqa: B018 - _get_conn() clears the mark
+    assert not engine._has_kept
