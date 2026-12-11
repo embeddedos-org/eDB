@@ -14,6 +14,7 @@ from edb.api.dependencies import (
 )
 from edb.api.validation import BodyPageLimit, BodyPageOffset, FiniteJSONObject
 from edb.auth.models import Permission
+from edb.core.json_limits import check_json_value
 
 router = APIRouter()
 
@@ -91,9 +92,23 @@ def get_document(
     user: Annotated[dict[str, Any], Depends(require_permission(Permission.DB_READ))],
 ) -> dict[str, Any]:
     """Get a document by ID."""
-    doc = state.database.docs.find_by_id(collection, doc_id)
+    try:
+        doc = state.database.docs.find_by_id(collection, doc_id)
+    except RecursionError as e:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="stored value cannot be returned as JSON: nested too deep to read",
+        ) from e
     if doc is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
+    # Refused like a stored KV value that cannot be sent as JSON (eDB#241).
+    try:
+        check_json_value(doc.data)
+    except ValueError as e:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"stored value cannot be returned as JSON: {e}",
+        ) from e
     return cast(dict[str, Any], doc.model_dump(mode="json"))
 
 

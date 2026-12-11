@@ -14,6 +14,7 @@ from edb.api.dependencies import (
 )
 from edb.api.validation import FiniteJSON, PageLimit, PageOffset
 from edb.auth.models import Permission
+from edb.core.json_limits import check_json_value
 
 router = APIRouter()
 
@@ -55,9 +56,25 @@ def get_value(
     user: Annotated[dict[str, Any], Depends(require_permission(Permission.DB_READ))],
 ) -> dict[str, Any]:
     """Get a value by key."""
-    value = state.database.kv.get(key)
+    try:
+        value = state.database.kv.get(key)
+    except RecursionError as e:
+        # Nested too deep for json.loads() to read at all, so there is no value to check.
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="stored value cannot be returned as JSON: nested too deep to read",
+        ) from e
     if value is None and not state.database.kv.exists(key):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Key not found")
+    # A value stored outside the API's limits (a NaN, or nesting past 100 levels)
+    # is answered with this error, not with a null or an opaque 500 (eDB#241).
+    try:
+        check_json_value(value)
+    except ValueError as e:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"stored value cannot be returned as JSON: {e}",
+        ) from e
     return {"key": key, "value": value}
 
 
