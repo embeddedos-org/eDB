@@ -24,6 +24,7 @@ from edb.api.validation import (
     PageOffset,
 )
 from edb.auth.models import Permission
+from edb.core.engine import StoredTextError
 
 router = APIRouter()
 
@@ -235,6 +236,8 @@ def execute_sql(
         # QueryResult is a plain dataclass (not pydantic), so serialize
         # with dataclasses.asdict.
         return cast(dict[str, Any], asdict(result))
+    except StoredTextError:
+        raise  # Damage to the database, not the request: a 500 (eDB#406).
     except Exception as e:
         if guard.refused is not None:
             # A refusal is worth a record more than a success: the authorizer
@@ -271,6 +274,8 @@ def create_table(
             details={"table": request.name},
         )
         return {"message": f"Table '{request.name}' created"}
+    except StoredTextError:
+        raise  # Damage to the database, not the request: a 500 (eDB#406).
     except Exception as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from e
 
@@ -302,6 +307,8 @@ def get_table_data(
             result = state.database.sql.select(table_name, limit=limit, offset=offset)
         # select() always returns QueryResult; no hasattr fallback needed.
         return {"columns": result.columns, "rows": result.rows, "row_count": len(result.rows)}
+    except StoredTextError:
+        raise  # Damage to the database, not the request: a 500 (eDB#406).
     except Exception as e:
         raise _table_route_error(state, user, guard, table_name, e) from e
 
@@ -328,6 +335,8 @@ def select_from_table(
                 offset=request.offset,
             )
         return {"columns": result.columns, "rows": result.rows, "row_count": len(result.rows)}
+    except StoredTextError:
+        raise  # Damage to the database, not the request: a 500 (eDB#406).
     except Exception as e:
         raise _table_route_error(state, user, guard, table_name, e) from e
 
@@ -353,6 +362,8 @@ def insert_into_table(
             details={"table": table_name},
         )
         return {"last_row_id": result.last_row_id, "affected_rows": 1}
+    except StoredTextError:
+        raise  # Damage to the database, not the request: a 500 (eDB#406).
     except Exception as e:
         raise _table_route_error(state, user, guard, table_name, e) from e
 
@@ -378,6 +389,8 @@ def update_table(
             details={"table": table_name},
         )
         return {"affected_rows": result.affected_rows}
+    except StoredTextError:
+        raise  # Damage to the database, not the request: a 500 (eDB#406).
     except Exception as e:
         raise _table_route_error(state, user, guard, table_name, e) from e
 
@@ -403,6 +416,8 @@ def delete_from_table(
             details={"table": table_name},
         )
         return {"affected_rows": result.affected_rows}
+    except StoredTextError:
+        raise  # Damage to the database, not the request: a 500 (eDB#406).
     except Exception as e:
         raise _table_route_error(state, user, guard, table_name, e) from e
 

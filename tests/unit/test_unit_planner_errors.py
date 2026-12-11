@@ -221,18 +221,3 @@ def test_a_value_is_checked_without_serializing_it(monkeypatch):
     )
     QueryParser().parse({"type": "kv", "action": "set", "key": "k", "value": {"a": 1}})
     assert calls == []
-
-
-def test_stored_text_that_is_not_utf8_is_still_reported_in_the_result():
-    # A limit, pinned: this is damage in the database too, but SQLite raises it
-    # as sqlite3.OperationalError, the same class as a query error, so it stays
-    # a result. Telling them apart would mean matching SQLite's messages.
-    db = Database(":memory:")
-    db.docs.insert("c", {"a": 1}, doc_id="d1")
-    db.engine.execute("UPDATE _documents SET data = CAST(X'7B2261223AFF7D' AS TEXT)")
-    result = QueryPlanner(db).execute(
-        QueryParser().parse({"type": "document", "action": "find", "collection": "c"})
-    )
-    assert result.success is False
-    assert "UTF-8" in (result.error or "")
-    db.close()

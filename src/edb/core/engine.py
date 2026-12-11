@@ -69,6 +69,27 @@ class _Connection(sqlite3.Connection):
     """A plain sqlite3 connection that, unlike the base class, can be weakly referenced."""
 
 
+class StoredTextError(sqlite3.DataError):
+    """Text read from the database is not valid UTF-8: damage in the database.
+
+    sqlite3 reported it as an OperationalError, the error a bad query gives,
+    with the stored text in the message (eDB#406). This error says what it is
+    and leaves the text out. It is still an sqlite3.Error, so code that carries
+    on past a database error still does.
+    """
+
+
+def _decode_text(data: bytes) -> str:
+    """Decode a stored text value, as sqlite3 does, or raise StoredTextError."""
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError:
+        pass
+    # Raised outside the except block, so the UnicodeDecodeError, which holds
+    # the stored bytes, is not kept as this error's context.
+    raise StoredTextError("Stored text is not valid UTF-8; the database may be damaged")
+
+
 class StorageEngine:
     """Thread-safe SQLite storage engine used by all eDB subsystems."""
 
@@ -122,6 +143,7 @@ class StorageEngine:
                     f"VFS; this Python uses SQLite {sqlite3.sqlite_version}"
                 ) from e
             raise
+        conn.text_factory = _decode_text
         conn.row_factory = sqlite3.Row
         _enable_wal(conn)
         conn.execute("PRAGMA foreign_keys=ON")
