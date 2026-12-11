@@ -118,6 +118,14 @@
   package, instead of failing each request. Such a setting now stops the whole service from
   starting, not only eBot; with `EDB_EBOT_ENABLED=false` the openai settings are not checked.
   (eDB#382)
+- `GET /kv/{key}` and `GET /docs/{collection}/{doc_id}` no longer answer a stored value that JSON
+  cannot carry (#241). A value stored outside the API with a NaN or Infinity answered `200` with
+  `"value": null`, a different value with no sign of it. Now it answers `500` with `stored value
+  cannot be returned as JSON` and the reason. A value nested more than 100 levels is refused the
+  same way, so a value of 101 to about 300 levels that the API served as `200` is now a `500` (a
+  deliberate tightening: the API cannot store such a value). A value too deep to parse at all
+  answers `500` with `nested too deep to read`. Values within the limits are unchanged, and the
+  Python API still returns what is stored. Lists and find pages are not changed yet.
 - Two `PUT /admin/users/{user_id}/activate` requests for the same user at the same time no longer
   revoke a login made in between (#375). Each read the user, revoked its tokens and reactivated it as
   separate steps, so both could see the user inactive; the second then revoked the tokens of a login
