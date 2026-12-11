@@ -91,7 +91,9 @@
   `success: false` and `POST /ebot/query` answered 400 with the row's text in the body.
   `StorageEngine` now decodes stored text itself and raises `StoredTextError`, an
   `sqlite3.DataError`, whose message leaves the text out; the planner raises it as it raises stored
-  data that is not JSON, so `POST /ebot/query` answers 500.
+  data that is not JSON, so `POST /ebot/query` answers 500. So do the `/sql` routes, which
+  answered 400 with the text in the body as well. A client that branches on 400 for these
+  requests now gets 500 for this damage; a bad request is still 400.
 - An eBot insert value that a quote would cut short is refused instead of stored short (#341).
   `insert name='Ada''s book' into books`, `name='Ada\'s book'`, `name=Ada's` and
   `title="The ""Best"" one"` each stored only the text before the inner quote (`Ada`, `The`) and
