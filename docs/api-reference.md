@@ -278,12 +278,13 @@ An error outside the query engine is a 500; the query engine reports its own err
 ```
 
 The filter value is built from the query text, then compared to the stored
-value with Python `==`:
+value as JSON values:
 
 | Query text | Filter value | Matches |
 |---|---|---|
 | `threshold=42` | `42` (number) | a stored `42` |
 | `value=3.14`, `value=1e5` | number | the stored number |
+| `active=true`, `active=false` | `true` / `false` (boolean) | a stored `true` / `false`, not `1` / `0` |
 | `name=alice` | `"alice"` (string) | a stored `"alice"` |
 | `id="25"`, `id='25'` | `"25"` (string) | a stored `"25"`, not `25` |
 
@@ -291,14 +292,14 @@ Text is read as a number only when it is exactly a JSON number. Forms that
 Python would accept but no stored document can contain are left as strings:
 `1_000`, `01`, `+25`, `0x10`, `nan`, `inf`, and `1e400` (which overflows). A
 digit run longer than CPython's integer parsing limit (4300 digits) also stays
-a string. Quote a value to keep it a string when it would otherwise read as a
-number.
+a string. Text is read as a boolean only when it is exactly `true` or `false`,
+in lowercase. Quote a value to keep it a string when it would otherwise read as
+a number or a boolean: `active="true"` matches the string `"true"`.
 
-Because the comparison is Python equality rather than a JSON type match, a
-numeric filter matches any numerically equal stored number: `value=3.0` also
-matches a stored `3`. Python equates `True` with `1` and `False` with `0`, so
-`flag=1` also matches a stored `true` (see issue #340). Quoted strings are never
-equal to numbers, so `id="25"` and `id=25` stay distinct.
+A numeric filter matches any numerically equal stored number: `value=3.0` also
+matches a stored `3`, as JSON has one number type. A boolean matches only a
+boolean, so `flag=1` does not match a stored `true` (#340). Quoted strings are
+never equal to numbers, so `id="25"` and `id=25` stay distinct.
 
 ---
 

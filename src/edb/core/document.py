@@ -43,6 +43,36 @@ _FIND_NEXT_SQL = (
 )
 
 
+def _json_equal(stored: Any, wanted: Any) -> bool:
+    """Whether a stored value equals a filter value, as JSON values (eDB#340).
+
+    Python's == takes True for 1 and False for 0, also inside lists and dicts,
+    but JSON's true and 1 are different values. A bool equals only a bool;
+    numbers still compare as numbers (1 equals 1.0, as JSON has one number
+    type), and lists and objects are compared item by item by the same rule.
+
+    Values that differ under == differ here too, so that check comes first and
+    keeps a mismatch as fast as it was. Once == holds, lists have the same
+    length, objects the same keys and every pair of items is ==, so all that
+    is left is to find a bool paired with a number. The walk uses a list, not
+    recursion, so a deeply nested value cannot exhaust the stack. Only values
+    are checked, not object keys: a stored value is decoded JSON, so its keys
+    are always strings, and a filter with a bool key fails the == check.
+    """
+    if stored != wanted:
+        return False
+    pending = [(stored, wanted)]
+    while pending:
+        s, w = pending.pop()
+        if isinstance(s, bool) != isinstance(w, bool):
+            return False
+        if isinstance(s, list) and isinstance(w, list):
+            pending.extend(zip(s, w, strict=True))
+        elif isinstance(s, dict) and isinstance(w, dict):
+            pending.extend((s[k], w[k]) for k in s)
+    return True
+
+
 @dataclass
 class Document:
     id: str
@@ -267,7 +297,9 @@ class DocumentStore:
         while rows:
             for row in rows:
                 doc = self._to_doc(row, collection)
-                if filter_dict and not all(doc.data.get(k) == v for k, v in filter_dict.items()):
+                if filter_dict and not all(
+                    _json_equal(doc.data.get(k), v) for k, v in filter_dict.items()
+                ):
                     continue
                 if filter_fn and not filter_fn(doc.data):
                     continue
