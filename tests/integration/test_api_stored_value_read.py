@@ -76,24 +76,45 @@ def test_nesting_at_the_limit_is_still_returned(app_client, h, db):
     assert app_client.get("/kv/over", headers=h).status_code == 500
 
 
+PREFIX = "stored value cannot be returned as JSON: "
+
+
 @pytest.mark.parametrize("depth", [1100, 5000])
 def test_a_kv_value_too_deep_to_parse_is_an_error_not_a_crash(app_client, h, db, depth):
-    # json.loads() fails with RecursionError before the check runs (about 1000 levels).
+    # Whether json.loads() raises RecursionError at this depth depends on the Python
+    # version (it does on 3.11, not on 3.12), so either path must give the same 500.
     _kv(db, "huge", "[" * depth + "]" * depth)
     resp = app_client.get("/kv/huge", headers=h)
     assert resp.status_code == 500
-    assert resp.json()["detail"] == (
-        "stored value cannot be returned as JSON: nested too deep to read"
-    )
+    assert resp.json()["detail"].startswith(PREFIX)
 
 
 def test_a_document_too_deep_to_parse_is_an_error_not_a_crash(app_client, h, db):
     _doc(db, "huge", "d1", '{"a": ' + "[" * 1100 + "]" * 1100 + "}")
     resp = app_client.get("/docs/huge/d1", headers=h)
     assert resp.status_code == 500
-    assert resp.json()["detail"] == (
-        "stored value cannot be returned as JSON: nested too deep to read"
-    )
+    assert resp.json()["detail"].startswith(PREFIX)
+
+
+def test_a_recursion_error_from_the_read_is_the_nested_too_deep_error(app_client, h, monkeypatch):
+    # Forces the RecursionError path, so it is covered on every Python version.
+    def boom(key):
+        raise RecursionError("deep")
+
+    monkeypatch.setattr(app_client.app.state.edb.database.kv, "get", boom)
+    resp = app_client.get("/kv/anything", headers=h)
+    assert resp.status_code == 500
+    assert resp.json()["detail"] == PREFIX + "nested too deep to read"
+
+
+def test_a_document_recursion_error_is_the_nested_too_deep_error(app_client, h, monkeypatch):
+    def boom(collection, doc_id):
+        raise RecursionError("deep")
+
+    monkeypatch.setattr(app_client.app.state.edb.database.docs, "find_by_id", boom)
+    resp = app_client.get("/docs/any/d1", headers=h)
+    assert resp.status_code == 500
+    assert resp.json()["detail"] == PREFIX + "nested too deep to read"
 
 
 def test_nesting_past_the_limit_is_refused_even_where_it_used_to_be_served(app_client, h, db):
