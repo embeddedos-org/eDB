@@ -83,10 +83,13 @@ class Database:
         raises sqlite3.OperationalError. A write made after the rollback was
         not in any transaction, so it was saved.
 
-        On a ":memory:" database whose last connection is kept rather than
-        discarded (see StorageEngine.discard_connection()), none of this
-        applies: the connection stays in its transaction, and a block that ends
-        normally commits whatever the failed rollback left.
+        On a ":memory:" database the last connection is kept rather than
+        discarded (see StorageEngine.discard_connection()), so it stays in the
+        transaction with the work the failed rollback left. A block that ends
+        normally then raises sqlite3.OperationalError and its work is rolled
+        back rather than committed, as if it had raised (eDB#394). If that
+        rollback fails too, the connection stays in its transaction, and
+        nothing on it is committed.
 
         Takes no arguments and yields None.
 
@@ -123,6 +126,16 @@ class Database:
                     "the transaction was rolled back inside the block: "
                     "the work done before that was rolled back, and "
                     "any write made after that is outside this transaction and was saved"
+                )
+            if self._engine.kept_after_failed_rollback(conn):
+                # The connection a failed rollback should have discarded was
+                # kept, the last one to a ":memory:" database: RELEASE would
+                # commit what that rollback left (eDB#394). Raised here, so the
+                # handler below rolls the block back as for any error.
+                raise sqlite3.OperationalError(
+                    "the connection is still in a transaction that a failed rollback "
+                    'could not end (it was kept: the last one to a ":memory:" '
+                    "database): the block's work is rolled back rather than committed"
                 )
             conn.execute(f'RELEASE SAVEPOINT {sp}')
         except BaseException as e:

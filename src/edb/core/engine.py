@@ -40,6 +40,13 @@ class StorageEngine:
         # The database exists while a connection is open; _keeper holds one until close().
         self._uri = f"file:/edb-{uuid.uuid4().hex}?vfs=memdb" if path == ":memory:" else None
         self._keeper: sqlite3.Connection | None = None
+        # Connections discard_connection() had to keep, possibly still in their
+        # transaction (see kept_after_failed_rollback()).
+        self._kept_in_transaction: weakref.WeakSet[sqlite3.Connection] = weakref.WeakSet()
+        # Whether that set may hold a connection. _get_conn() runs before every
+        # statement, and a bool is cheaper to test there than the WeakSet is. It
+        # is changed only under _conns_lock, together with the set.
+        self._has_kept = False
         # Ensure the file exists
         if path != ":memory:":
             Path(path).parent.mkdir(parents=True, exist_ok=True)
@@ -85,6 +92,18 @@ class StorageEngine:
             conn = self._connect()
             self._local.conn = conn
             self._local.generation = generation
+        elif (
+            self._has_kept
+            and not conn.in_transaction
+            and conn in self._kept_in_transaction
+        ):
+            # A kept connection's transaction has ended, with whatever a failed
+            # rollback left in it: clear the mark before this call can start a
+            # new transaction on it (eDB#394). Only that connection's own thread
+            # marks it, so other threads skip the lock while a mark is set.
+            with self._conns_lock:
+                self._kept_in_transaction.discard(conn)
+                self._has_kept = bool(self._kept_in_transaction)
         return conn
 
     @property
@@ -113,6 +132,24 @@ class StorageEngine:
         if getattr(self._local, "generation", None) != self._generation:
             return None
         return conn
+
+    def kept_after_failed_rollback(self, conn: sqlite3.Connection) -> bool:
+        """Whether conn may hold work that a failed rollback should have undone.
+
+        discard_connection() replaces a connection a rollback could not end,
+        and closing it undoes that work. The last connection to a ":memory:"
+        database is kept instead, so it can still be in that transaction, with
+        the work in it. That holds until the transaction ends: the next use of
+        the connection after that clears the mark (eDB#394).
+
+        Returns True for such a connection while it is still in a transaction.
+
+        Example::
+
+            engine = StorageEngine(":memory:")
+            assert not engine.kept_after_failed_rollback(engine.conn)
+        """
+        return conn in self._kept_in_transaction and conn.in_transaction
 
     def execute(self, sql: str, params: tuple[Any, ...] | list[Any] = ()) -> sqlite3.Cursor:
         return self.conn.execute(sql, params)
@@ -174,8 +211,14 @@ class StorageEngine:
                     "would free the database. It may still be in its transaction, "
                     "so later writes on this thread may not be saved."
                 )
+                self._kept_in_transaction.add(old)
+                self._has_kept = True
                 return
             self._conns.discard(cast(_Connection, old))
+            # A connection kept earlier may be closed now that another one
+            # exists; a closed connection is no longer kept.
+            self._kept_in_transaction.discard(old)
+            self._has_kept = bool(self._kept_in_transaction)
             if self._keeper is old:
                 self._keeper = others[0] if others else None
         self._local.conn = None
@@ -195,6 +238,8 @@ class StorageEngine:
             for conn in list(self._conns):
                 conn.close()
             self._conns.clear()
+            self._kept_in_transaction.clear()
+            self._has_kept = False
             self._keeper = None
             self._generation += 1
 

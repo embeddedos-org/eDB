@@ -92,6 +92,14 @@
   the field and says to wrap the value in the other quote (`name="Ada's book"`), which already
   worked. There is no escape syntax. A quote that is not closed before a comma, at the end or before
   the next pair reads as before (`name='Ada, city='Paris'` and `a='x b='y'` are still two pairs).
+- `Database.transaction()` on a `":memory:"` database no longer commits work that a failed
+  rollback left behind (#394). When a rollback fails, the engine discards the connection, which
+  undoes the work, and `transaction()` refuses to commit on a replaced connection. The last
+  connection to a `":memory:"` database is kept instead, since closing it would free the database,
+  so a block that caught the error and ended normally committed it, including a batch that had
+  been reported as failed. Such a connection is now marked while it is still in that transaction
+  (`StorageEngine.kept_after_failed_rollback()`), and `transaction()` raises
+  `sqlite3.OperationalError` and rolls the block back instead of committing it.
 - Audit entries written by several processes at once keep one chain (#399). `AuditLogger.log()`
   read the newest entry's hash and inserted the next entry under a thread lock, which does not
   reach other processes, so two workers (`uvicorn --workers N`, or an `edb` command beside the API)
