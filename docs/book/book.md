@@ -405,6 +405,8 @@ db.sql.drop_table("products")
 ## 5.4 CRUD Operations
 
 ```python
+# Needs the products table from 5.2: create it again if you ran its drop_table().
+
 # Insert
 db.sql.insert("products", {
     "id": 1,
@@ -413,39 +415,38 @@ db.sql.insert("products", {
     "category": "hardware",
 })
 
-# Query
-results = db.sql.query("SELECT * FROM products WHERE price < 20")
-for row in results:
-    print(row["name"], row["price"])
+# Query: where keeps the rows whose columns equal all the given values
+result = db.sql.select("products", where={"category": "hardware"})
+for row in result.rows:
+    print(row["name"], row["price"])  # Widget 9.99
 
-# Update
-db.sql.update("products", {"price": 12.99}, where="id = 1")
-
-# Delete
-db.sql.delete("products", where="id = 1")
+# Update and delete change the rows where matches. A where that matches no row
+# is not an error (affected_rows is 0); an empty where is refused.
+db.sql.update("products", {"price": 12.99}, where={"id": 1})
+db.sql.delete("products", where={"id": 1})
 
 # Bulk insert
 db.sql.insert_many("products", [
-    {"id": 2, "name": "Gadget", "price": 19.99},
-    {"id": 3, "name": "Gizmo", "price": 29.99},
+    {"id": 2, "name": "Gadget", "price": 19.99, "category": "hardware"},
+    {"id": 3, "name": "Gizmo", "price": 29.99, "category": "hardware"},
 ])
 ```
 
 ## 5.5 SQL Query Execution
 
+For anything `select()` cannot say, such as a comparison or a `GROUP BY`, run SQL with `execute_raw()`. It passes one statement per call to SQLite, which parses and plans it, and returns the same `QueryResult`, with the rows in `.rows`.
+
 ```python
 # Raw SQL
-results = db.sql.execute("SELECT category, AVG(price) as avg_price "
-                         "FROM products GROUP BY category "
-                         "ORDER BY avg_price DESC")
+result = db.sql.execute_raw("SELECT category, AVG(price) AS avg_price "
+                            "FROM products GROUP BY category "
+                            "ORDER BY avg_price DESC")
 
-![Figure: eDB SQL Query Execution Pipeline — parse, optimize, plan, execute](images/query-pipeline.png)
-
-
-# Parameterized queries (SQL injection safe)
-results = db.sql.execute(
+# Parameterized queries (SQL injection safe): values go in params, one per ?,
+# never in the SQL text
+result = db.sql.execute_raw(
     "SELECT * FROM products WHERE category = ? AND price < ?",
-    params=("hardware", 50.0)
+    params=("hardware", 50.0),
 )
 ```
 
@@ -1097,9 +1098,11 @@ After a version 3 entry, version 1 and 2 entries are rejected: otherwise relabel
 ### Verification
 
 ```python
+from edb.core.database import Database
 from edb.security.audit import AuditLogger
 
-audit = AuditLogger(engine)  # key=... for keyed hashes; the server reads it from EDB_AUDIT_KEY
+db = Database("my_app.db")
+audit = AuditLogger(db.engine)  # key=... for keyed hashes; the server reads it from EDB_AUDIT_KEY
 
 # Verify chain integrity
 is_valid, message = audit.verify_chain()
