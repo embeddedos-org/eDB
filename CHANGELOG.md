@@ -74,6 +74,14 @@
   `add name='Ada, city='Paris' into users` inserts both fields instead of dropping `city`. An unquoted
   value still ends at the first space, comma or quote. A quoted value has no escape for its own quote;
   since #341 a value that one would cut short, such as `name='Ada''s book'`, is refused.
+- Processes that open a new database file at the same moment no longer fail with
+  `database is locked` (#405). The first switch of a new file to WAL mode needs the file to
+  itself, and SQLite does not wait for the busy timeout there, so with `uvicorn --workers N` on a
+  first start, or the API and an `edb` command started together, every process but the first could
+  fail at once: 71 to 80 of 120 processes in the issue's reproduction. `StorageEngine` now waits
+  for that switch as it waits for any other lock, retrying for up to the 5-second busy timeout;
+  once another connection has switched the file, the retry succeeds at once. A database that is
+  already in WAL mode is not affected.
 - `RelationalStore.insert_many()` inside a caller's transaction no longer lets a failed batch be
   committed (#393). If undoing the batch failed, its savepoint was released anyway, which kept the
   rows written before the failure; and if every row was written but releasing the savepoint failed,

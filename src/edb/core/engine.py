@@ -5,12 +5,64 @@ import contextlib
 import logging
 import sqlite3
 import threading
+import time
 import uuid
 import weakref
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, cast
 
 logger = logging.getLogger("edb.core.engine")
+
+# Seconds a connection waits for another one's lock before "database is locked";
+# Python's default, stated here.
+_BUSY_TIMEOUT = 5.0
+
+
+def _is_busy(error: sqlite3.Error) -> bool:
+    """Whether SQLite refused because another connection holds the lock."""
+    code = getattr(error, "sqlite_errorcode", None)
+    # The low byte is the primary code; the extended ones add detail above it.
+    return code is not None and code & 0xFF == sqlite3.SQLITE_BUSY
+
+
+def _enable_wal(
+    conn: sqlite3.Connection,
+    timeout: float = _BUSY_TIMEOUT,
+    clock: Callable[[], float] = time.monotonic,
+    sleep: Callable[[float], None] = time.sleep,
+) -> None:
+    """Ask SQLite for WAL mode, waiting for a connection doing the same.
+
+    The first switch of a new file needs the file to itself, and SQLite does
+    not wait for the busy timeout there: a process that opened the same new
+    file at the same moment got "database is locked" at once (eDB#405). The
+    switch is retried until `timeout`, as any other lock is waited for, and
+    then the error is raised. Once another connection has switched the file,
+    the retry finds it in WAL mode and returns at once.
+
+    SQLite does wait for its busy timeout on some other locks, so an attempt
+    started just before the deadline could wait that long again: the
+    connection's busy timeout is 0 during the loop, which makes each attempt
+    fail at once and leaves all the waiting to the loop, and it is restored
+    after. SQLite can also decline WAL mode without an error (a file system
+    that does not support it); the file then keeps the mode it had, as it did
+    before this retry existed.
+    """
+    deadline = clock() + timeout
+    restore = conn.execute("PRAGMA busy_timeout").fetchone()[0]
+    conn.execute("PRAGMA busy_timeout=0")
+    try:
+        while True:
+            try:
+                conn.execute("PRAGMA journal_mode=WAL")
+                return
+            except sqlite3.OperationalError as error:
+                if not _is_busy(error) or clock() >= deadline:
+                    raise
+            sleep(0.01)
+    finally:
+        conn.execute(f"PRAGMA busy_timeout={int(restore)}")
 
 
 class _Connection(sqlite3.Connection):
@@ -61,9 +113,7 @@ class StorageEngine:
                 check_same_thread=False,
                 isolation_level=None,
                 factory=_Connection,
-                # Seconds a connection waits for another one's lock before
-                # "database is locked"; Python's default, stated here.
-                timeout=5.0,
+                timeout=_BUSY_TIMEOUT,
             )
         except sqlite3.OperationalError as e:
             if self._uri is not None and "no such vfs" in str(e):
@@ -73,7 +123,7 @@ class StorageEngine:
                 ) from e
             raise
         conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA journal_mode=WAL")
+        _enable_wal(conn)
         conn.execute("PRAGMA foreign_keys=ON")
         with self._conns_lock:
             self._conns.add(conn)
