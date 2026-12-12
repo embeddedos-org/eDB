@@ -690,6 +690,20 @@ result.metadata  # {"limit": 100, "offset": 0, "truncated": False}
 # A store's refusal is a result, not an exception
 result = planner.execute(parser.parse({"type": "sql", "action": "select", "table": "nosuch"}))
 result.success, result.error  # (False, "no such table: nosuch")
+
+# So is a malformed create_table column
+result = planner.execute(parser.parse({"type": "sql", "action": "create_table", "table": "t",
+                                       "data": {"columns": [{"name": "id", "col_type": "INT"}]}}))
+result.error  # "Invalid column definition {'name': 'id', 'col_type': 'INT'}: 'INT' is not a valid ColumnType"
+```
+
+Mainly the query's own faults are reported this way: `sqlite3.Error` (no such table or column, a broken constraint, bad raw SQL), `ValueError` (a store's own check, such as a bad name or `ORDER BY`; the planner matches it by type, so a `ValueError` from a bug in eDB is reported as the query's fault too) and `OverflowError` (an integer above 2^63 - 1, which SQLite cannot hold). Any other exception is a fault in eDB, not in the query, so `execute()` raises it; `POST /ebot/query` then writes an `nl_query_failed` audit entry and answers 500. Stored document or key-value data that is not valid JSON is raised too, as `json.JSONDecodeError`: it is damage in the database. One server-side fault is still reported as a result, because SQLite raises it as an `sqlite3.Error` as well: a locked or failing database. Stored text that is not valid UTF-8 is raised too, as `StoredTextError` (#406).
+
+A document or key-value value that cannot be stored as JSON, such as a set, never reaches the planner: `QueryParser` refuses it, with the other values eDB does not store (NaN, nesting past 100 levels, an object key that is not a string):
+
+```python
+parser.parse({"type": "kv", "action": "set", "key": "k", "value": {1, 2}})
+# QueryParseError: Invalid query fields: ... value is not JSON: set is not a JSON type
 ```
 
 ## 8.4 SQL Through the Engine
