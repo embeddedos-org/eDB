@@ -387,9 +387,9 @@ tables = db.sql.list_tables()
 # Get table info
 info = db.sql.table_info("products")
 
-# Drop table
-db.sql.drop_table("products")
 ```
+
+To remove a table, call `db.sql.drop_table("products")`. The example leaves it out because the sections that follow still use the table.
 
 ## 5.3 Column Types
 
@@ -405,7 +405,7 @@ db.sql.drop_table("products")
 ## 5.4 CRUD Operations
 
 ```python
-# Needs the products table from 5.2: create it again if you ran its drop_table().
+# Needs the products table from 5.2.
 
 # Insert
 db.sql.insert("products", {
@@ -1367,7 +1367,7 @@ from edb.core.database import Database
 from edb.core.models import ColumnDefinition, ColumnType, TableSchema
 
 # Open or create database
-db = Database("my_app.db")
+db = Database("client_demo.db")
 
 # === SQL ===
 schema = TableSchema(name="users", columns=[
@@ -1411,7 +1411,7 @@ db.close()
 ```python
 from edb.core.database import Database
 
-with Database("my_app.db") as db:
+with Database("client_demo.db") as db:
     rows = db.sql.select("users", order_by="name").rows
     # Closed when the block ends, also after an exception
 ```
