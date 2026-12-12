@@ -175,7 +175,13 @@ class KeyValueStore:
         row = self._e.execute("SELECT expires_at FROM _kv WHERE key = ?", (key,)).fetchone()
         return row is not None and not self._is_expired(row["expires_at"])
 
-    def list_keys(self, prefix: str = "", limit: int | None = None, offset: int = 0) -> list[str]:
+    def list_keys(
+        self,
+        prefix: str = "",
+        limit: int | None = None,
+        offset: int = 0,
+        after: str | None = None,
+    ) -> list[str]:
         """Return the live keys that start with `prefix`, in key order.
 
         `limit` caps how many are returned (None returns all of them) and `offset`
@@ -184,12 +190,40 @@ class KeyValueStore:
         between two calls shifts the later pages, so a walk can skip or repeat a
         key. SQLite still reads the `offset` keys it skips, so a deep page costs
         more than the first one.
+
+        `after` avoids both (eDB#281): only keys greater than it are returned, so
+        a caller walks the store by passing the last key of each page as the
+        next call's `after`. That is an index seek on the primary key, so each
+        key is read once however deep the walk goes, and a write or expiry
+        elsewhere does not shift the pages; a key written behind the cursor is
+        simply not revisited. It is not a snapshot: each page lists the keys
+        live when it is read, so a key that expires before the walk reaches it
+        is not returned. `offset` still applies, after `after`.
+
+        Example::
+
+            page = kv.list_keys(limit=1000)
+            while page:
+                ...
+                page = kv.list_keys(limit=1000, after=page[-1])
         """
         if limit is not None:
             check_page_arg("limit", limit)
         check_page_arg("offset", offset)
         # SQLite reads LIMIT -1 as "no limit".
         page = (-1 if limit is None else limit, offset)
+        if after is not None and not isinstance(after, str):
+            raise TypeError(f"after must be a str, not {type(after).__name__}")
+        if after is not None:
+            # SQLite binds text as UTF-8; a lone surrogate cannot be encoded.
+            try:
+                after.encode("utf-8")
+            except UnicodeEncodeError:
+                raise ValueError("after must be valid Unicode text") from None
+        # "key > ?" with the cursor, or a condition that is always true without
+        # one, so each query below keeps one shape. Only these two constant
+        # fragments are put into the SQL; the cursor itself is bound.
+        cursor = ("key > ?", (after,)) if after is not None else ("1", ())
         now = time.time()
         if prefix:
             # Keys that start with `prefix` are exactly the keys in
@@ -198,24 +232,25 @@ class KeyValueStore:
             # literally, is case-sensitive like get(), and can use the key index.
             upper = _prefix_upper_bound(prefix)
             if upper is None:
-                rows = self._e.execute(
-                    "SELECT key FROM _kv WHERE key >= ?"
+                rows = self._e.execute(  # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query
+                    f"SELECT key FROM _kv WHERE key >= ? AND {cursor[0]}"
                     " AND (expires_at IS NULL OR expires_at >= ?)"
                     " ORDER BY key LIMIT ? OFFSET ?",
-                    (prefix, now, *page),
+                    (prefix, *cursor[1], now, *page),
                 ).fetchall()
             else:
-                rows = self._e.execute(
-                    "SELECT key FROM _kv WHERE key >= ? AND key < ?"
+                rows = self._e.execute(  # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query
+                    f"SELECT key FROM _kv WHERE key >= ? AND key < ? AND {cursor[0]}"
                     " AND (expires_at IS NULL OR expires_at >= ?)"
                     " ORDER BY key LIMIT ? OFFSET ?",
-                    (prefix, upper, now, *page),
+                    (prefix, upper, *cursor[1], now, *page),
                 ).fetchall()
         else:
-            rows = self._e.execute(
-                "SELECT key FROM _kv WHERE expires_at IS NULL OR expires_at >= ?"
+            rows = self._e.execute(  # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query
+                f"SELECT key FROM _kv WHERE {cursor[0]}"
+                " AND (expires_at IS NULL OR expires_at >= ?)"
                 " ORDER BY key LIMIT ? OFFSET ?",
-                (now, *page),
+                (*cursor[1], now, *page),
             ).fetchall()
         return [r["key"] for r in rows]
 

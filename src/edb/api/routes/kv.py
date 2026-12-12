@@ -43,10 +43,27 @@ def list_keys(
     # every key (eDB#260), in key order. Each page reads the store as it is then,
     # so keys written or expired between pages can shift the later ones.
     offset: PageOffset = 0,
-) -> dict[str, list[str]]:
-    """List keys in key order, optionally filtered by prefix, one page at a time."""
-    keys = state.database.kv.list_keys(prefix or "", limit, offset)
-    return {"keys": keys}
+    # The last key of the previous page: only keys after it are listed, so a
+    # walk with `after` instead of `offset` never repeats a key and its pages do
+    # not shift when others are written or expire, and each page costs the same
+    # (eDB#281). It is not a snapshot: a key that expires before its page is
+    # read is not listed.
+    after: str | None = None,
+) -> dict[str, Any]:
+    """List keys in key order, optionally filtered by prefix, one page at a time.
+
+    Page with ``after`` (the last key of the previous page) to walk every key
+    once; ``offset`` also works but can shift when keys change between pages.
+    ``truncated`` says whether more keys follow this page, and ``next_after``
+    is the ``after`` for the next one (null on the last page), so a walk ends
+    without asking for an empty page.
+    """
+    # One more key than the page, so the response can say whether the page is
+    # the last one, as the kv list query does (eDB#280).
+    keys = state.database.kv.list_keys(prefix or "", limit + 1, offset, after)
+    page = keys[:limit]
+    truncated = len(keys) > limit
+    return {"keys": page, "truncated": truncated, "next_after": page[-1] if truncated else None}
 
 
 @router.get("/{key:path}")
