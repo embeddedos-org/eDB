@@ -375,7 +375,7 @@ schema = TableSchema(name="products", columns=[
     ColumnDefinition(name="price", col_type=ColumnType.REAL),
     ColumnDefinition(name="category", col_type=ColumnType.TEXT),
     ColumnDefinition(name="in_stock", col_type=ColumnType.BOOLEAN, default=True),
-    ColumnDefinition(name="created_at", col_type=ColumnType.TIMESTAMP),
+    ColumnDefinition(name="created_at", col_type=ColumnType.TEXT),  # an ISO 8601 string
 ])
 
 # Create table
@@ -383,9 +383,6 @@ db.sql.create_table(schema)
 
 # List tables
 tables = db.sql.list_tables()
-
-# Get table info
-info = db.sql.table_info("products")
 
 # Drop table
 db.sql.drop_table("products")
@@ -398,9 +395,11 @@ db.sql.drop_table("products")
 | `INTEGER` | `int` | INTEGER | Whole numbers |
 | `REAL` | `float` | REAL | Floating point |
 | `TEXT` | `str` | TEXT | Strings |
-| `BOOLEAN` | `bool` | INTEGER | True/False (0/1) |
-| `TIMESTAMP` | `datetime` | TEXT | ISO 8601 timestamps |
+| `BOOLEAN` | `bool` | INTEGER | `True`/`False`, stored and read back as `1`/`0` |
+| `JSON` | `dict`, `list`, `tuple` | TEXT | A dict, list or tuple is stored as JSON text (a tuple as an array); any other value as it is. Reads return the text, not a parsed value; `None` stays `None` |
 | `BLOB` | `bytes` | BLOB | Binary data |
+
+There is no timestamp type: store a date or time as `TEXT`, for example an ISO 8601 string.
 
 ## 5.4 CRUD Operations
 
@@ -854,9 +853,10 @@ curl -X POST http://localhost:8000/sql/execute \
 | DELETE | `/kv/{key}` | Delete key |
 
 `keys` is a reserved path segment. `GET /kv/keys` is matched by the list route
-above, which is registered first, so a value stored under the key `keys` can be
-written by `PUT /kv/keys` and deleted by `DELETE /kv/keys` but cannot be read
-back through `GET`. Avoid `keys` as a key name.
+above, which is registered first, so a value stored under the key `keys` cannot
+be read back through `GET`. `PUT /kv/keys` is therefore refused with 409;
+`DELETE /kv/keys` still works, so an entry written before this was enforced can
+be removed.
 
 ## 10.6 Admin Endpoints
 
@@ -867,6 +867,7 @@ back through `GET`. Avoid `keys` as a key name.
 | GET | `/admin/users` | List users |
 | PUT | `/admin/users/{id}/role` | Update user role |
 | DELETE | `/admin/users/{id}` | Deactivate user |
+| PUT | `/admin/users/{id}/activate` | Reactivate a deactivated user (tokens from earlier seconds revoked) |
 | GET | `/admin/stats` | Database statistics |
 
 ## 10.7 eBot Endpoint
