@@ -38,9 +38,11 @@ jobs:
       - name: Test with coverage
         run: pytest --cov=edb --cov-report=xml --cov-report=term-missing -v
 
-      - name: Security scan - secrets
+      - name: Security scan - secrets (advisory)
         run: |
           pip install detect-secrets
+          # Advisory: detect-secrets prints its findings and exits 0 even when it
+          # finds new secrets, so this step cannot fail on its own (#347).
           detect-secrets scan --all-files --baseline .secrets.baseline || true
 
       - name: Security scan - dependencies
