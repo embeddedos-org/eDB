@@ -15,7 +15,7 @@ import threading
 from datetime import UTC, datetime
 from typing import Any
 
-from edb.core.engine import StorageEngine
+from edb.core.engine import StorageEngine, owns_transaction
 from edb.core.paging import MAX_SQLITE_INT, check_page_arg
 
 logger = logging.getLogger("edb.security.audit")
@@ -123,6 +123,7 @@ class AuditLogger:
                     raise
         self._engine.commit()
 
+    @owns_transaction
     def log(
         self,
         event_type: str,

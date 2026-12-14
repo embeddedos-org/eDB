@@ -10,7 +10,7 @@ from contextlib import suppress
 from dataclasses import dataclass, field
 from typing import Any
 
-from .engine import StorageEngine
+from .engine import StorageEngine, owns_transaction
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS _doc_collections (
@@ -147,6 +147,7 @@ class DocumentStore:
         self._e.commit()
         return Document(id=did, collection=collection, data=data, created_at=now)
 
+    @owns_transaction
     def insert_many(self, collection: str, docs: list[dict[str, Any]]) -> list[Document]:
         """Insert every document, each under a new id, or none of them.
 
@@ -316,6 +317,7 @@ class DocumentStore:
             )
         return docs
 
+    @owns_transaction
     def update(self, collection: str, doc_id: str, data: dict[str, Any],
                merge: bool = True) -> Document | None:
         # The read and the write must be one transaction: otherwise two merges

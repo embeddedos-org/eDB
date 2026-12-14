@@ -2,15 +2,16 @@
 from __future__ import annotations
 
 import contextlib
+import functools
 import logging
 import sqlite3
 import threading
 import time
 import uuid
 import weakref
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, TypeVar, cast
 
 logger = logging.getLogger("edb.core.engine")
 
@@ -88,6 +89,25 @@ def _decode_text(data: bytes) -> str:
     # Raised outside the except block, so the UnicodeDecodeError, which holds
     # the stored bytes, is not kept as this error's context.
     raise StoredTextError("Stored text is not valid UTF-8; the database may be damaged")
+
+
+F = TypeVar("F", bound=Callable[..., Any])
+
+
+def owns_transaction(method: F) -> F:
+    """Run a store method inside StorageEngine.owning() (eDB#267).
+
+    The method opens its own transaction (BEGIN, or a savepoint), so it marks
+    that work as eDB's own. The engine is the store's ``_e`` or ``_engine``.
+    """
+
+    @functools.wraps(method)
+    def wrapper(self: Any, *args: Any, **kwargs: Any) -> Any:
+        engine = self._e if hasattr(self, "_e") else self._engine
+        with engine.owning():
+            return method(self, *args, **kwargs)
+
+    return cast(F, wrapper)
 
 
 class StorageEngine:
@@ -229,9 +249,33 @@ class StorageEngine:
     def executemany(self, sql: str, params_seq: list[tuple]) -> sqlite3.Cursor:
         return self.conn.executemany(sql, params_seq)
 
+    @contextlib.contextmanager
+    def owning(self) -> Iterator[None]:
+        """Mark the work inside as one of eDB's own transactions (eDB#267).
+
+        A transaction eDB opens (BEGIN, or a savepoint outside one) is owned by
+        the code that opened it, which commits or rolls it back. Inside this
+        block, commit() may return early without a warning, because the owner
+        will end the transaction. Any other open transaction is one commit()
+        cannot finish, so it is logged. The mark is per thread.
+        """
+        self._local.owning = getattr(self._local, "owning", 0) + 1
+        try:
+            yield
+        finally:
+            self._local.owning -= 1
+
     def commit(self) -> None:
         # Only commit if not inside an explicit transaction (BEGIN)
         if self.conn.in_transaction:
+            if getattr(self._local, "owning", 0) == 0:
+                # Not opened by eDB: the write this call was meant to save stays
+                # uncommitted, and a later write on this connection would be
+                # skipped the same way (eDB#267).
+                logger.warning(
+                    "commit() skipped: this connection is in a transaction eDB did not "
+                    "open, so the write is not saved until that transaction ends"
+                )
             return
         self.conn.commit()
 

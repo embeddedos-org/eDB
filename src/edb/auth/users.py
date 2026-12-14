@@ -14,7 +14,7 @@ from typing import Any
 import bcrypt
 
 from edb.auth.models import Role, User, UserCreate, UserResponse
-from edb.core.engine import StorageEngine
+from edb.core.engine import StorageEngine, owns_transaction
 
 USERS_TABLE = "_edb_users"
 logger = logging.getLogger("edb.auth.users")
@@ -248,6 +248,7 @@ class UserManager:
             return False
         raise LastAdminError("Cannot remove the last active admin")
 
+    @owns_transaction
     def ensure_admin_exists(self, username: str, password: str) -> bool:
         """Create an admin user with the provided credentials if no active admin exists.
 

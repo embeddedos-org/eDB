@@ -8,7 +8,7 @@ import time
 from dataclasses import dataclass
 from typing import Any
 
-from .engine import StorageEngine
+from .engine import StorageEngine, owns_transaction
 from .paging import check_page_arg
 
 logger = logging.getLogger("edb.core.keyvalue")
@@ -86,6 +86,7 @@ class KeyValueStore:
     def _decode(self, s: str) -> Any:
         return json.loads(s)
 
+    @owns_transaction
     def _rollback_batch(self) -> None:
         """Undo the current batch's writes, keeping any outer transaction.
 
@@ -232,6 +233,7 @@ class KeyValueStore:
         self._e.commit()
         return cur.rowcount
 
+    @owns_transaction
     def get_many(self, keys: list[str]) -> dict[str, Any]:
         """Return the values of the keys in ``keys`` that exist and have not expired.
 
@@ -307,6 +309,7 @@ class KeyValueStore:
 
         return result
 
+    @owns_transaction
     def set_many(self, mapping: dict[str, Any], ttl: float | None = None) -> list[KVEntry]:
         if not mapping:
             return []

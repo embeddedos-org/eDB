@@ -10,7 +10,7 @@ from contextlib import suppress
 from dataclasses import dataclass, field
 from typing import Any
 
-from .engine import StorageEngine
+from .engine import StorageEngine, owns_transaction
 from .json_limits import check_json_value
 from .models import ColumnType, TableSchema
 from .paging import check_page_arg
@@ -196,6 +196,7 @@ class RelationalStore:
             last_insert_id=cur.lastrowid or 0,
         )
 
+    @owns_transaction
     def insert_many(self, table: str, rows: list[dict[str, Any]]) -> QueryResult:
         """Insert every row, or none of them.
 
@@ -410,6 +411,7 @@ class RelationalStore:
         self._e.commit()
         return QueryResult(rows=[], affected_rows=cur.rowcount)
 
+    @owns_transaction
     def execute_raw(self, sql: str, params: tuple = ()) -> QueryResult:
         cur = self._e.execute(sql, params)
         self._e.commit()

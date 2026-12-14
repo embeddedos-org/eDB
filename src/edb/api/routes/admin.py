@@ -127,16 +127,18 @@ def reactivate_user(
         # commits or rolls back the revocation and the reactivation together.
         found, reactivated = _revoke_and_reactivate(state, user_id)
     else:
-        try:
-            # Inside the try, so an interrupt just after BEGIN still rolls back.
-            engine.execute("BEGIN IMMEDIATE")
-            found, reactivated = _revoke_and_reactivate(state, user_id)
-            engine.execute("COMMIT")
-        except BaseException:
-            # BaseException, so an interrupt does not leave the connection in
-            # the transaction (eDB#267, eDB#359); harmless if BEGIN failed.
-            engine.rollback()
-            raise
+        # The transaction is eDB's own, so it is marked as owned (eDB#267).
+        with engine.owning():
+            try:
+                # Inside the try, so an interrupt just after BEGIN still rolls back.
+                engine.execute("BEGIN IMMEDIATE")
+                found, reactivated = _revoke_and_reactivate(state, user_id)
+                engine.execute("COMMIT")
+            except BaseException:
+                # BaseException, so an interrupt does not leave the connection in
+                # the transaction (eDB#267, eDB#359); harmless if BEGIN failed.
+                engine.rollback()
+                raise
     if not found:
         # Deleted by another request since the first read.
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")

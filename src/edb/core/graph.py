@@ -5,7 +5,7 @@ import json
 import uuid
 from typing import Any, Literal
 
-from .engine import StorageEngine
+from .engine import StorageEngine, owns_transaction
 from .paging import check_page_arg
 
 _SCHEMA = """
@@ -131,6 +131,7 @@ class GraphStore:
         row = self._e.fetchone("SELECT 1 FROM _graph_nodes WHERE node_id = ?", (node_id,))
         return row is not None
 
+    @owns_transaction
     def delete_node(self, node_id: str) -> bool:
         """Delete a node and every edge that starts or ends at it.
 

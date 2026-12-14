@@ -105,6 +105,10 @@ class _FailingEngine:
     def commit(self):
         return self._real.commit()
 
+    def owning(self):
+        # The store marks its own transactions through the engine (eDB#267).
+        return self._real.owning()
+
     def rollback(self):
         # The store rolls back through the engine (eDB#267); record and fail it
         # like the "ROLLBACK" statement it replaced.
@@ -535,6 +539,10 @@ class _WritesBeforeDelete:
 
     def commit(self):
         return self._real.commit()
+
+    def owning(self):
+        # The store marks its own transactions through the engine (eDB#267).
+        return self._real.owning()
 
 
 def test_get_returns_a_value_written_after_it_read_the_expired_one():

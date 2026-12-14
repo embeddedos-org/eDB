@@ -8,7 +8,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, TypeVar
 
-from .engine import StorageEngine
+from .engine import StorageEngine, owns_transaction
 
 _META = """
 CREATE TABLE IF NOT EXISTS _fts_meta (
@@ -78,6 +78,7 @@ class FullTextSearch:
         # (eDB#307).
         self._write(lambda: self._create_index(name, fields, tbl))
 
+    @owns_transaction
     def _write(self, work: Callable[[], _T]) -> _T:
         """Run work in one write transaction, or in the caller's if there is one.
 

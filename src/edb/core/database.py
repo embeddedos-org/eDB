@@ -100,6 +100,13 @@ class Database:
                 db.engine.execute("CREATE TABLE t (v INTEGER)")
                 db.engine.execute("INSERT INTO t VALUES (1)")
         """
+        # Marked as eDB's own, so a commit() inside the block is not logged (eDB#267).
+        with self._engine.owning(), self._savepoint_block():
+            yield
+
+    @contextmanager
+    def _savepoint_block(self) -> Generator[None, None, None]:
+        """The savepoint behind transaction(); see its docstring."""
         import uuid as _uuid
         conn = self._engine.conn
         outermost = not conn.in_transaction
