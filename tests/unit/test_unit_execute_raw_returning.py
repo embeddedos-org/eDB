@@ -1,0 +1,92 @@
+"""A raw write whose rows cannot be read is undone, not committed (eDB#416).
+
+A RETURNING write applies each row as the statement steps. The rows were read
+after the commit, so a read that failed (stored text that is not UTF-8, #406)
+was reported as an error while the change was already committed: another
+connection then saw a write the caller had been told failed.
+"""
+
+import sqlite3
+
+import pytest
+
+from edb.core.database import Database
+from edb.core.engine import StoredTextError
+
+# Stored text '\xff' is not valid UTF-8, so reading it back raises StoredTextError.
+DAMAGED_NAME = "CAST(X'FF' AS TEXT)"
+
+
+@pytest.fixture
+def path(tmp_path):
+    return str(tmp_path / "raw.db")
+
+
+@pytest.fixture
+def db(path):
+    database = Database(path)
+    database.sql.execute_raw("CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT, n INT)")
+    database.sql.insert("items", {"id": 1, "name": "x", "n": 0})
+    database.engine.execute(f"UPDATE items SET name = {DAMAGED_NAME}")
+    database.engine.commit()
+    yield database
+    database.close()
+
+
+def _n_seen_by_another_connection(path):
+    other = sqlite3.connect(path, timeout=0.1)
+    try:
+        return other.execute("SELECT n FROM items").fetchone()[0]
+    finally:
+        other.close()
+
+
+def test_a_returning_write_that_fails_to_read_is_not_committed(db, path):
+    with pytest.raises(StoredTextError):
+        db.sql.execute_raw("UPDATE items SET n = 5 RETURNING name")
+    assert _n_seen_by_another_connection(path) == 0
+
+
+def test_the_connection_is_free_after_the_failed_write(db, path):
+    with pytest.raises(StoredTextError):
+        db.sql.execute_raw("UPDATE items SET n = 5 RETURNING name")
+    assert db.engine.conn.in_transaction is False
+    db.sql.insert("items", {"id": 2, "name": "later", "n": 0})
+    assert _n_seen_by_another_connection(path) == 0
+
+
+def test_a_returning_write_that_reads_cleanly_is_committed(path):
+    database = Database(path)
+    try:
+        database.sql.execute_raw("CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT, n INT)")
+        database.sql.insert("items", {"id": 1, "name": "x", "n": 0})
+        result = database.sql.execute_raw("UPDATE items SET n = 5 RETURNING name")
+        assert result.rows == [{"name": "x"}]
+        assert _n_seen_by_another_connection(path) == 5
+    finally:
+        database.close()
+
+
+def test_inside_a_callers_transaction_only_the_failed_statement_is_undone(db, path):
+    db.engine.execute("BEGIN IMMEDIATE")
+    db.engine.execute("UPDATE items SET n = 7 WHERE id = 1")
+    with pytest.raises(StoredTextError):
+        db.sql.execute_raw("UPDATE items SET n = 5 RETURNING name")
+    # The caller's earlier write is still pending, and the failed one is gone.
+    assert db.engine.conn.in_transaction is True
+    db.engine.execute("COMMIT")
+    assert _n_seen_by_another_connection(path) == 7
+
+
+def test_transaction_control_still_runs_as_before(db):
+    # The API refuses a raw BEGIN after it runs and rolls back (routes/sql.py);
+    # wrapping it in our own transaction would fail it first.
+    db.sql.execute_raw("BEGIN")
+    assert db.engine.conn.in_transaction is True
+    db.engine.rollback()
+
+
+def test_vacuum_still_runs_outside_a_transaction(db):
+    # VACUUM cannot run inside a transaction, so it must not be wrapped.
+    db.sql.execute_raw("VACUUM")
+    assert db.engine.conn.in_transaction is False
