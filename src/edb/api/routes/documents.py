@@ -64,6 +64,17 @@ def insert_document(
     return cast(dict[str, Any], doc.model_dump(mode="json"))
 
 
+def _check_returnable(doc: Any) -> None:
+    # Refused like a stored KV value that cannot be sent as JSON (eDB#241).
+    try:
+        check_json_value(doc.data)
+    except ValueError as e:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"stored value cannot be returned as JSON: {e}",
+        ) from e
+
+
 @router.post("/{collection}/find")
 def find_documents(
     collection: str,
@@ -72,12 +83,21 @@ def find_documents(
     user: Annotated[dict[str, Any], Depends(require_permission(Permission.DB_READ))],
 ) -> dict[str, Any]:
     """Find documents matching a filter."""
-    docs = state.database.docs.find(
-        collection=collection,
-        filter_dict=request.filter,
-        limit=request.limit,
-        offset=request.offset,
-    )
+    try:
+        docs = state.database.docs.find(
+            collection=collection,
+            filter_dict=request.filter,
+            limit=request.limit,
+            offset=request.offset,
+        )
+    except RecursionError as e:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="stored value cannot be returned as JSON: nested too deep to read",
+        ) from e
+    # A stored document JSON cannot carry fails the whole find, as it fails GET (eDB#241).
+    for doc in docs:
+        _check_returnable(doc)
     return cast(dict[str, Any], {
         "documents": [d.model_dump(mode="json") for d in docs],
         "count": len(docs),
@@ -101,14 +121,7 @@ def get_document(
         ) from e
     if doc is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
-    # Refused like a stored KV value that cannot be sent as JSON (eDB#241).
-    try:
-        check_json_value(doc.data)
-    except ValueError as e:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"stored value cannot be returned as JSON: {e}",
-        ) from e
+    _check_returnable(doc)
     return cast(dict[str, Any], doc.model_dump(mode="json"))
 
 

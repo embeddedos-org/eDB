@@ -149,3 +149,26 @@ def test_a_document_within_the_limits_is_unchanged(app_client, h, db):
     resp = app_client.get("/docs/ok/d1", headers=h)
     assert resp.status_code == 200
     assert resp.json()["data"] == {"name": "ada", "tags": ["x"]}
+
+
+@pytest.mark.parametrize(
+    ("text", "reason"),
+    [
+        ("NaN", "NaN and Infinity are not valid JSON numbers"),
+        (DEEP, "nested more than 100 levels deep"),
+    ],
+)
+def test_a_find_over_a_document_outside_the_limits_is_an_error(app_client, h, db, text, reason):
+    _doc(db, "bad_find", "d1", text)
+    resp = app_client.post("/docs/bad_find/find", json={}, headers=h)
+    assert resp.status_code == 500
+    assert reason in resp.json()["detail"]
+    assert '"documents"' not in resp.text
+
+
+def test_a_find_in_another_collection_is_unaffected(app_client, h, db):
+    _doc(db, "bad_find_two", "d1", "NaN")
+    _doc(db, "fine_find", "d2", json.dumps({"ok": True}))
+    resp = app_client.post("/docs/fine_find/find", json={}, headers=h)
+    assert resp.status_code == 200
+    assert resp.json()["count"] == 1
