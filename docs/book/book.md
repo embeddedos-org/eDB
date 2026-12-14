@@ -702,8 +702,12 @@ Mainly the query's own faults are reported this way: `sqlite3.Error` (no such ta
 A document or key-value value that cannot be stored as JSON, such as a set, never reaches the planner: `QueryParser` refuses it, with the other values eDB does not store (NaN, nesting past 100 levels, an object key that is not a string):
 
 ```python
-parser.parse({"type": "kv", "action": "set", "key": "k", "value": {1, 2}})
-# QueryParseError: Invalid query fields: ... value is not JSON: set is not a JSON type
+from edb.query.parser import QueryParseError
+
+try:
+    parser.parse({"type": "kv", "action": "set", "key": "k", "value": {1, 2}})
+except QueryParseError as error:
+    print(error)  # Invalid query fields: ... value is not JSON: set is not a JSON type
 ```
 
 ## 8.4 SQL Through the Engine
