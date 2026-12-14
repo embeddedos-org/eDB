@@ -251,7 +251,11 @@ class AuditLogger:
         limit: int = 100,
         offset: int = 0,
     ) -> list[dict[str, Any]]:
-        """Retrieve audit log entries with optional filtering."""
+        """Retrieve audit log entries with optional filtering.
+
+        `limit` must be at least 1: a limit of 0 raises ValueError, as the
+        relational and graph stores do. `offset` must be at least 0.
+        """
         # Checked here, not only by GET /admin/audit (eDB#217): SQLite reads a
         # negative LIMIT as "no limit", ignores a negative OFFSET, and cannot bind
         # a value past its 64-bit range.

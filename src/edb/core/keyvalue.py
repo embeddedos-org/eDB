@@ -179,7 +179,9 @@ class KeyValueStore:
         """Return the live keys that start with `prefix`, in key order.
 
         `limit` caps how many are returned (None returns all of them) and `offset`
-        skips that many first, so a caller can page through a large store. Each
+        skips that many first, so a caller can page through a large store. A
+        `limit` of 0 returns an empty list; the relational, graph and audit stores
+        refuse 0 instead (ValueError). Each
         call reads the store as it is then: a key written, deleted or expired
         between two calls shifts the later pages, so a walk can skip or repeat a
         key. SQLite still reads the `offset` keys it skips, so a deep page costs

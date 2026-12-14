@@ -252,6 +252,12 @@ class DocumentStore:
     def find(self, collection: str, filter_dict: dict[str, Any] | None = None,
              filter_fn: Callable[[dict], bool] | None = None,
              limit: int | None = None, offset: int | None = None) -> list[Document]:
+        """Return the documents of `collection` that match, in insertion order.
+
+        A `limit` of 0 returns an empty list, unlike the relational, graph and
+        audit stores, which refuse 0 (ValueError). `limit` and `offset` must not
+        be negative; None means no limit or no offset.
+        """
         # Whole numbers only: a fractional offset never reaches 0 below, so it
         # would skip every document, and a fractional limit is never reached.
         for name, value in (("limit", limit), ("offset", offset)):
