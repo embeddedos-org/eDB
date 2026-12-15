@@ -1,0 +1,173 @@
+name: Scheduled
+
+# Every cron-only job for this repository: the nightly build and test run and
+# the weekly comprehensive tests. The OSSF Scorecard cron stays in
+# scorecard.yml and the CodeQL cron in codeql.yml. governance/workflows.json in
+# embeddedos-org/.github limits this repository to a fixed set of workflow
+# files; add a job to an existing file instead of adding a file.
+#
+# This file merges nightly.yml and weekly.yml, which had one cron each. Each
+# job runs only on its own cron (github.event.schedule); a manual run picks
+# one of the old workflows with the 'only' input, or both. Both old workflows
+# had
+#   concurrency: ${{ github.workflow }}-${{ github.ref }}, cancel-in-progress: false
+# so the group below is keyed on which old workflow the run stands for: runs
+# of one old workflow still queue behind each other, and runs of different
+# ones do not wait for each other. Both had `permissions: contents: read`,
+# which stays at workflow level.
+on:
+  schedule:
+    - cron: '0 3 * * *'   # nightly (was nightly.yml)
+    - cron: '0 6 * * 0'   # weekly (was weekly.yml)
+  workflow_dispatch:
+    inputs:
+      only:
+        description: Which of the old scheduled workflows to run
+        type: choice
+        default: all
+        options:
+          - all
+          - nightly
+          - weekly
+
+permissions:
+  contents: read
+
+concurrency:
+  group: scheduled-${{ github.event_name == 'workflow_dispatch' && inputs.only || github.event.schedule == '0 3 * * *' && 'nightly' || github.event.schedule == '0 6 * * 0' && 'weekly' || 'other' }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # Was nightly.yml.
+  nightly:
+    if: >-
+      github.event.schedule == '0 3 * * *'
+      || (github.event_name == 'workflow_dispatch' && contains(fromJSON('["all","nightly"]'), inputs.only))
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install dependencies
+        run: pip install -e ".[dev]"
+
+      - name: Lint
+        run: ruff check src/ tests/
+
+      - name: Type check
+        run: mypy src/edb/ --ignore-missing-imports
+
+      - name: Test with coverage
+        run: pytest --cov=edb --cov-report=xml --cov-report=term-missing -v
+
+      - name: Security scan - secrets
+        run: |
+          pip install detect-secrets
+          detect-secrets scan --all-files --baseline .secrets.baseline || true
+
+      - name: Security scan - dependencies
+        run: |
+          pip install pip-audit
+          pip-audit --strict || true
+
+  # Was nightly.yml (job id frontend).
+  frontend:
+    if: >-
+      github.event.schedule == '0 3 * * *'
+      || (github.event_name == 'workflow_dispatch' && contains(fromJSON('["all","nightly"]'), inputs.only))
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Use Node.js 22.x
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22.x
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Type check
+        run: npx tsc --noEmit
+
+      - name: Build
+        run: npm run build
+
+  # Was weekly.yml.
+  full-test:
+    if: >-
+      github.event.schedule == '0 6 * * 0'
+      || (github.event_name == 'workflow_dispatch' && contains(fromJSON('["all","weekly"]'), inputs.only))
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install dependencies
+        run: pip install -e ".[dev]"
+
+      - name: Full test suite with coverage
+        run: pytest --cov=edb --cov-report=xml --cov-report=term-missing -v --tb=long
+
+      - name: Security audit - dependencies
+        run: |
+          # Audit before installing safety: safety pulls in nltk, which
+          # pip-audit then flags (PYSEC-2026-3740) even though it is the
+          # audit tool's dependency, not eDB's. Upgrade the base env's
+          # setuptools first for the same reason (PYSEC-2026-3447).
+          pip install --upgrade setuptools
+          pip install pip-audit
+          pip-audit --skip-editable
+          pip install safety
+          safety check || true
+
+      - name: Check for hardcoded secrets
+        run: |
+          pip install detect-secrets
+          detect-secrets scan --all-files --force-use-all-plugins 2>&1 | \
+            grep -v "ArtifactoryDetector\|AWSKeyDetector" || true
+
+      - name: SAST scan
+        run: |
+          pip install bandit
+          bandit -r src/edb/ -ll -ii || true
+
+  # Was weekly.yml. Renamed here: frontend -> weekly-frontend (nightly.yml
+  # had a job with the same id).
+  weekly-frontend:
+    if: >-
+      github.event.schedule == '0 6 * * 0'
+      || (github.event_name == 'workflow_dispatch' && contains(fromJSON('["all","weekly"]'), inputs.only))
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Use Node.js 22.x
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22.x
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Type check
+        run: npx tsc --noEmit
+
+      - name: Build
+        run: npm run build

@@ -1,17 +1,70 @@
 name: CI — eDB
 
+# Every push and pull-request check for this repository: the Python test
+# matrix (ruff, mypy, unit, functional and performance tests), the
+# integration suite, the wheel build, the tag-triggered GitHub release that
+# depends on them, and the workflow guard. governance/workflows.json in
+# embeddedos-org/.github limits this repository to a fixed set of workflow
+# files; add a job to an existing file instead of adding a file.
+#
+# Pull requests get CI/CD only after review. On a pull request only the
+# workflow guard runs until the pull request has an approving review from a
+# maintainer or a trusted review bot (reusable-approval-gate.yml in
+# embeddedos-org/.github); the approval itself (pull_request_review) then
+# starts the CI/CD jobs, and later pushes to an approved pull request run them
+# again. Push and tag runs are not gated.
+#
+# The push branches and tags are the ones this file always had. The CI/CD
+# jobs still run only for pull requests into master and main, as before; the
+# check moved from a `branches:` filter on pull_request into each job's `if:`
+# (github.event.pull_request.base.ref, because github.base_ref is empty on
+# pull_request_review, which has no branch filter), so the workflow guard runs
+# on pull requests into every branch.
+#
+# The `release` job is tag-triggered but stays here, not in release.yml,
+# because it needs the `test` and `build` jobs of this workflow.
 on:
   push:
     branches: [master, main, develop]
     tags: ["v*"]
   pull_request:
-    branches: [master, main]
+    types: [opened, synchronize, reopened, ready_for_review]
+  pull_request_review:
+    types: [submitted]
+
+concurrency:
+  # A review that is not an approval starts a run whose jobs all skip; give it
+  # its own group so it never cancels a CI run that is in progress.
+  group: ci-${{ github.event.pull_request.number || github.ref }}${{ github.event_name == 'pull_request_review' && github.event.review.state != 'approved' && format('-review-{0}', github.run_id) || '' }}
+  cancel-in-progress: ${{ github.event_name != 'push' }}
 
 jobs:
+  # CI/CD gate: 'true' for every non-pull-request event, and for a pull
+  # request with an approving review (scripts/check_pr_approval.py in
+  # embeddedos-org/.github).
+  approval:
+    if: github.event_name != 'pull_request_review' || github.event.review.state == 'approved'
+    # The gate reads the pull request's reviews; a called workflow cannot
+    # have more permissions than its caller grants.
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: embeddedos-org/.github/.github/workflows/reusable-approval-gate.yml@master
+
+  # Runs on every pull request, approved or not, and every push; not again
+  # for a review. Fails when .github/workflows/ holds a file that
+  # governance/workflows.json does not allow.
+  workflow-guard:
+    uses: embeddedos-org/.github/.github/workflows/reusable-workflow-guard.yml@master
+
   # ── Test Matrix ───────────────────────────────────────────────────────────
   test:
     # The OS is in the name so each of the matrix's jobs has a distinct check.
     name: Test (Python ${{ matrix.python-version }}, ${{ matrix.os }})
+    needs: approval
+    if: >-
+      needs.approval.outputs.approved == 'true'
+      && (github.event.pull_request == null || contains(fromJSON('["master","main"]'), github.event.pull_request.base.ref))
     runs-on: ${{ matrix.os }}
     # Every step here is written in bash (backslashes, $(...)). Without this
     # the Windows legs run them under PowerShell, where the multi-line
@@ -76,6 +129,10 @@ jobs:
   # job so the unit-job coverage gate is unaffected.
   integration:
     name: Integration (Python ${{ matrix.python-version }})
+    needs: approval
+    if: >-
+      needs.approval.outputs.approved == 'true'
+      && (github.event.pull_request == null || contains(fromJSON('["master","main"]'), github.event.pull_request.base.ref))
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -115,7 +172,10 @@ jobs:
   build:
     name: Build Python Package
     runs-on: ubuntu-22.04
-    needs: test
+    needs: [approval, test]
+    if: >-
+      needs.approval.outputs.approved == 'true'
+      && (github.event.pull_request == null || contains(fromJSON('["master","main"]'), github.event.pull_request.base.ref))
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -136,8 +196,8 @@ jobs:
   release:
     name: Create GitHub Release
     runs-on: ubuntu-22.04
-    needs: [test, build]
-    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [approval, test, build]
+    if: needs.approval.outputs.approved == 'true' && (startsWith(github.ref, 'refs/tags/v'))
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
