@@ -386,7 +386,6 @@ tables = db.sql.list_tables()
 
 # Get table info
 info = db.sql.table_info("products")
-
 ```
 
 To remove a table, call `db.sql.drop_table("products")`. The example leaves it out because the sections that follow still use the table.
