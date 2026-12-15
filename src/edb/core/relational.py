@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import math
 import re
+import sqlite3
 import uuid
 from contextlib import suppress
 from dataclasses import dataclass, field
@@ -28,6 +29,13 @@ _TYPE_MAP = {
 # pasted into the SQL text. Only plain identifiers may get that far
 # (SECURITY-STANDARDS.md: identifiers need an allowlist).
 _IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+# Statements execute_raw() must not wrap in its own transaction (eDB#416): transaction
+# control, which the API refuses after it runs, and VACUUM, ATTACH, DETACH and PRAGMA,
+# which SQLite refuses or changes inside a transaction.
+_UNWRAPPED = re.compile(
+    r"\s*(BEGIN|SAVEPOINT|RELEASE|COMMIT|END|ROLLBACK|VACUUM|ATTACH|DETACH|PRAGMA)\b",
+    re.IGNORECASE,
+)
 
 def _ident(name: str) -> str:
     """Return ``name`` unchanged if it is a plain SQL identifier, else raise."""
@@ -411,8 +419,73 @@ class RelationalStore:
         return QueryResult(rows=[], affected_rows=cur.rowcount)
 
     def execute_raw(self, sql: str, params: tuple = ()) -> QueryResult:
-        cur = self._e.execute(sql, params)
-        self._e.commit()
+        # A RETURNING write applies each row as the statement steps, so a read
+        # that fails (eDB#416) must undo the statement, not commit it beside the
+        # error. The rows are read before anything is committed, as in
+        # insert_many(). Inside a caller's transaction, a savepoint does the same.
+        if _UNWRAPPED.match(sql):
+            # The API refuses some of these after they run (routes/sql.py), and
+            # wrapping one would fail first with a different error, so it runs as before.
+            cur = self._e.execute(sql, params)
+            self._e.commit()
+            return self._rows_of(cur)
+        if self._e.conn.in_transaction:
+            savepoint = f"execute_raw_{uuid.uuid4().hex}"
+            self._e.execute(  # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query
+                f"SAVEPOINT {savepoint}"
+            )
+            open_cursor: sqlite3.Cursor | None = None
+            try:
+                open_cursor = self._e.execute(sql, params)
+                result = self._rows_of(open_cursor)
+                self._e.execute(  # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query
+                    f"RELEASE SAVEPOINT {savepoint}"
+                )
+            except BaseException:
+                # A failed read leaves its statement open, and SQLite then refuses
+                # to release the savepoint; closing the cursor ends the statement.
+                if open_cursor is not None:
+                    with suppress(Exception):
+                        open_cursor.close()
+                try:
+                    # ROLLBACK TO keeps the savepoint on the stack, so it is released
+                    # too; without that, every failed call leaves one behind.
+                    self._e.execute(  # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query
+                        f"ROLLBACK TO SAVEPOINT {savepoint}"
+                    )
+                    self._e.execute(  # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query
+                        f"RELEASE SAVEPOINT {savepoint}"
+                    )
+                except BaseException:
+                    # As in insert_many(): if the savepoint cannot be undone,
+                    # roll back the caller's transaction rather than keep the rows.
+                    with suppress(Exception):
+                        self._e.rollback()
+                raise
+            return result
+        try:
+            # Inside the try, so an interrupt that lands just after BEGIN still
+            # rolls back (eDB#267). A plain BEGIN, not BEGIN IMMEDIATE: a read
+            # must not take the write lock (a reader would fail on a concurrent
+            # writer). A write takes the lock at its first statement, so there is
+            # no lock upgrade to fail. sqlite3 does not open a transaction for
+            # UPDATE ... RETURNING itself, so it is opened here.
+            self._e.execute("BEGIN")
+            result = self._execute_raw(sql, params)
+            self._e.execute("COMMIT")
+        except BaseException:
+            # Guarded, so a failed cleanup cannot replace the error the caller
+            # should see (as on the savepoint path above).
+            with suppress(Exception):
+                self._e.rollback()
+            raise
+        return result
+
+    def _execute_raw(self, sql: str, params: tuple) -> QueryResult:
+        return self._rows_of(self._e.execute(sql, params))
+
+    @staticmethod
+    def _rows_of(cur: sqlite3.Cursor) -> QueryResult:
         rows = cur.fetchall()
         result_rows = [dict(r) for r in rows] if rows else []
         cols = [d[0] for d in cur.description] if cur.description else []
