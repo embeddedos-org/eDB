@@ -1,0 +1,32 @@
+name: Book examples
+
+on:
+  push:
+    branches: [master, main, develop]
+  pull_request:
+    branches: [master, main]
+
+permissions:
+  contents: read
+
+jobs:
+  examples:
+    name: Run the Python examples in the book
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+
+      - name: Install eDB
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e .
+
+      - name: Run the book's examples in order
+        run: python scripts/check_book_examples.py
