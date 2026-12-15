@@ -90,3 +90,56 @@ def test_vacuum_still_runs_outside_a_transaction(db):
     # VACUUM cannot run inside a transaction, so it must not be wrapped.
     db.sql.execute_raw("VACUUM")
     assert db.engine.conn.in_transaction is False
+
+
+def test_a_read_is_not_blocked_by_another_connections_write(db, path):
+    # A read through execute_raw() must not take the write lock: while another
+    # connection holds one, the read still answers (eDB#416 review).
+    writer = sqlite3.connect(path, timeout=0.1, isolation_level=None)
+    try:
+        writer.execute("BEGIN IMMEDIATE")
+        writer.execute("INSERT INTO items (id, name, n) VALUES (9, 'w', 0)")
+        result = db.sql.execute_raw("SELECT id FROM items WHERE id = 1")
+        assert result.rows == [{"id": 1}]
+    finally:
+        writer.execute("ROLLBACK")
+        writer.close()
+
+
+class _Recording:
+    """Engine wrapper that records each statement it is asked to run."""
+
+    def __init__(self, real):
+        self._real = real
+        self.seen = []
+
+    def execute(self, sql, params=()):
+        self.seen.append(sql.split()[0])
+        return self._real.execute(sql, params)
+
+    def commit(self):
+        return self._real.commit()
+
+    def rollback(self):
+        return self._real.rollback()
+
+    def owning(self):
+        return self._real.owning()
+
+    def __getattr__(self, name):
+        return getattr(self._real, name)
+
+
+def test_a_failed_call_inside_a_callers_transaction_releases_its_savepoint(db):
+    db.engine.execute("BEGIN")
+    recorder = _Recording(db.sql._e)
+    db.sql._e = recorder
+    try:
+        for _ in range(3):
+            with pytest.raises(StoredTextError):
+                db.sql.execute_raw("UPDATE items SET n = 5 RETURNING name")
+    finally:
+        db.sql._e = recorder._real
+    assert recorder.seen.count("SAVEPOINT") == 3
+    assert recorder.seen.count("RELEASE") == 3
+    db.engine.rollback()

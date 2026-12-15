@@ -434,15 +434,27 @@ class RelationalStore:
             self._e.execute(  # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query
                 f"SAVEPOINT {savepoint}"
             )
+            open_cursor: sqlite3.Cursor | None = None
             try:
-                result = self._execute_raw(sql, params)
+                open_cursor = self._e.execute(sql, params)
+                result = self._rows_of(open_cursor)
                 self._e.execute(  # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query
                     f"RELEASE SAVEPOINT {savepoint}"
                 )
             except BaseException:
+                # A failed read leaves its statement open, and SQLite then refuses
+                # to release the savepoint; closing the cursor ends the statement.
+                if open_cursor is not None:
+                    with suppress(Exception):
+                        open_cursor.close()
                 try:
+                    # ROLLBACK TO keeps the savepoint on the stack, so it is released
+                    # too; without that, every failed call leaves one behind.
                     self._e.execute(  # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query
                         f"ROLLBACK TO SAVEPOINT {savepoint}"
+                    )
+                    self._e.execute(  # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query
+                        f"RELEASE SAVEPOINT {savepoint}"
                     )
                 except BaseException:
                     # As in insert_many(): if the savepoint cannot be undone,
@@ -453,14 +465,19 @@ class RelationalStore:
             return result
         try:
             # Inside the try, so an interrupt that lands just after BEGIN still
-            # rolls back (eDB#267). BEGIN IMMEDIATE, as in insert_many(): a write
-            # cannot fail later on a lock upgrade. sqlite3 does not open a
-            # transaction for UPDATE ... RETURNING itself, so it is opened here.
-            self._e.execute("BEGIN IMMEDIATE")
+            # rolls back (eDB#267). A plain BEGIN, not BEGIN IMMEDIATE: a read
+            # must not take the write lock (a reader would fail on a concurrent
+            # writer). A write takes the lock at its first statement, so there is
+            # no lock upgrade to fail. sqlite3 does not open a transaction for
+            # UPDATE ... RETURNING itself, so it is opened here.
+            self._e.execute("BEGIN")
             result = self._execute_raw(sql, params)
             self._e.execute("COMMIT")
         except BaseException:
-            self._e.rollback()
+            # Guarded, so a failed cleanup cannot replace the error the caller
+            # should see (as on the savepoint path above).
+            with suppress(Exception):
+                self._e.rollback()
             raise
         return result
 
