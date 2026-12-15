@@ -143,6 +143,9 @@ def update_document(
         user_id=user.get("sub"),
         details={"collection": collection, "doc_id": doc_id},
     )
+    # The write is committed by now, so the audit entry above stays; a merge
+    # returns stored data too, which is refused like GET does (eDB#241).
+    _check_returnable(doc)
     return cast(dict[str, Any], doc.model_dump(mode="json"))
 
 

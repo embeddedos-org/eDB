@@ -172,3 +172,32 @@ def test_a_find_in_another_collection_is_unaffected(app_client, h, db):
     resp = app_client.post("/docs/fine_find/find", json={}, headers=h)
     assert resp.status_code == 200
     assert resp.json()["count"] == 1
+
+
+def test_a_merge_update_that_returns_a_stored_value_outside_the_limits_is_an_error(
+    app_client, h, db
+):
+    # A merge returns the stored data under the new fields, so the stored value
+    # is refused too (eDB#241 review).
+    deep_object = '{"a":' * 150 + "1" + "}" * 150  # an object nested 150 levels deep
+    _doc(db, "bad_merge", "d1", deep_object)
+    resp = app_client.put("/docs/bad_merge/d1", json={"data": {"x": 1}, "merge": True}, headers=h)
+    assert resp.status_code == 500
+    assert "nested more than 100 levels deep" in resp.json()["detail"]
+
+
+def test_an_ebot_result_with_a_stored_value_outside_the_limits_is_an_error(
+    app_client, h, monkeypatch
+):
+    from edb.query.models import QueryType, UnifiedQueryResult
+    from edb.query.planner import QueryPlanner
+
+    def nan_result(self, query):
+        return UnifiedQueryResult(
+            success=True, query_type=QueryType.KV, data=[{"v": float("nan")}]
+        )
+
+    monkeypatch.setattr(QueryPlanner, "execute", nan_result)
+    resp = app_client.post("/ebot/query", json={"text": "show all items"}, headers=h)
+    assert resp.status_code == 500
+    assert "NaN and Infinity are not valid JSON numbers" in resp.json()["detail"]

@@ -16,6 +16,7 @@ from edb.api.dependencies import (
     require_permission,
 )
 from edb.auth.models import Permission
+from edb.core.json_limits import check_json_value
 from edb.ebot.sanitizer import PromptSanitizer
 from edb.ebot.translator import NLQueryTranslator
 from edb.query.parser import QueryParseError, QueryParser
@@ -180,6 +181,16 @@ def ebot_query(
                 "query_type": translation.translated_query.get("type"),
             },
         )
+        # The result can carry stored values (documents, key-value entries), which
+        # JSON cannot always carry; refused with the reason rather than a bare
+        # 500 from the serializer (eDB#241).
+        try:
+            check_json_value(result.model_dump(mode="python"))
+        except ValueError as e:
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail=f"stored value cannot be returned as JSON: {e}",
+            ) from e
         if not result.success:
             return JSONResponse(status_code=status.HTTP_400_BAD_REQUEST, content=response)
 
