@@ -40,8 +40,11 @@ jobs:
 
       - name: Security scan - secrets
         run: |
+          # Fails when a finding is not listed in .secrets.baseline.
+          # Listed entries are audited hits (docs example values, test
+          # fixtures, a pinned SHA); anything new makes this step fail.
           pip install detect-secrets
-          detect-secrets scan --all-files --baseline .secrets.baseline || true
+          detect-secrets-hook --baseline .secrets.baseline $(git ls-files)
 
       - name: Security scan - dependencies
         run: |
