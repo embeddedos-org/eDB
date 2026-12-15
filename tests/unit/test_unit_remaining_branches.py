@@ -5,9 +5,12 @@ after the module it covers. They live in one file so they do not collide with
 open pull requests that are changing the per-module test files.
 """
 
+import runpy
 import sqlite3
+import subprocess
 import threading
 import time
+from pathlib import Path
 
 import pytest
 
@@ -188,3 +191,40 @@ def test_a_readable_insert_still_is():
         "table": "t",
         "data": {"a": "1"},
     }
+
+
+def test_an_insert_key_with_nothing_after_its_equals_sign_is_skipped():
+    # "name=" is followed by a comma, so there is no value to read: the pair
+    # is skipped and the next one is still read.
+    result = NLQueryTranslator().translate("insert name=, age=3 into t")
+    assert result.translated_query["data"] == {"age": "3"}
+
+
+# ── run_all_tests.py ──────────────────────────────────────────────────────
+
+
+def _run_all_tests_script():
+    return str(Path(__file__).resolve().parents[2] / "run_all_tests.py")
+
+
+def test_run_all_tests_runs_pytest_and_exits_with_its_code(monkeypatch):
+    calls = []
+
+    def run(args, capture_output):
+        calls.append(args)
+        return subprocess.CompletedProcess(args, returncode=3)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    with pytest.raises(SystemExit) as exc:
+        runpy.run_path(_run_all_tests_script(), run_name="__main__")
+    assert exc.value.code == 3
+    assert calls[0][0] == "pytest" and "tests/unit" in calls[0]
+
+
+def test_loading_run_all_tests_without_running_it_starts_nothing(monkeypatch):
+    def run(*args, **kwargs):
+        raise AssertionError("pytest was started")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    namespace = runpy.run_path(_run_all_tests_script(), run_name="run_all_tests")
+    assert callable(namespace["main"])
