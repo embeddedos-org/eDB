@@ -177,6 +177,7 @@ class QueryPlanner:
                     error="Raw query requires 'raw_sql'",
                 )
             params = tuple(q.params) if q.params else ()
+            # Not paged: limit and offset apply to select only (see SQLQuery, eDB#353).
             result = store.execute_raw(q.raw_sql, params)
             return UnifiedQueryResult(
                 query_type=QueryType.SQL,

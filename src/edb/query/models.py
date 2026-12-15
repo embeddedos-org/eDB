@@ -31,7 +31,13 @@ class QueryType(StrEnum):
 
 
 class SQLQuery(BaseModel):
-    """A SQL-style query."""
+    """A SQL-style query.
+
+    `limit` and `offset` page the rows of a select. A raw query (`raw_sql`)
+    returns every row its SQL produces: eDB does not add a LIMIT to SQL text it
+    did not write, so a raw query that can return many rows must carry its own
+    LIMIT and OFFSET (eDB#353).
+    """
 
     type: QueryType = QueryType.SQL
     action: str  # select, insert, update, delete, raw, count, ...
