@@ -26,6 +26,16 @@ _FIELD_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _T = TypeVar("_T")
 
 
+def _quote(field: str) -> str:
+    """A validated field name as a quoted SQL identifier.
+
+    _FIELD_NAME admits SQL keywords such as "from", "order" or "group", which
+    are fine as FTS5 column names but are a syntax error where an unquoted
+    column is expected. _FIELD_NAME also rules out the double quote itself.
+    """
+    return f'"{field}"'
+
+
 @dataclass
 class SearchResult:
     doc_id: str
@@ -124,7 +134,7 @@ class FullTextSearch:
                 f"Index '{name}' already exists with fields {json.loads(meta['fields'])}; "
                 "drop it first to change its fields"
             )
-        cols = ", ".join(fields)
+        cols = ", ".join(_quote(f) for f in fields)
         self._e.execute(
             f"CREATE VIRTUAL TABLE IF NOT EXISTS {tbl} "
             f"USING fts5(doc_id UNINDEXED, {cols})"
@@ -202,7 +212,7 @@ class FullTextSearch:
         tbl = self._table(index)
         try:
             rows = self._e.execute(
-                f"SELECT doc_id, {', '.join(fields)}, rank FROM {tbl} "
+                f"SELECT doc_id, {', '.join(_quote(f) for f in fields)}, rank FROM {tbl} "
                 f"WHERE {tbl} MATCH ? ORDER BY rank LIMIT ?",
                 (query, limit),
             ).fetchall()
