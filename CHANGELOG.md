@@ -62,6 +62,15 @@
   `Invalid token type` (before: `Invalid or expired token`); `/auth/refresh` still answers
   `Invalid refresh token` for a token of the wrong type. An unknown id returns 404; an already active
   user is left as it is, with its sessions, and the response says so.
+- `GET /kv/keys` and `KeyValueStore.list_keys()` take `after`, the last key of the previous page, and
+  return only the keys after it (#281). A walk that way never repeats a key and its pages do not shift
+  when keys are written or expire between pages, and every page is an index seek; an `offset` walk can
+  repeat or skip a key when the store changes, and reads every skipped key again. It is not a
+  snapshot: a key that expires before the walk reaches it is not returned, nor is one written behind
+  the cursor. `prefix`, `limit` and `offset` work as before and combine with `after`. The response
+  also has `truncated` (more keys follow this page) and `next_after` (the `after` for the next page,
+  `null` on the last), as the `kv list` query reports `truncated` (#280), so a walk ends on its last
+  page instead of asking for an empty one.
 
 ### Fixed
 
