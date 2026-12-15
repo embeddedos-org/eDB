@@ -42,7 +42,9 @@ jobs:
           pip install pip-audit
           pip-audit --skip-editable
           pip install safety
-          safety check || true
+          # Advisory: a finding is printed as a warning on the run, and the job
+          # still passes, because the decision whether to fail on it is open (#347).
+          safety check || echo "::warning title=safety check reported findings::Advisory only: see the log of this step (#347)."
 
       - name: Check for hardcoded secrets
         run: |
