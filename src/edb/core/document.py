@@ -256,7 +256,9 @@ class DocumentStore:
 
         A `limit` of 0 returns an empty list, unlike the relational, graph and
         audit stores, which refuse 0 (ValueError). `limit` and `offset` must not
-        be negative; None means no limit or no offset.
+        be negative; None means no limit or no offset. Neither has an upper bound:
+        a value past SQLite's integer range is accepted here, where
+        KeyValueStore.list_keys() refuses it (ValueError).
         """
         # Whole numbers only: a fractional offset never reaches 0 below, so it
         # would skip every document, and a fractional limit is never reached.

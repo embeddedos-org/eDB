@@ -43,3 +43,10 @@ def test_audit_get_logs_refuses_a_limit_of_zero(db):
     logger = AuditLogger(db.engine, key="test-key")
     with pytest.raises(ValueError, match="limit must be between 1"):
         logger.get_logs(limit=0)
+
+
+def test_document_find_accepts_a_limit_past_sqlites_range(db):
+    # Documented on find(): no upper bound, unlike list_keys() (eDB#363 review).
+    assert len(db.docs.find("items", limit=10**19)) == 1
+    with pytest.raises(ValueError, match="limit must be between"):
+        db.kv.list_keys(limit=10**19)
