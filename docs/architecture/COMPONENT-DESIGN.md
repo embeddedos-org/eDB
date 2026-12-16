@@ -6,77 +6,390 @@
 
 ## Component table
 
-Owner: [`CODEOWNERS`](../../CODEOWNERS) assigns every path to the same group of eDB maintainers; no component has a separate owner.
+Owner: [`CODEOWNERS`](../../CODEOWNERS) assigns every path to the same group of eDB maintainers; no component has a separate owner. The table lists every top-level subsystem found with `git ls-files` at 7726eac (264 tracked files). Each one has its own subsection under [Subsystems](#subsystems).
 
-| Component | Path | Responsibility |
-| --- | --- | --- |
-| Storage engine | [`src/edb/core/engine.py`](../../src/edb/core/engine.py) | One SQLite connection per thread; WAL mode for file databases (with a retry on the first switch); shared named in-memory database (`memdb` VFS) for `:memory:`; `PRAGMA foreign_keys=ON`; 5 s busy timeout; commit, rollback, connection discard; online backup and backup validation (`backup()`, `backup_problem()`); `StoredTextError` for stored text that is not valid UTF-8 |
-| Unified database facade | [`src/edb/core/database.py`](../../src/edb/core/database.py) | Builds the five stores on one engine; `transaction()` context manager using savepoints, nested-safe |
-| Relational store | [`src/edb/core/relational.py`](../../src/edb/core/relational.py) | Create, drop and list tables; insert, select, count, update, delete; raw SQL execution |
-| Document store | [`src/edb/core/document.py`](../../src/edb/core/document.py) | JSON documents in collections (`_documents`, `_doc_collections`) |
-| Key-value store | [`src/edb/core/keyvalue.py`](../../src/edb/core/keyvalue.py) | JSON values with optional TTL; batch get and set; pruning of expired keys |
-| Graph store | [`src/edb/core/graph.py`](../../src/edb/core/graph.py) | Nodes and edges (`_graph_nodes`, `_graph_edges`); traversal and shortest path |
-| Full-text search | [`src/edb/core/fts.py`](../../src/edb/core/fts.py) | FTS5 indexes with metadata in `_fts_meta`; `FTSQueryError` for malformed queries |
-| Shared core helpers | [`src/edb/core/models.py`](../../src/edb/core/models.py), [`paging.py`](../../src/edb/core/paging.py), [`json_limits.py`](../../src/edb/core/json_limits.py), [`tables.py`](../../src/edb/core/tables.py), [`schema_check.py`](../../src/edb/core/schema_check.py) | Table schema models; paging bounds (1000 rows per page); JSON value checks (no NaN or infinity, depth at most 100); the list of eDB's internal tables; detection of views and triggers that reach internal tables |
-| Query layer | [`src/edb/query/parser.py`](../../src/edb/query/parser.py), [`planner.py`](../../src/edb/query/planner.py), [`models.py`](../../src/edb/query/models.py) | JSON query DSL parsed into typed SQL, document and key-value queries and routed to the stores; used by the eBot route |
-| eBot query assistant | [`src/edb/ebot/`](../../src/edb/ebot/translator.py) | Natural-language to query DSL: rule-based provider by default, optional OpenAI-compatible provider (`llm_translator.py`), prompt sanitizer (`sanitizer.py`) |
-| HTTP service | [`src/edb/api/app.py`](../../src/edb/api/app.py), [`dependencies.py`](../../src/edb/api/dependencies.py), [`middleware.py`](../../src/edb/api/middleware.py), [`validation.py`](../../src/edb/api/validation.py), [`routes/`](../../src/edb/api/routes/__init__.py) | FastAPI factory, shared `AppState`, rate limiting and request logging middleware, request validation, 40 route handlers in seven route modules plus `/health` |
-| Authentication and authorization | [`src/edb/auth/`](../../src/edb/auth/models.py) | Users (`users.py`), JWT tokens (`jwt_handler.py`), token revocation (`token_blacklist.py`), roles and permissions (`models.py`, `rbac.py`) |
-| Security utilities | [`src/edb/security/`](../../src/edb/security/audit.py) | Hash-chained audit log (`audit.py`), AES-GCM field encryption helper (`encryption.py`), input validation (`input_validation.py`) |
-| Configuration | [`src/edb/config.py`](../../src/edb/config.py), [`.env.example`](../../.env.example) | `EDB_*` settings read with pydantic-settings |
-| CLI | [`src/edb/cli.py`](../../src/edb/cli.py), [`src/edb/__main__.py`](../../src/edb/__main__.py) | `edb` commands and `python -m edb` |
-| UI prototype | `src/App.tsx`, [`src/components/`](../../src/components/TableList.tsx), [`src/hooks/`](../../src/hooks/useDatabase.ts), [`browser/edb.html`](../../browser/edb.html) | React 19 front end on demo data; not connected to the HTTP API |
+| # | Subsystem | Path | Responsibility | Size at 7726eac |
+| --- | --- | --- | --- | --- |
+| 1 | Storage core | [`src/edb/core/`](../../src/edb/core/database.py) | SQLite engine, unified `Database` facade and five data models | 13 files, 2,788 lines |
+| 2 | Query layer | [`src/edb/query/`](../../src/edb/query/parser.py) | JSON query DSL: models, parser, planner | 4 files, 659 lines |
+| 3 | eBot query assistant | [`src/edb/ebot/`](../../src/edb/ebot/translator.py) | Natural language to query DSL, sanitizer, optional LLM provider | 5 files, 895 lines |
+| 4 | HTTP service | [`src/edb/api/`](../../src/edb/api/app.py) | FastAPI factory, shared state, middleware, validation, 40 routes plus `/health` | 13 files, 2,098 lines |
+| 5 | Authentication and authorization | [`src/edb/auth/`](../../src/edb/auth/models.py) | Users, JWT tokens, revocation, roles and permissions | 6 files, 827 lines |
+| 6 | Security utilities | [`src/edb/security/`](../../src/edb/security/audit.py) | Hash-chained audit log, AES-GCM helper, input checks | 4 files, 683 lines |
+| 7 | CLI and configuration | [`src/edb/cli.py`](../../src/edb/cli.py), [`src/edb/__main__.py`](../../src/edb/__main__.py), [`src/edb/config.py`](../../src/edb/config.py), [`.env.example`](../../.env.example) | `edb` console script and `EDB_*` settings | 557 lines |
+| 8 | UI prototype | [`src/App.tsx`](../../src/App.tsx), [`src/components/`](../../src/components/TableList.tsx), [`src/hooks/`](../../src/hooks/useDatabase.ts), [`index.html`](../../index.html), [`vite.config.ts`](../../vite.config.ts) | React 19 database-manager front end on in-memory demo data | 542 lines of TypeScript, including the smoke test |
+| 9 | Standalone browser page | [`browser/edb.html`](../../browser/edb.html) | Single-file HTML table manager using `localStorage` | 71 lines |
+| 10 | Test suites | [`tests/`](../../tests/conftest.py), [`run_all_tests.py`](../../run_all_tests.py) | Unit, integration, functional, performance and simulation suites | 45 unit and 29 integration test files |
+| 11 | Legacy tests | [`tests_backup/`](../../tests_backup/test_database.py) | 15 older test files outside `testpaths` | Not collected |
+| 12 | Example | [`examples/quickstart.py`](../../examples/quickstart.py) | Library walk-through for the README | 1 file |
+| 13 | Documentation collection | [`docs/`](../getting-started.md) | Getting started, API reference, single-file architecture, book, wiki snapshot, product page, screenshots, video, build-chain manifest | 30 files at 7726eac, plus this set |
+| 14 | Promotional media tooling | [`promo/`](../../promo/promo_scene.py) | Manim scene and edge-tts narration for the marketing video | 2 files |
+| 15 | CI and release workflows | [`.github/workflows/`](../../.github/workflows/ci.yml) | Test, build, release, scanning, docs and media lanes | 12 workflow files |
+| 16 | Container packaging | [`Dockerfile`](../../Dockerfile), [`docker-compose.yml`](../../docker-compose.yml) | Python 3.12 slim image that runs `edb serve` | 2 files |
+| 17 | Package and project metadata | [`pyproject.toml`](../../pyproject.toml), [`package.json`](../../package.json), [`package-lock.json`](../../package-lock.json), [`CITATION.cff`](../../CITATION.cff), [`.coveragerc`](../../.coveragerc), [`codecov.yml`](../../codecov.yml), [`llms.txt`](../../llms.txt), [`llms-full.txt`](../../llms-full.txt) | Build backends, dependency declarations, coverage gates, machine-readable summaries | 8 files |
+| 18 | Agent and process guidance | [`.ai/`](../../.ai/architect.md), [`AGENTS.md`](../../AGENTS.md), [`CLAUDE.md`](../../CLAUDE.md), [`HANDOFF.md`](../../HANDOFF.md), [`MEMORY.md`](../../MEMORY.md), [`MODES.md`](../../MODES.md), [`ORCHESTRATION.md`](../../ORCHESTRATION.md), [`QUALITY.md`](../../QUALITY.md), [`SECURITY-STANDARDS.md`](../../SECURITY-STANDARDS.md), [`TASKS.md`](../../TASKS.md), [`TESTING.md`](../../TESTING.md), [`VERIFY.md`](../../VERIFY.md) | Contributor and coding-agent rules (generated by `eos-ai-scaffold`) | 21 files |
+
+File and line counts are from `git ls-files <path>` and `wc -l` at 7726eac (`__init__.py` files included). No vendored or generated source is tracked; the UI's third-party code comes from npm at install time ([DEPENDENCY-GRAPH.md](DEPENDENCY-GRAPH.md)).
 
 ## Public interfaces
 
 | Interface | Form | Defined in |
 | --- | --- | --- |
-| Library API | `Database(path)` with `.sql`, `.docs`, `.kv`, `.graph`, `.fts`, `.transaction()`, `.engine`, `.close()`; `StorageEngine` | `src/edb/core/database.py`, `src/edb/core/engine.py` |
-| Query DSL | JSON objects with `type` (`sql`, `document`, `kv`) and `action` | `src/edb/query/models.py`, `src/edb/query/parser.py` |
-| HTTP API | OpenAPI schema generated by FastAPI; route list in [`docs/api-reference.md`](../api-reference.md) | `src/edb/api/routes/*.py` |
-| CLI | `edb serve`, `init`, `shell`, `backup`, `restore`, `check`, `admin create`, `version` | `src/edb/cli.py` |
-| Configuration | `EDB_*` environment variables or `.env` | `src/edb/config.py`, `.env.example` |
+| Library API | `Database(path)` with `.sql`, `.docs`, `.kv`, `.graph`, `.fts`, `.transaction()`, `.engine`, `.close()` and context-manager use; `StorageEngine` for lower-level access | `src/edb/core/database.py`, `src/edb/core/engine.py` |
+| Query DSL | JSON objects with `type` (`sql`, `document`, `kv`) and `action`; parsed to `UnifiedQuery`, answered with `UnifiedQueryResult` (`success`, `query_type`, `data`, `error`, `row_count`, `metadata`) | [`src/edb/query/models.py`](../../src/edb/query/models.py), [`src/edb/query/parser.py`](../../src/edb/query/parser.py) |
+| HTTP API | 40 routes under `/auth`, `/sql`, `/docs`, `/kv`, `/graph`, `/admin`, `/ebot`, plus `GET /health`; OpenAPI generated by FastAPI; route list in [`docs/api-reference.md`](../api-reference.md) | `src/edb/api/routes/*.py`, `src/edb/api/app.py` |
+| CLI | `edb serve`, `init`, `shell`, `backup`, `restore`, `check`, `admin create`, `version`; `python -m edb` | `src/edb/cli.py`, `src/edb/__main__.py` |
+| Configuration | `EDB_*` environment variables or `.env` (22 fields on `EDBConfig`) | `src/edb/config.py`, `.env.example` |
 | Typing marker | `py.typed` (PEP 561) | [`src/edb/py.typed`](../../src/edb/py.typed) |
+| UI dev server | `npm run dev` on port 5178 | `package.json`, `vite.config.ts` |
 
-No interface implements an organisation contract (EC10, EC14, EC17, EC18) today.
+No interface implements an organisation contract (EC10, EC14, EC17, EC18) today. The UI prototype and the standalone page call an eBot chat service at `http://localhost:3001/api/ebot` that eDB does not provide (see [UI prototype](#8-ui-prototype)).
 
 ## Component diagram
 
 ```mermaid
 flowchart TB
-  cli["cli.py"] --> api
+  cli["cli.py and __main__.py"] --> api
   cli --> db
+  cfg["config.py: EDBConfig"] --> api
+  cfg --> cli
   subgraph api["api/ (FastAPI)"]
-    app["app.py: factory, CORS, middleware"] --> routes["routes/: auth, sql, docs, kv, graph, admin, ebot"]
-    routes --> deps["dependencies.py: AppState, auth checks"]
+    app["app.py: create_app, CORS, middleware, /health"] --> routes["routes/: auth, sql, documents, kv, graph, admin, ebot"]
+    routes --> deps["dependencies.py: AppState, get_current_user, require_permission"]
+    routes --> val["validation.py: page and JSON types"]
   end
-  deps --> auth["auth/: users, JWT, revocation, RBAC"]
-  deps --> sec["security/: audit, encryption helper, validation"]
-  routes --> ebot["ebot/: translator, sanitizer, optional LLM"]
-  ebot --> query["query/: parser, planner"]
+  deps --> auth["auth/: UserManager, JWTHandler, TokenBlacklist, RBACManager"]
+  deps --> sec["security/: AuditLogger, EncryptionManager, InputValidator"]
+  routes --> ebot["ebot/: NLQueryTranslator, PromptSanitizer, LLMTranslator"]
+  ebot --> query["query/: QueryParser, QueryPlanner"]
   query --> db
-  routes --> db["core/database.py: Database facade"]
+  routes --> db["core/database.py: Database"]
   db --> stores["core/: relational, document, keyvalue, graph, fts"]
   stores --> engine["core/engine.py: StorageEngine"]
   auth --> engine
   sec --> engine
-  engine --> sqlite[("sqlite3 / SQLite file")]
+  engine --> sqlite[("sqlite3 and the SQLite file")]
+  ui["UI prototype: src/*.tsx"] -. "HTTP to localhost:3001, not eDB" .-> ext["eBot chat service outside eDB"]
+  page["browser/edb.html"] -. "same endpoint" .-> ext
 ```
+
+Caption: import edges read from the `from edb...` statements in each module at 7726eac; dotted edges leave the repository.
+
+## Subsystems
+
+### 1. Storage core
+
+| Field | Content |
+| --- | --- |
+| Path | `src/edb/core/`: [`engine.py`](../../src/edb/core/engine.py) (422 lines), [`database.py`](../../src/edb/core/database.py) (179), [`relational.py`](../../src/edb/core/relational.py) (419), [`document.py`](../../src/edb/core/document.py) (376), [`keyvalue.py`](../../src/edb/core/keyvalue.py) (340), [`graph.py`](../../src/edb/core/graph.py) (363), [`fts.py`](../../src/edb/core/fts.py) (265), [`schema_check.py`](../../src/edb/core/schema_check.py) (211), [`json_limits.py`](../../src/edb/core/json_limits.py) (74), [`paging.py`](../../src/edb/core/paging.py) (58), [`models.py`](../../src/edb/core/models.py) (41), [`tables.py`](../../src/edb/core/tables.py) (34) |
+| Responsibility | Host storage on one SQLite file (or a shared in-memory database) with five data models behind one handle. This is the part of eDB the design's "Events and state" and "Context fabric" clusters would build on |
+| Public interface | `Database(path)`; `Database.transaction()`; `StorageEngine` (`conn`, `execute`, `executemany`, `fetchone`, `fetchall`, `commit`, `rollback`, `discard_connection`, `close`, `backup(dest)`, `backup_problem(path)`, `table_exists`); `RelationalStore` (`create_table`, `drop_table`, `list_tables`, `insert`, `insert_many`, `select`, `count`, `update`, `delete`, `execute_raw`); `DocumentStore` (`create_collection`, `list_collections`, `insert`, `insert_many`, `find_by_id`, `find`, `update`, `delete`, `count`, `drop_collection`); `KeyValueStore` (`set`, `get`, `delete`, `exists`, `list_keys`, `count`, `prune_expired`, `get_many`, `set_many`, `clear`); `GraphStore` (`add_node`, `get_node`, `find_nodes`, `delete_node`, `add_edge`, `get_edges`, `delete_edge`, `traverse`, `shortest_path`, `node_count`, `edge_count`); `FullTextSearch` (`create_index`, `list_indexes`, `index_document`, `search`, `delete_document`, `drop_index`, plus `quote_query()`); `find_internal_reach(conn)` and `is_internal_table(name)`; `check_json_value`, `check_json_storable`, `check_page_arg`; `ColumnType` (`INTEGER`, `REAL`, `TEXT`, `BLOB`, `BOOLEAN`, `JSON`), `ColumnDefinition`, `TableSchema` |
+| Internal structure | `StorageEngine` keeps one `sqlite3` connection per thread (`threading.local`), tracks all of them in a weak set so `close()` can close every thread's connection, and bumps a generation counter so a thread reopens after `close()`. Each connection is opened with `isolation_level=None`, a 5 s timeout, `sqlite3.Row` rows and a strict UTF-8 text decoder (`StoredTextError`), then `_enable_wal()` and `PRAGMA foreign_keys=ON`. `:memory:` is opened as a named `memdb` URI held open by a keeper connection. `Database.__init__` builds the five stores on one engine in the order kv, fts, graph, sql, docs; each store creates its own tables with `CREATE TABLE IF NOT EXISTS`. `tables.py` is the single list of internal table names (`CORE_TABLES`, `API_TABLES`, `EDB_TABLES`) |
+| Dependencies | Python standard library only (`sqlite3`, `threading`, `weakref`, `uuid`, `json`, `re`, `time`); SQLite 3.36 or newer for `:memory:`; FTS5 compiled into the SQLite build for `fts.py` |
+| Tests | [`tests/unit/test_unit_engine.py`](../../tests/unit/test_unit_engine.py), [`test_unit_database.py`](../../tests/unit/test_unit_database.py), [`test_unit_relational.py`](../../tests/unit/test_unit_relational.py), [`test_unit_document.py`](../../tests/unit/test_unit_document.py), [`test_unit_kv.py`](../../tests/unit/test_unit_kv.py), [`test_unit_graph.py`](../../tests/unit/test_unit_graph.py), [`test_unit_fts.py`](../../tests/unit/test_unit_fts.py), [`test_unit_fts_errors.py`](../../tests/unit/test_unit_fts_errors.py), [`test_unit_schema_check.py`](../../tests/unit/test_unit_schema_check.py), [`test_unit_tables.py`](../../tests/unit/test_unit_tables.py), [`test_unit_paging.py`](../../tests/unit/test_unit_paging.py), [`test_unit_interrupts.py`](../../tests/unit/test_unit_interrupts.py), [`test_unit_memory_failed_rollback.py`](../../tests/unit/test_unit_memory_failed_rollback.py), [`test_unit_stored_text.py`](../../tests/unit/test_unit_stored_text.py), [`test_unit_wal_cold_start.py`](../../tests/unit/test_unit_wal_cold_start.py); multi-process WAL start in [`tests/integration/test_wal_cold_start_processes.py`](../../tests/integration/test_wal_cold_start_processes.py) |
+
+Data models and the tables they own (schemas in [DATA-FLOW.md](DATA-FLOW.md#internal-tables)):
+
+| Model | Attribute | Tables | Notable behaviour (from the code) |
+| --- | --- | --- | --- |
+| Relational | `db.sql` | User-named tables | Identifiers must match `[A-Za-z_][A-Za-z0-9_]*`; values are bound parameters; an empty `where` on update or delete is refused; `insert_many` is one transaction, or a savepoint inside the caller's |
+| Document | `db.docs` | `_doc_collections`, `_documents` (primary key `doc_id, collection`) | `find()` reads a collection in batches of 256 rows in rowid order and filters in Python; JSON booleans are not equal to 1 or 0 (`_json_equal`) |
+| Key-value | `db.kv` | `_kv` with index on `expires_at` | Expired keys are removed on `get()` or `prune_expired()`; prefix listing uses a computed upper bound; batch calls use the `_kv_batch` savepoint |
+| Graph | `db.graph` | `_graph_nodes`, `_graph_edges` with indexes on `src`, `dst` and node `label` | `traverse()` and `shortest_path()` are breadth-first; `add_edge()` refuses edges between missing nodes |
+| Full-text search | `db.fts` | `_fts_meta` plus one FTS5 virtual table `_fts_<name>` per index | Index names are case-insensitive unique; malformed queries raise `FTSQueryError`. Reachable from the library only: no HTTP route and no query-DSL type |
+
+```mermaid
+flowchart TB
+  dbf["Database facade: database.py"] --> kv["KeyValueStore: keyvalue.py"]
+  dbf --> fts["FullTextSearch: fts.py"]
+  dbf --> gr["GraphStore: graph.py"]
+  dbf --> rel["RelationalStore: relational.py"]
+  dbf --> doc["DocumentStore: document.py"]
+  dbf --> tx["transaction(): savepoints, nested-safe"]
+  kv --> eng["StorageEngine: engine.py"]
+  fts --> eng
+  gr --> eng
+  rel --> eng
+  doc --> eng
+  tx --> eng
+  helpers["json_limits.py, paging.py, models.py, tables.py"] -.-> rel
+  helpers -.-> doc
+  helpers -.-> kv
+  sc["schema_check.py: find_internal_reach"] --> eng
+  eng --> conn["per-thread sqlite3 connection: WAL, foreign_keys, 5 s busy timeout"]
+  conn --> file[("SQLite file or memdb")]
+  eng --> bk["backup() and backup_problem()"]
+```
+
+### 2. Query layer
+
+| Field | Content |
+| --- | --- |
+| Path | `src/edb/query/`: [`models.py`](../../src/edb/query/models.py) (111 lines), [`parser.py`](../../src/edb/query/parser.py) (160), [`planner.py`](../../src/edb/query/planner.py) (387) |
+| Responsibility | Turn a JSON query object into a typed query and run it against one store, returning one result shape |
+| Public interface | `QueryType` (`sql`, `document`, `kv`); pydantic models `SQLQuery`, `DocumentQuery`, `KVQuery`, `UnifiedQuery`, `UnifiedQueryResult`; `QueryParser().parse(dict)`; `QueryParseError`; `QueryPlanner(database).execute(UnifiedQuery)` |
+| Internal structure | The parser resolves `type` (with aliases), lower-cases the action and validates fields through the pydantic models, whose JSON fields pass `check_json_storable` and whose paging fields are bounded by `MAX_PAGE_LIMIT`. The planner dispatches to `_execute_sql`, `_execute_document` or `_execute_kv`; a store refusal becomes `UnifiedQueryResult(success=False, error=...)` rather than an exception, and paged reads add `metadata` with `truncated` |
+| Dependencies | `edb.core` (`Database`, `StoredTextError`, `ColumnDefinition`, `TableSchema`, `json_limits`, `paging`); pydantic |
+| Tests | [`tests/unit/test_unit_query.py`](../../tests/unit/test_unit_query.py), [`test_unit_parser_dispatch.py`](../../tests/unit/test_unit_parser_dispatch.py), [`test_unit_planner_errors.py`](../../tests/unit/test_unit_planner_errors.py), [`test_unit_sql_count.py`](../../tests/unit/test_unit_sql_count.py) |
+
+The query layer has no graph or full-text type. Only the eBot route uses it; the other HTTP routes call the stores directly ([`src/edb/api/routes/ebot.py`](../../src/edb/api/routes/ebot.py)).
+
+### 3. eBot query assistant
+
+| Field | Content |
+| --- | --- |
+| Path | `src/edb/ebot/`: [`translator.py`](../../src/edb/ebot/translator.py) (651 lines), [`sanitizer.py`](../../src/edb/ebot/sanitizer.py) (113), [`llm_translator.py`](../../src/edb/ebot/llm_translator.py) (106), [`models.py`](../../src/edb/ebot/models.py) (24) |
+| Responsibility | Translate a natural-language request into the query DSL and check the translation against the caller's role before it runs |
+| Public interface | `NLQueryTranslator(provider="rule_based" \| "openai", api_key=..., model=...).translate(text, context)`; `LLMTranslator.translate(text, context)`; `PromptSanitizer.sanitize_input(text)` and `.validate_translation(result, user_role)`; models `NLQuery`, `TranslationResult`; constant `LIST_TABLES_SQL` |
+| Internal structure | The rule-based provider matches fixed phrases in order: "list tables" or "show tables", "list collections", "list keys", then select verbs (`show`, `list`, `get`, `display`, `find`), count verbs (`count`, `how many`), `find in X where k = v`, `get key`, insert and delete forms, with quoted-value parsing and numeric coercion. The OpenAI-compatible provider sends a fixed `SYSTEM_PROMPT` and parses JSON. The sanitizer runs `InputValidator` checks and length limits on the input and maps the translated query to the `Permission` it needs, refusing it for a role that lacks that permission |
+| Dependencies | `edb.security.input_validation`, `edb.auth.rbac`, `edb.auth.models`; optional `openai` package (extra `ebot`) |
+| Tests | [`tests/unit/test_unit_ebot.py`](../../tests/unit/test_unit_ebot.py), [`test_unit_ebot_names.py`](../../tests/unit/test_unit_ebot_names.py), [`test_unit_ebot_provider.py`](../../tests/unit/test_unit_ebot_provider.py), [`test_unit_translator.py`](../../tests/unit/test_unit_translator.py); HTTP behaviour in [`tests/integration/test_api_ebot_status.py`](../../tests/integration/test_api_ebot_status.py), [`test_api_ebot_count.py`](../../tests/integration/test_api_ebot_count.py), [`test_api_ebot_enabled.py`](../../tests/integration/test_api_ebot_enabled.py), [`test_api_ebot_insert_quotes.py`](../../tests/integration/test_api_ebot_insert_quotes.py), [`test_api_ebot_openai.py`](../../tests/integration/test_api_ebot_openai.py) |
+
+```mermaid
+flowchart LR
+  req["POST /ebot/query: text, execute"] --> san["PromptSanitizer.sanitize_input"]
+  san -->|"warnings"| r400["400 Query rejected, audit event"]
+  san --> tr{"EDB_EBOT_PROVIDER"}
+  tr -->|"rule_based"| rb["NLQueryTranslator rule patterns"]
+  tr -->|"openai"| llm["LLMTranslator: OpenAI-compatible API"]
+  rb --> vt["PromptSanitizer.validate_translation(role)"]
+  llm --> vt
+  vt -->|"execute false"| out["translated query only"]
+  vt -->|"execute true"| qp["QueryParser.parse"]
+  qp -->|"QueryParseError"| r422["422 with result.success false"]
+  qp --> pl["QueryPlanner.execute"]
+  pl -->|"success false"| r400b["400 with result.success false"]
+  pl --> ok["200 with result"]
+```
+
+### 4. HTTP service
+
+| Field | Content |
+| --- | --- |
+| Path | `src/edb/api/`: [`app.py`](../../src/edb/api/app.py) (114 lines), [`dependencies.py`](../../src/edb/api/dependencies.py) (324), [`middleware.py`](../../src/edb/api/middleware.py) (82), [`validation.py`](../../src/edb/api/validation.py) (52), `routes/` [`auth.py`](../../src/edb/api/routes/auth.py) (203), [`sql.py`](../../src/edb/api/routes/sql.py) (462), [`documents.py`](../../src/edb/api/routes/documents.py) (153), [`kv.py`](../../src/edb/api/routes/kv.py) (123), [`graph.py`](../../src/edb/api/routes/graph.py) (138), [`admin.py`](../../src/edb/api/routes/admin.py) (259), [`ebot.py`](../../src/edb/api/routes/ebot.py) (186) |
+| Responsibility | Serve the stores over HTTP to authenticated, authorized clients, with request validation, rate limiting and audit entries |
+| Public interface | `create_app(config)`; routes: `/auth` `register`, `login`, `refresh`, `me`, `password`, `logout` (6); `/sql` `execute`, `tables` (create and list), `tables/{name}` and its `select`, `insert`, `update`, `delete` (8); `/docs` `collections`, `{collection}` insert, `find`, get, update, delete (6); `/kv` `keys`, get, put, delete on `{key:path}` (4); `/graph` `nodes` (add, get, find, delete), `edges`, `nodes/{id}/edges`, `traverse`, `stats` (8); `/admin` `users`, role, deactivate, activate, `audit`, `audit/verify`, `stats` (7); `/ebot/query` (1); `GET /health` |
+| Internal structure | `create_app` registers a validation-error handler, the lifespan that builds `AppState`, `RateLimitMiddleware` (when enabled), `CORSMiddleware` with the configured origins, `RequestLoggingMiddleware`, the seven routers and `/health`. `AppState` holds `config`, `database`, `jwt_handler`, `user_manager`, `token_blacklist`, `rbac`, `audit`, `encryption`, `validator`, and `log_audit()`. Each route depends on `require_permission(Permission.X)`, which resolves `get_current_user` (bearer token, revocation check) and the role's permission set. The SQL router adds `_RawSQLGuard` for the raw-SQL route and refuses internal tables and views as table targets |
+| Dependencies | fastapi, starlette middleware, pydantic, uvicorn (through the CLI); `edb.core`, `edb.auth`, `edb.security`, `edb.ebot`, `edb.query`, `edb.config` |
+| Tests | 29 files in [`tests/integration/`](../../tests/integration/test_api.py) (for example [`test_api_sql_admin_auth.py`](../../tests/integration/test_api_sql_admin_auth.py), [`test_api_token_revocation.py`](../../tests/integration/test_api_token_revocation.py), [`test_api_rate_limit_cors.py`](../../tests/integration/test_api_rate_limit_cors.py), [`test_api_audit_write_failure.py`](../../tests/integration/test_api_audit_write_failure.py), [`test_api_validation_errors.py`](../../tests/integration/test_api_validation_errors.py)); unit tests [`test_unit_dependencies.py`](../../tests/unit/test_unit_dependencies.py), [`test_unit_middleware.py`](../../tests/unit/test_unit_middleware.py), [`test_unit_api_validation.py`](../../tests/unit/test_unit_api_validation.py), [`test_unit_log_audit.py`](../../tests/unit/test_unit_log_audit.py) |
+
+```mermaid
+flowchart TB
+  client["HTTP client"] --> rl["RateLimitMiddleware: per client address"]
+  rl --> cors["CORSMiddleware: EDB_CORS_ORIGINS"]
+  cors --> log["RequestLoggingMiddleware"]
+  log --> router{"router"}
+  router --> a["/auth: 6 routes"]
+  router --> s["/sql: 8 routes"]
+  router --> d["/docs: 6 routes"]
+  router --> k["/kv: 4 routes"]
+  router --> g["/graph: 8 routes"]
+  router --> ad["/admin: 7 routes"]
+  router --> e["/ebot: 1 route, if EDB_EBOT_ENABLED"]
+  router --> h["GET /health"]
+  s --> rp["require_permission"]
+  d --> rp
+  k --> rp
+  g --> rp
+  ad --> rp
+  e --> rp
+  rp --> cu["get_current_user: JWT, revocation"]
+  rp --> st["AppState: database, audit, rbac"]
+```
+
+### 5. Authentication and authorization
+
+| Field | Content |
+| --- | --- |
+| Path | `src/edb/auth/`: [`users.py`](../../src/edb/auth/users.py) (383 lines), [`token_blacklist.py`](../../src/edb/auth/token_blacklist.py) (182), [`jwt_handler.py`](../../src/edb/auth/jwt_handler.py) (102), [`models.py`](../../src/edb/auth/models.py) (98), [`rbac.py`](../../src/edb/auth/rbac.py) (61) |
+| Responsibility | Repository-local identity for the HTTP service: user accounts, tokens, revocation and role permissions |
+| Public interface | `UserManager` (`create_user`, `authenticate`, `get_by_id`, `get_by_username`, `list_users`, `update_role`, `deactivate_user`, `reactivate_user`, `ensure_admin_exists`, `change_password`); `validate_password_strength()`; `LastAdminError`; `JWTHandler` (`create_access_token`, `create_refresh_token`, `create_token_pair`, `verify_token`, `decode_expired_token`, `access_expire_minutes`); `TokenBlacklist` (`revoke`, `is_revoked`, `revoke_all_for_user`, `is_revoked_for_user`, `cleanup_expired`); `RBACManager` (`has_permission`, `check_permission`, `get_permissions`, `create_custom_role`, `can_read`, `can_write`, `can_delete`, `is_admin`); `PermissionDeniedError`; `Role` (`admin`, `read_write`, `read_only`) and `Permission` (10 values: `db:read`, `db:write`, `db:delete`, `db:create_table`, `db:drop_table`, `db:raw_sql`, `admin:users`, `admin:roles`, `admin:audit`, `ebot:query`) |
+| Internal structure | `ROLE_PERMISSIONS` in `models.py` gives `admin` every permission, `read_write` read, write, delete, create-table and eBot, and `read_only` read and eBot. Users live in `_edb_users`; role and deactivation updates carry a condition that keeps at least one active admin. Revocation rows in `_edb_token_blacklist` hold either one token id or a per-user cutoff marker |
+| Dependencies | PyJWT, bcrypt, pydantic; `edb.core.engine.StorageEngine` |
+| Tests | [`tests/unit/test_unit_users.py`](../../tests/unit/test_unit_users.py), [`test_unit_jwt_handler.py`](../../tests/unit/test_unit_jwt_handler.py), [`test_unit_token_blacklist.py`](../../tests/unit/test_unit_token_blacklist.py), [`test_unit_rbac.py`](../../tests/unit/test_unit_rbac.py), [`test_unit_first_admin_race.py`](../../tests/unit/test_unit_first_admin_race.py), [`test_unit_password_change_race.py`](../../tests/unit/test_unit_password_change_race.py), [`test_unit_create_admin.py`](../../tests/unit/test_unit_create_admin.py); [`tests/integration/test_api_user_reactivation.py`](../../tests/integration/test_api_user_reactivation.py), [`test_api_password_change_race.py`](../../tests/integration/test_api_password_change_race.py) |
+
+ADR-207 clause 8 says no repository-local identity authority is used in an EoS profile; this subsystem is that authority for eDB's own service today (gap below).
+
+### 6. Security utilities
+
+| Field | Content |
+| --- | --- |
+| Path | `src/edb/security/`: [`audit.py`](../../src/edb/security/audit.py) (442 lines), [`input_validation.py`](../../src/edb/security/input_validation.py) (138), [`encryption.py`](../../src/edb/security/encryption.py) (102) |
+| Responsibility | Application audit trail for the HTTP service; input checks used by the SQL and eBot routes; a symmetric-encryption helper library |
+| Public interface | `AuditLogger(engine, key, enabled)` with `log`, `get_logs`, `checkpoint`, `verify_checkpoint`, `verify_chain`, `count`; constants `HASH_VERSION = 2`, `KEYED_HASH_VERSION = 3`, `MAX_ENTRY_ID`; `InputValidator` (`validate_table_name`, `validate_column_name`, `check_sql_injection`, `check_nosql_injection`, `check_prompt_injection`, `sanitize_string`, `validate_query_input`); `EncryptionManager(key)` with `encrypt`, `decrypt`, `encrypt_dict_fields`, `decrypt_dict_fields` |
+| Internal structure | Each audit entry stores the previous entry's hash and its own hash over the seven fields in `_HASHED_FIELDS`, with the hash version per row so older logs still verify. `AppState` holds the shared `AuditLogger` and `InputValidator`; the SQL execute route calls `validate_query_input` |
+| Dependencies | `hashlib`, `hmac`, `cryptography` (AES-GCM, PBKDF2); `edb.core.engine`, `edb.core.paging` |
+| Tests | [`tests/unit/test_unit_audit.py`](../../tests/unit/test_unit_audit.py), [`test_unit_audit_concurrent_writers.py`](../../tests/unit/test_unit_audit_concurrent_writers.py), [`test_unit_input_validation.py`](../../tests/unit/test_unit_input_validation.py), [`test_unit_encryption.py`](../../tests/unit/test_unit_encryption.py) |
+
+### 7. CLI and configuration
+
+| Field | Content |
+| --- | --- |
+| Path | [`src/edb/cli.py`](../../src/edb/cli.py) (364 lines), [`src/edb/__main__.py`](../../src/edb/__main__.py) (5), [`src/edb/config.py`](../../src/edb/config.py) (188), [`src/edb/__init__.py`](../../src/edb/__init__.py) (`__version__ = "3.0.1"`), [`.env.example`](../../.env.example) |
+| Responsibility | Operator entry points and the single settings model |
+| Public interface | `edb serve [--host] [--port] [--reload] [--db]`, `edb init [--db]`, `edb shell [--db]` (SQL plus `.tables`, `.collections`, `.graph`, `exit`), `edb backup --dest [--db]`, `edb restore SOURCE [--db]`, `edb check [--db]`, `edb admin create --username [--password] [--db]`, `edb version`; `EDBConfig` fields `db_path`, `api_host`, `api_port`, `api_reload`, `jwt_secret`, `jwt_access_expire_minutes`, `jwt_refresh_expire_days`, `encryption_key`, `audit_key`, `log_level`, `audit_enabled`, `create_admin`, `admin_username`, `admin_password`, `cors_origins`, `rate_limit_enabled`, `rate_limit_requests`, `rate_limit_window_seconds`, `ebot_enabled`, `ebot_provider`, `ebot_openai_api_key`, `ebot_openai_model` and their validators; `EBOT_PROVIDERS = ("rule_based", "openai")` |
+| Internal structure | `main()` builds an `argparse` tree and dispatches to `_cmd_serve`, `_cmd_init`, `_cmd_shell`, `_cmd_backup`, `_cmd_restore`, `_cmd_check`, `_cmd_admin_create`, `_cmd_version`. `_cmd_serve` resolves flag, then `EDB_*`, then default, exports the values and runs uvicorn with the `edb.api.app:create_app` factory. `_cmd_restore` validates the source with `StorageEngine.backup_problem()` before replacing the target |
+| Dependencies | `argparse`, `uvicorn`, pydantic-settings; `edb.core`, `edb.auth`, `edb.security` (lazy imports per command) |
+| Tests | [`tests/unit/test_unit_cli.py`](../../tests/unit/test_unit_cli.py), [`test_unit_config.py`](../../tests/unit/test_unit_config.py), [`test_unit_config_settings.py`](../../tests/unit/test_unit_config_settings.py); [`tests/integration/test_api_create_admin.py`](../../tests/integration/test_api_create_admin.py), [`test_api_version.py`](../../tests/integration/test_api_version.py) |
+
+### 8. UI prototype
+
+| Field | Content |
+| --- | --- |
+| Path | [`src/main.tsx`](../../src/main.tsx), [`src/App.tsx`](../../src/App.tsx), `src/components/` ([`TopBar.tsx`](../../src/components/TopBar.tsx), [`TableList.tsx`](../../src/components/TableList.tsx), [`TableView.tsx`](../../src/components/TableView.tsx), [`QueryEditor.tsx`](../../src/components/QueryEditor.tsx), [`EBotSidebar.tsx`](../../src/components/EBotSidebar.tsx), [`StatusBar.tsx`](../../src/components/StatusBar.tsx)), `src/hooks/` ([`useDatabase.ts`](../../src/hooks/useDatabase.ts), [`useEBot.ts`](../../src/hooks/useEBot.ts)), [`src/styles.css`](../../src/styles.css), [`index.html`](../../index.html), [`vite.config.ts`](../../vite.config.ts), [`vitest.config.ts`](../../vitest.config.ts), [`tsconfig.json`](../../tsconfig.json) |
+| Responsibility | Desktop-style database manager: table list, table view, SQL editor and an eBot sidebar |
+| Public interface | No exported API; `npm run dev`, `npm run build` (`tsc && vite build`), `npm test` (`vitest run`); `package.json` sets `"private": true` |
+| Internal structure | `useDatabase()` holds `SEED_TABLES` (`users`, `projects`) in React state; nothing is persisted and the eDB HTTP API is not called. `useEBot()` calls `GET http://localhost:3001/api/ebot/status` and `POST .../chat`, which is the eOffice API server's route (eOffice `README.md`, "`@eoffice/server` ... default port `3001`"), not an eDB route; the repository README says so ("which this repo does not provide") |
+| Dependencies | react, react-dom; vite, vitest, typescript, Testing Library, jsdom (exact versions in `package-lock.json`) |
+| Tests | [`src/__tests__/smoke.test.tsx`](../../src/__tests__/smoke.test.tsx); no workflow runs `npm test` (`nightly.yml` and `weekly.yml` run `npx tsc --noEmit` and `npm run build`; `release.yml` job `npm` runs `npm ci` and `npm run build`) |
+
+The eOffice repository carries a separate `@eoffice/edb` app (`apps/edb` in the eOffice checkout at c5e985a) whose sources differ from these files and add `ERDView.tsx` and `FormEntry.tsx`. The design names no owner for a database-manager UI (gap below).
+
+```mermaid
+flowchart LR
+  main["main.tsx"] --> app["App.tsx"]
+  app --> top["TopBar"]
+  app --> list["TableList"]
+  app --> view["TableView"]
+  app --> qe["QueryEditor"]
+  app --> side["EBotSidebar"]
+  app --> sb["StatusBar"]
+  list --> ud["useDatabase: SEED_TABLES in React state"]
+  view --> ud
+  qe --> ud
+  side --> ue["useEBot"]
+  ue -. "GET /status, POST /chat" .-> srv["localhost:3001/api/ebot, eOffice server, outside eDB"]
+```
+
+### 9. Standalone browser page
+
+| Field | Content |
+| --- | --- |
+| Path | [`browser/edb.html`](../../browser/edb.html) |
+| Responsibility | Self-contained HTML table manager for offline demonstration |
+| Public interface | Open the file in a browser |
+| Internal structure | Inline script keeps tables in `localStorage` under the key `edb_data` (seeded with `users` and `projects`), theme under `eo-theme`; the AI button posts to `http://localhost:3001/api/ebot/chat` with a 15 s `AbortSignal.timeout` |
+| Dependencies | None beyond the browser |
+| Tests | None |
+
+### 10. Test suites
+
+| Field | Content |
+| --- | --- |
+| Path | [`tests/unit/`](../../tests/unit/test_unit_core.py) (45 files, 874 functions named `test_*`), [`tests/integration/`](../../tests/integration/test_api.py) (29 files, 234), [`tests/functional/test_functional_e2e.py`](../../tests/functional/test_functional_e2e.py), [`tests/performance/test_performance_benchmarks.py`](../../tests/performance/test_performance_benchmarks.py), [`tests/simulation/test_emulation_simulation.py`](../../tests/simulation/test_emulation_simulation.py), [`tests/conftest.py`](../../tests/conftest.py), [`run_all_tests.py`](../../run_all_tests.py) |
+| Responsibility | Regression evidence for the Python package |
+| Public interface | `pytest` with `testpaths = ["tests"]` and `asyncio_mode = "auto"` (`pyproject.toml`); `python run_all_tests.py` |
+| Internal structure | Unit tests drive modules directly with temporary databases; integration tests drive the FastAPI app with test clients, plus one multi-process WAL start test. The functional, performance and simulation files exercise no eDB code (see [ERROR-HANDLING.md](ERROR-HANDLING.md#pass-fail-and-not-run)). `tests/conftest.py.bak` is a tracked backup copy |
+| Dependencies | pytest, pytest-cov, pytest-asyncio, httpx (extra `dev`) |
+| Tests | Run by `ci.yml` jobs `test` and `integration`, `nightly.yml`, `weekly.yml` |
+
+Function counts are from `grep -c "def test_"` over each directory at 7726eac.
+
+### 11. Legacy tests
+
+| Field | Content |
+| --- | --- |
+| Path | [`tests_backup/`](../../tests_backup/test_database.py) (15 files, for example `test_audit.py`, `test_jwt.py`, `test_translator.py`) |
+| Responsibility | None at 7726eac: the README lists it as "Older standalone test files (not in `testpaths`)" |
+| Public interface | None |
+| Internal structure | Standalone pytest files that predate `tests/unit/`; [`tests/unit/test_unit_fts.py`](../../tests/unit/test_unit_fts.py) notes that `tests_backup/test_fts.py` was never collected |
+| Dependencies | pytest |
+| Tests | Not collected by any workflow |
+
+### 12. Example
+
+| Field | Content |
+| --- | --- |
+| Path | [`examples/quickstart.py`](../../examples/quickstart.py) |
+| Responsibility | Show library use of the five models without the HTTP service |
+| Public interface | `PYTHONPATH=src python examples/quickstart.py` (README "Library use") |
+| Internal structure | One script using `Database` |
+| Dependencies | `edb.core` only |
+| Tests | Not run by CI (open issue [eDB#417](https://github.com/embeddedos-org/eDB/issues/417) asks to run the book's examples) |
+
+### 13. Documentation collection
+
+| Field | Content |
+| --- | --- |
+| Path | [`docs/getting-started.md`](../getting-started.md), [`docs/api-reference.md`](../api-reference.md), [`docs/architecture.md`](../architecture.md), [`docs/book/`](../book/book.md) (book source, cover, LaTeX header, citation style, bibliography, three figures), [`docs/wiki/`](../wiki/Home.md) (six files), [`docs/site/`](../site/index.html), [`docs/screenshots/`](../screenshots/edb_web_ui.png) (six images, none referenced by another tracked file), [`docs/videos/edb_marketing.mp4`](../videos/edb_marketing.mp4), [`docs/manifest.json`](../manifest.json), and this set |
+| Responsibility | User, API and design documentation; product page; build-chain manifest |
+| Public interface | GitHub Pages product page (`deploy-pages.yml`); book PDF (`book-build.yml`); wiki snapshot |
+| Internal structure | Each design-bearing document is reconciled in [README.md](README.md#in-repository-design-documents) |
+| Dependencies | Pandoc and the Eisvogel template in `book-build.yml` |
+| Tests | `book-build.yml` job `validate`; no link or claim check |
+
+### 14. Promotional media tooling
+
+| Field | Content |
+| --- | --- |
+| Path | [`promo/promo_scene.py`](../../promo/promo_scene.py), [`promo/generate_audio.py`](../../promo/generate_audio.py) |
+| Responsibility | Render the marketing video (Manim scene) and its narration (edge-tts voice `en-US-GuyNeural`) |
+| Public interface | Run by `video-build.yml` |
+| Internal structure | Narration segments in `generate_audio.py`; the scene reads their durations |
+| Dependencies | manim, edge-tts, mutagen (installed in the workflow, not declared in `pyproject.toml`) |
+| Tests | None |
+
+### 15. CI and release workflows
+
+| Field | Content |
+| --- | --- |
+| Path | [`.github/workflows/`](../../.github/workflows/ci.yml): `ci.yml`, `release.yml`, `codeql.yml`, `scorecard.yml`, `nightly.yml`, `weekly.yml`, `linked-issue.yml`, `auto-assign.yml`, `book-build.yml`, `video-build.yml`, `deploy-pages.yml`, `sync-release-branch.yml` |
+| Responsibility | Test, build, release, scanning, documentation and media lanes |
+| Public interface | GitHub Actions triggers (jobs in [EXECUTION-FLOW.md](EXECUTION-FLOW.md#build-test-and-release-flow)) |
+| Internal structure | `ci.yml` jobs `test` (3 Python versions by 3 operating systems), `integration`, `build`, `release`; `release.yml` jobs `validate`, `docker`, `pypi`, `npm`, `release` |
+| Dependencies | Actions pinned by tag, one reusable workflow pinned by SHA ([DEPENDENCY-GRAPH.md](DEPENDENCY-GRAPH.md#ci-tooling)) |
+| Tests | Not applicable |
+
+### 16. Container packaging
+
+| Field | Content |
+| --- | --- |
+| Path | [`Dockerfile`](../../Dockerfile), [`docker-compose.yml`](../../docker-compose.yml) |
+| Responsibility | Run `edb serve` in a container |
+| Public interface | Image exposing port 8000 with a `/data` volume; database path and listen address set through `EDB_*` environment variables |
+| Internal structure | `python:3.12-slim`, user `edb` (uid 1000), `pip install .`, `CMD ["edb", "serve"]` |
+| Dependencies | The Python package |
+| Tests | No container test; `release.yml` job `docker` builds it on tags |
+
+### 17. Package and project metadata
+
+| Field | Content |
+| --- | --- |
+| Path | `pyproject.toml`, `package.json`, `package-lock.json`, `CITATION.cff`, `.coveragerc`, `codecov.yml`, `llms.txt`, `llms-full.txt` |
+| Responsibility | Build backends, dependency declarations, version, coverage gates, machine-readable summaries |
+| Public interface | `edb` console script (`[project.scripts]`); extras `dev` and `ebot` |
+| Internal structure | Version 3.0.1 in `pyproject.toml`, `src/edb/__init__.py` and `package.json`; `CITATION.cff` says 3.0.0; `docs/manifest.json` says 1.2.0 |
+| Dependencies | setuptools 68 or newer, wheel |
+| Tests | Not applicable |
+
+### 18. Agent and process guidance
+
+| Field | Content |
+| --- | --- |
+| Path | `.ai/` (10 role briefs), `AGENTS.md`, `CLAUDE.md`, `HANDOFF.md`, `MEMORY.md`, `MODES.md`, `ORCHESTRATION.md`, `QUALITY.md`, `SECURITY-STANDARDS.md`, `TASKS.md`, `TESTING.md`, `VERIFY.md` |
+| Responsibility | Rules for human and coding-agent contributors (`<!-- generated: eos-ai-scaffold -->` header) |
+| Public interface | Read by contributors and agents |
+| Internal structure | `AGENTS.md` describes the same module layout as this file and requires regression tests for schema, transaction, backup, migration, authentication and query changes |
+| Dependencies | None |
+| Tests | Not applicable |
 
 ## Extension points
 
 - **Custom roles**: `RBACManager.create_custom_role()` in [`src/edb/auth/rbac.py`](../../src/edb/auth/rbac.py) adds a role with a permission set at runtime (in memory).
-- **eBot provider**: `NLQueryTranslator(provider=...)` in [`src/edb/ebot/translator.py`](../../src/edb/ebot/translator.py) accepts `rule_based` or `openai`; `EDB_EBOT_PROVIDER` selects it, and the config validator in `src/edb/config.py` refuses unknown providers.
-- **Feature switches**: `EDB_EBOT_ENABLED` removes the `/ebot` routes; `EDB_RATE_LIMIT_ENABLED` removes the rate limiter; `EDB_AUDIT_ENABLED` turns audit writing off, with a startup warning (`src/edb/api/app.py`, `src/edb/api/dependencies.py`).
-- **Library composition**: callers can build on `StorageEngine` directly; the auth, audit and token modules do so (`src/edb/auth/users.py`, `src/edb/security/audit.py`).
+- **eBot provider**: `NLQueryTranslator(provider=...)` accepts `rule_based` or `openai`; `EDB_EBOT_PROVIDER` selects it, and the validator in `src/edb/config.py` refuses other values.
+- **Feature switches**: `EDB_EBOT_ENABLED` removes the `/ebot` router; `EDB_RATE_LIMIT_ENABLED` removes the rate limiter; `EDB_AUDIT_ENABLED` turns audit writing off with a startup warning (`src/edb/api/app.py`, `src/edb/api/dependencies.py`).
+- **Library composition**: callers can build on `StorageEngine` directly; `UserManager`, `TokenBlacklist` and `AuditLogger` do so.
+- **New internal tables**: a store that adds a table must add its name to `src/edb/core/tables.py`; `tests/unit/test_unit_tables.py` checks that the stores create exactly the listed tables.
 
-There is no plugin registry or adapter interface for new data models or transports.
+There is no plugin registry or adapter interface for new data models or transports, which is where an `eos-eventd` adapter (EI19) would attach.
 
 ## Current state
 
-- All components in the table above exist at 7726eac with unit tests under [`tests/unit/`](../../tests/unit) (for example `test_unit_engine.py`, `test_unit_database.py`, `test_unit_kv.py`) and HTTP tests under [`tests/integration/`](../../tests/integration).
-- The query layer is reached from the HTTP service only through the eBot route ([`src/edb/api/routes/ebot.py`](../../src/edb/api/routes/ebot.py)); the other routes call the stores directly.
-- No component implements the event outbox, observation intake, task state, provenance, governed context or the `eos-eventd` adapter.
+- All 18 subsystems exist at 7726eac. Subsystems 1 to 7 carry unit tests and, through the HTTP service, integration tests; subsystems 8 and 9 have one smoke test that no workflow runs.
+- The query layer is reached from HTTP only through `/ebot/query`; full-text search is reachable from the library only.
+- Full-text search and the graph model have no explicit place in the design's L6 row or catalog clusters; register J11 ("eDB context/search adapter") and I13 ("eDB typed state") are the nearest homes (see [README.md](README.md#design-flow-traceability)).
+- `tests_backup/` (15 files) is outside `testpaths` and no workflow collects it; the repository README already labels it.
+- No component implements the event outbox, observation intake, task state, provenance, governed context or the `eos-eventd` adapter (`rg -i "outbox|observation|provenance|epoch" src/edb` finds nothing).
 - Identity (users, passwords, tokens, roles) is implemented inside eDB (`src/edb/auth/`).
 
 ## Target state (v10.2.1)
@@ -85,12 +398,13 @@ Target components the organisation design assigns to eDB, none of which exists y
 
 | Target component | Source | Zone |
 | --- | --- | --- |
-| Event and observation store with a bounded, deduplicated outbox | architecture.md L6 row; section 5.2 ("Offline storage and outbox are bounded, deduplicated and prioritised"); EI09 | Z2 |
-| Task and durable state storage | architecture.md ownership row; open decision OD-9 (task storage and outbox in eDB are planned) | Z2 |
-| Provenance records for stored observations and context | architecture.md section 5.4 (context fabric); EI09 | Z2 |
-| `eos-eventd` adapter | architecture.md section 5.1; EI19 | Z2 |
-| `eos-contextd` (optional, library first, with eAI) | architecture.md section 5.1; EI09 | Z2 |
+| Event and observation store with a bounded, deduplicated outbox | architecture.md L6 row and section 5.2 ("Offline storage and outbox are bounded, deduplicated and prioritised"); catalog cluster "Events and state"; register D06, D08, E08, I09; EI09 | Z2 |
+| Task and durable state storage, desired and reported state kept apart | architecture.md ownership row; register B06; OD-9 ("Task storage and outbox in eDB are also planned") | Z2 |
+| Provenance records and governed context | architecture.md section 5.4; catalog cluster "Context fabric"; register V1019, J11; EI09 | Z2 |
+| `eos-eventd` adapter | architecture.md section 5.1; EI19; diagram `06-runtime.mmd` node `EVT` | Z2 |
+| `eos-contextd` (optional, library first, with eAI) | architecture.md section 5.1; EI09; diagram `06-runtime.mmd` node `CTX` | Z2 |
 | Identity and authorization through eSec in profiles | ADR-207 clause 8; EI09 | Z1 provides, eDB consumes |
+| Schema migration alongside backup | architecture.md section 10 ("eDB manages host state, migration and backup"); register D05, HW19 | Z2 |
 
 ### First design record: `eos-eventd` adapter (Proposed, for EI19)
 
@@ -99,14 +413,14 @@ This record answers the EI19 criterion "each unit has a first design record in t
 | Field | Proposed value | Source |
 | --- | --- | --- |
 | Name | `eos-eventd` | architecture.md section 5.1 |
-| Owner | eDB maintainers (adapter); backup owner TBD at G0 (open decision OD-7) | EI19 |
+| Owner | eDB maintainers (adapter); backup owner not yet named (OD-7) | EI19 |
 | Zone | Z2 restricted local services | EI19; ADR-207 |
-| Inputs | EC10 observations and results from devices through the selected broker or eIPC; EC18 time and counter fields; Z6 desired state, which enters only through `eos-eventd` | architecture.md section 5.1 runtime view |
-| Outputs | Events and local state for `eos-apid` and the workflow unit; context for `eos-contextd` (optional) | architecture.md section 5.1 runtime view |
-| Storage | eDB in library mode (no separate database process) | architecture.md section 5.1; EI09 |
-| Required semantics | Reject stale, duplicate and wrong-unit observations; keep epoch and monotonic counter; bounded offline queue; a restart never authorizes command replay; distinguish process alive, service ready and stream fresh | EC10 and EC18 negative tests; architecture.md section 5.1 |
+| Inputs | flow F05 device events (EC10 with EC18 fields) through Mosquitto or eIPC; flow F15 and flow F16 typed observations from Z3 workers; flow F22 Z6 desired state, which enters only here | flow-matrix.csv; diagram `06-runtime.mmd` |
+| Outputs | flow F11 into eDB state and context (transactional local API); events for `eos-apid` and the workflow unit; flow F23 approved summaries to Z6 | flow-matrix.csv; diagram `06-runtime.mmd` |
+| Storage | eDB in library mode (no separate database process): new tables for events, outbox and provenance on `StorageEngine`, registered in `src/edb/core/tables.py` | architecture.md section 5.1; EI09 |
+| Required semantics | Reject stale, duplicate, malformed and wrong-unit observations; keep epoch and monotonic counter; bounded, deduplicated, prioritised outbox; a restart never authorizes command replay; distinguish process alive, service ready and stream fresh | EC10 and EC18 negative tests; flow F05 and flow F11 negative acceptance; architecture.md sections 5.1 and 5.2 |
 | Identity | Peer identity and authorization from eSec (`eos-trustd`); no eDB-local user store | ADR-207 clause 8 |
-| Readiness and restart | Recorded in `gateway.units[]` of the EC01 profile in embeddedos-stack | EI19 |
+| Readiness and restart | Listed in `gateway.units[]` of the EC01 profile in embeddedos-stack; starts after storage recovery (baseline diagram `04-daemon-readiness.mmd` edge `S --> E`) | EI19 |
 | Evidence before G3 | Outbox, power-loss and provenance tests in eDB `ci.yml` | EI09 |
 
 ```mermaid
@@ -118,9 +432,9 @@ sequenceDiagram
   participant A as eos-apid or workflow
   Note over D,A: Target only. No part of this sequence is implemented.
   D->>B: observation (identity, epoch, sequence, timestamp)
-  B->>E: deliver
-  E->>E: check freshness, duplicate, units (EC10, EC18)
-  E->>S: append event and outbox entry in one transaction
+  B->>E: deliver (flow F05)
+  E->>E: check schema, freshness, duplicate, units (EC10, EC18)
+  E->>S: append event and outbox entry in one transaction (flow F11)
   S-->>E: committed
   E->>A: publish local state
 ```
@@ -131,5 +445,6 @@ sequenceDiagram
 | --- | --- | --- |
 | `eos-eventd` adapter, event store, outbox, task store and provenance records do not exist | No such module under `src/edb/`; target table above | EI19 (adapter), EI09 (outbox, provenance) |
 | Identity and authorization are implemented in eDB, while ADR-207 clause 8 delegates identity to eSec in EoS profiles | [`src/edb/auth/users.py`](../../src/edb/auth/users.py), [`src/edb/auth/jwt_handler.py`](../../src/edb/auth/jwt_handler.py); ADR-207 | EI09 |
-| The eBot assistant calls an OpenAI-compatible model provider from inside eDB; ADR-207 clause 3 places model admission in eAI and text generation in eLLM, and the design does not say whether eBot stays in eDB | [`src/edb/ebot/llm_translator.py`](../../src/edb/ebot/llm_translator.py); ADR-207 clause 3 | [eDB#437](https://github.com/embeddedos-org/eDB/issues/437) |
-| Backup owner for the `eos-eventd` adapter is not named | EI19 acceptance criterion; open decision OD-7 | EI19 |
+| The design gives no zone or role to the HTTP service, container image, UI prototype and eBot assistant | Subsystems 3, 4, 8, 16; architecture.md eDB ownership row lists storage roles only | EI30, [eDB#437](https://github.com/embeddedos-org/eDB/issues/437) |
+| Backup owner for the `eos-eventd` adapter is not named | EI19 acceptance criterion; OD-7 | EI19 |
+| A database-manager UI exists in eDB (`src/*.tsx`, `browser/edb.html`) and, with different sources, as `@eoffice/edb` in eOffice; the design names no owner for it (the catalog's "Operator UX" cluster names gateway UI and eApps) | Subsections 8 and 9; eOffice `apps/edb/package.json` (`"name": "@eoffice/edb"`) at c5e985a; component-catalog.md row "Operator UX" | tracked in [eDB#437](https://github.com/embeddedos-org/eDB/issues/437) |
