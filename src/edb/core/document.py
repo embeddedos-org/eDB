@@ -252,6 +252,14 @@ class DocumentStore:
     def find(self, collection: str, filter_dict: dict[str, Any] | None = None,
              filter_fn: Callable[[dict], bool] | None = None,
              limit: int | None = None, offset: int | None = None) -> list[Document]:
+        """Return the documents of `collection` that match, in insertion order.
+
+        A `limit` of 0 returns an empty list, unlike the relational, graph and
+        audit stores, which refuse 0 (ValueError). `limit` and `offset` must not
+        be negative; None means no limit or no offset. Neither has an upper bound:
+        a value past SQLite's integer range is accepted here, where
+        KeyValueStore.list_keys() refuses it (ValueError).
+        """
         # Whole numbers only: a fractional offset never reaches 0 below, so it
         # would skip every document, and a fractional limit is never reached.
         for name, value in (("limit", limit), ("offset", offset)):
@@ -259,8 +267,10 @@ class DocumentStore:
                 raise TypeError(f"{name} must be an int or None, not {type(value).__name__}")
         # Slicing with a negative number counts from the end of the list, which
         # would silently return the wrong documents.
-        if (limit is not None and limit < 0) or (offset is not None and offset < 0):
-            raise ValueError("limit and offset must not be negative")
+        if limit is not None and limit < 0:
+            raise ValueError(f"limit must not be negative, not {limit}")
+        if offset is not None and offset < 0:
+            raise ValueError(f"offset must not be negative, not {offset}")
         # ORDER BY rowid is insertion order (insert() keeps the rowid on
         # re-insert), so a re-insert no longer moves a document to the end and
         # consecutive pages stay consistent across one.

@@ -331,6 +331,12 @@ class RelationalStore:
         offset: int | None = None,
         order_by: str | None = None,
     ) -> QueryResult:
+        """Return the rows of `table` that match `where`, in `order_by` order.
+
+        `limit` must be at least 1 when given: a limit of 0 raises ValueError, as
+        it does on the routes. `offset` must be at least 0. Both are at most
+        MAX_SQLITE_INT (edb.core.paging). None means no limit or no offset.
+        """
         # Checked here, not only by the routes (eDB#217): SQLite reads a negative
         # LIMIT as "no limit", ignores a negative OFFSET, and cannot bind a value
         # past its 64-bit range. None (the default) means no limit / no offset; a
