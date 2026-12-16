@@ -23,6 +23,13 @@ CREATE TABLE IF NOT EXISTS _fts_meta (
 _INDEX_NAME = re.compile(r"[A-Za-z0-9_]+")
 _FIELD_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
+
+def _quote_ident(name: str) -> str:
+    # Brackets, not double quotes: SQLite reads a missing "name" as a string
+    # literal and returns no error, which would hide a dropped column. _FIELD_NAME
+    # admits no "]", so the brackets always enclose the whole name.
+    return f"[{name}]"
+
 _T = TypeVar("_T")
 
 
@@ -124,7 +131,9 @@ class FullTextSearch:
                 f"Index '{name}' already exists with fields {json.loads(meta['fields'])}; "
                 "drop it first to change its fields"
             )
-        cols = ", ".join(fields)
+        # Quoted, so a field named like an SQL keyword ("from", "order") is a
+        # column name and not a syntax error (eDB#351).
+        cols = ", ".join(_quote_ident(f) for f in fields)
         self._e.execute(
             f"CREATE VIRTUAL TABLE IF NOT EXISTS {tbl} "
             f"USING fts5(doc_id UNINDEXED, {cols})"
@@ -202,7 +211,7 @@ class FullTextSearch:
         tbl = self._table(index)
         try:
             rows = self._e.execute(
-                f"SELECT doc_id, {', '.join(fields)}, rank FROM {tbl} "
+                f"SELECT doc_id, {', '.join(_quote_ident(f) for f in fields)}, rank FROM {tbl} "
                 f"WHERE {tbl} MATCH ? ORDER BY rank LIMIT ?",
                 (query, limit),
             ).fetchall()

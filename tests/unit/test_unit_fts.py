@@ -402,3 +402,13 @@ class TestInsideACallersTransaction:
             raise RuntimeError("abort")
         assert [r.doc_id for r in db.fts.search("articles", "kept")] == ["1"]
         assert not db.engine.conn.in_transaction
+
+
+def test_a_field_named_like_an_sql_keyword_is_searchable(db):
+    # eDB#351: "from", "order" and "group" are SQL keywords. They were put into
+    # the SELECT unquoted, so every search returned no results.
+    db.fts.create_index("mail", ["from", "order", "subject"])
+    db.fts.index_document("mail", "1", {"from": "alice", "order": "7", "subject": "hello"})
+    results = db.fts.search("mail", "hello")
+    assert [r.doc_id for r in results] == ["1"]
+    assert db.fts.search("mail", "alice") != []
