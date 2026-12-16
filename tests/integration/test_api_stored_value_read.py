@@ -184,6 +184,7 @@ def test_a_merge_update_that_returns_a_stored_value_outside_the_limits_is_an_err
     resp = app_client.put("/docs/bad_merge/d1", json={"data": {"x": 1}, "merge": True}, headers=h)
     assert resp.status_code == 500
     assert "nested more than 100 levels deep" in resp.json()["detail"]
+    assert "'d1'" in resp.json()["detail"]
 
 
 def test_an_ebot_result_with_a_stored_value_outside_the_limits_is_an_error(

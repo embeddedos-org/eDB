@@ -14,6 +14,7 @@ from edb.api.dependencies import (
 )
 from edb.api.validation import BodyPageLimit, BodyPageOffset, FiniteJSONObject
 from edb.auth.models import Permission
+from edb.core.document import Document
 from edb.core.json_limits import check_json_value
 
 router = APIRouter()
@@ -64,14 +65,15 @@ def insert_document(
     return cast(dict[str, Any], doc.model_dump(mode="json"))
 
 
-def _check_returnable(doc: Any) -> None:
+def _check_returnable(doc: Document) -> None:
     # Refused like a stored KV value that cannot be sent as JSON (eDB#241).
+    # Names the document so an operator knows which one to repair or delete.
     try:
         check_json_value(doc.data)
     except ValueError as e:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"stored value cannot be returned as JSON: {e}",
+            detail=f"stored value in document {doc.id!r} cannot be returned as JSON: {e}",
         ) from e
 
 
@@ -96,6 +98,9 @@ def find_documents(
             detail="stored value cannot be returned as JSON: nested too deep to read",
         ) from e
     # A stored document JSON cannot carry fails the whole find, as it fails GET (eDB#241).
+    # This walks each document once more than serialization needs. That is deliberate:
+    # the check runs before any output is built, so a refused value never reaches a
+    # partial response. Do not fold it into model_dump without a measured reason.
     for doc in docs:
         _check_returnable(doc)
     return cast(dict[str, Any], {
