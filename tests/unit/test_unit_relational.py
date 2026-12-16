@@ -653,10 +653,14 @@ class TestInsertManyIsOneTransaction:
         "failure",
         [sqlite3.OperationalError("simulated: cannot roll back"), RuntimeError("simulated: bug")],
     )
-    def test_a_failure_while_undoing_the_batch_does_not_hide_its_error(self, monkeypatch, failure):
+    def test_a_batch_whose_own_undo_fails_is_not_committed(self, tmp_path, monkeypatch, failure):
+        # The batch fails on a real UNIQUE violation after writing id 1, and the
+        # ROLLBACK TO SAVEPOINT that would undo it fails too. The savepoint used
+        # to be released anyway, which kept id 1, and the caller, which catches
+        # the error and commits, stored part of a failed batch (eDB#393).
         from edb.core.database import Database
 
-        db = Database(":memory:")
+        db = Database(str(tmp_path / "t.db"))
         db.sql.create_table(
             TableSchema("t", [ColumnDefinition("id", ColumnType.INTEGER, primary_key=True)])
         )
@@ -666,22 +670,64 @@ class TestInsertManyIsOneTransaction:
 
         def execute(self, sql, params=()):
             statements.append(sql.split(" insert_many_")[0])
-            if sql.startswith("ROLLBACK TO SAVEPOINT"):
+            if sql.startswith("ROLLBACK TO SAVEPOINT insert_many_"):
                 raise failure
             return real_execute(self, sql, params)
 
-        # The caller sees the IntegrityError that failed the batch, and its
-        # transaction is rolled back as usual.
+        # The block then ends normally, and transaction() says its transaction
+        # was rolled back inside it.
         with (
-            pytest.raises(sqlite3.IntegrityError),
+            pytest.raises(sqlite3.OperationalError, match="rolled back inside the block"),
             db.transaction(),
-            monkeypatch.context() as m,
         ):
-            m.setattr(StorageEngine, "execute", execute)
-            db.sql.insert_many("t", [{"id": 1}, {"id": 3}])
-        assert [r["id"] for r in db.sql.select("t").rows] == [3]
-        # The savepoint is still released after the failed rollback.
-        assert statements[-1] == "RELEASE SAVEPOINT"
+            db.sql.insert("t", {"id": 10})
+            monkeypatch.setattr(StorageEngine, "execute", execute)
+            # The caller gets the error that failed the batch, not the cleanup's.
+            with pytest.raises(sqlite3.IntegrityError):
+                db.sql.insert_many("t", [{"id": 1}, {"id": 3}])
+            monkeypatch.undo()
+
+        assert "ROLLBACK TO SAVEPOINT" in statements, "the savepoint undo was never attempted"
+        # Nothing of the batch was stored. The caller's whole transaction was
+        # rolled back, its own id 10 included, rather than commit a failed batch.
+        assert [r["id"] for r in db.sql.select("t", order_by="id").rows] == [3]
+        # The savepoint is not released after its undo failed: that kept the rows.
+        assert statements[-1] == "ROLLBACK TO SAVEPOINT"
+        assert not db.engine.conn.in_transaction
+        db.close()
+
+    def test_a_batch_whose_release_fails_is_not_committed(self, tmp_path, monkeypatch):
+        # Every row is written, then RELEASE SAVEPOINT fails, so insert_many()
+        # raises. The release used to be outside the try, so nothing undid the
+        # batch, and the caller, told it failed, committed it (eDB#393).
+        from edb.core.database import Database
+
+        db = Database(str(tmp_path / "t.db"))
+        db.sql.create_table(
+            TableSchema("t", [ColumnDefinition("id", ColumnType.INTEGER, primary_key=True)])
+        )
+        real_execute = StorageEngine.execute
+        seen = {"release": 0}
+
+        def execute(self, sql, params=()):
+            if sql.startswith("RELEASE SAVEPOINT insert_many_"):
+                seen["release"] += 1
+                if seen["release"] == 1:
+                    raise sqlite3.OperationalError("disk I/O error")
+            return real_execute(self, sql, params)
+
+        with db.transaction():
+            db.sql.insert("t", {"id": 1})
+            monkeypatch.setattr(StorageEngine, "execute", execute)
+            with pytest.raises(sqlite3.OperationalError, match="disk I/O error"):
+                db.sql.insert_many("t", [{"id": 2}, {"id": 3}])
+            monkeypatch.undo()
+            db.sql.insert("t", {"id": 4})
+
+        assert seen["release"] >= 1, "the failing RELEASE was never reached"
+        # The batch was undone; the caller's own writes on either side were kept.
+        assert [r["id"] for r in db.sql.select("t", order_by="id").rows] == [1, 4]
+        assert not db.engine.conn.in_transaction
         db.close()
 
     def test_an_empty_batch_does_not_wait_for_the_write_lock(self, tmp_path):

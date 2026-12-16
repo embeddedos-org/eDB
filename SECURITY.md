@@ -4,7 +4,7 @@
 
 | Version | Supported          |
 | ------- | ------------------ |
-| 0.1.x   | :white_check_mark: |
+| 3.0.x   | :white_check_mark: |
 
 ## Reporting a Vulnerability
 
@@ -13,7 +13,7 @@ If you discover a security vulnerability in eDB, please report it responsibly.
 ### How to Report
 
 1. **Do NOT open a public GitHub issue** for security vulnerabilities.
-2. Email the security team at: **security@edb-project.org**
+2. Report it through the channel in the [EmbeddedOS organisation security policy](https://github.com/embeddedos-org/.github/blob/master/SECURITY.md)
 3. Include the following in your report:
    - Description of the vulnerability
    - Steps to reproduce

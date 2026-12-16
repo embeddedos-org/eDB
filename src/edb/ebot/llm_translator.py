@@ -34,10 +34,16 @@ class LLMTranslator:
         api_key: str,
         model: str = "gpt-3.5-turbo",
         base_url: str | None = None,
+        timeout: float = 30.0,
+        max_retries: int = 1,
     ) -> None:
         self._api_key = api_key
         self._model = model
         self._base_url = base_url
+        # Each translation holds an API worker until the LLM answers; the
+        # client's own default waits up to 10 minutes, with 2 retries.
+        self._timeout = timeout
+        self._max_retries = max_retries
 
     def translate(self, text: str, context: dict[str, Any] | None = None) -> TranslationResult:
         try:
@@ -49,7 +55,11 @@ class LLMTranslator:
             )
 
         try:
-            client_kwargs: dict[str, Any] = {"api_key": self._api_key}
+            client_kwargs: dict[str, Any] = {
+                "api_key": self._api_key,
+                "timeout": self._timeout,
+                "max_retries": self._max_retries,
+            }
             if self._base_url:
                 client_kwargs["base_url"] = self._base_url
 
@@ -75,6 +85,12 @@ class LLMTranslator:
                 content = content.split("\n", 1)[-1].rsplit("```", 1)[0].strip()
 
             query = json.loads(content)
+            if not isinstance(query, dict):
+                logger.warning("LLM returned JSON that is not an object: %r", content[:200])
+                return TranslationResult(
+                    original_text=text,
+                    error=f"LLM did not return a JSON object (got {type(query).__name__})",
+                )
             return TranslationResult(
                 original_text=text,
                 translated_query=query,

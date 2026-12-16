@@ -11,12 +11,13 @@ from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from edb.auth.jwt_handler import JWTHandler
-from edb.auth.models import Permission
+from edb.auth.models import Permission, Role
 from edb.auth.rbac import RBACManager
 from edb.auth.token_blacklist import TokenBlacklist
 from edb.auth.users import UserManager
 from edb.config import EDBConfig
 from edb.core.database import Database
+from edb.core.schema_check import find_internal_reach
 from edb.security.audit import AuditLogger
 from edb.security.encryption import EncryptionManager
 from edb.security.input_validation import InputValidator
@@ -72,9 +73,154 @@ class AppState:
         except sqlite3.Error as e:
             logger.warning("Skipped removing expired revoked tokens at startup: %s", e)
         self.rbac = RBACManager()
-        self.audit = AuditLogger(self.database.engine, key=self.config.audit_key or None)
+        self.audit = AuditLogger(
+            self.database.engine,
+            key=self.config.audit_key or None,
+            enabled=self.config.audit_enabled,
+        )
+        if not self.config.audit_enabled:
+            logger.warning(
+                "Audit logging is disabled (EDB_AUDIT_ENABLED=false): no audit entries are written"
+            )
+        if self.config.create_admin:
+            self._create_admin()
         self.encryption = EncryptionManager(self.config.encryption_key)
         self.validator = InputValidator()
+        # Last, once every internal table exists: a view over _edb_audit_log
+        # cannot be prepared before AuditLogger creates the table, and would
+        # be missed.
+        self._warn_about_internal_reach()
+
+    def _create_admin(self) -> None:
+        """Create the admin EDB_CREATE_ADMIN asks for, if there is no active admin (eDB#383).
+
+        The same rule as `edb admin create`: with an active admin already in
+        the database nothing changes, so a restart neither adds a second admin
+        nor resets the password, and the credentials are not needed.
+
+        Raises:
+            RuntimeError: No active admin exists, and the credentials are
+                missing or weak, or the username belongs to another user (a
+                non-admin, or a deactivated admin), so none could be created.
+        """
+        if any(u.role == Role.ADMIN and u.is_active for u in self.user_manager.list_users()):
+            return
+        # Only now, when an admin is to be created: a missing or weak credential
+        # stops startup with the setting's name, rather than starting without
+        # the admin it was asked for.
+        try:
+            self.config.check_admin_settings()
+        except ValueError as e:
+            raise RuntimeError(str(e)) from None
+        username = self.config.admin_username
+        try:
+            created = self.user_manager.ensure_admin_exists(
+                username=username,
+                password=self.config.admin_password.get_secret_value(),
+            )
+        except ValueError as e:
+            # Two workers starting together both see no admin, and the second
+            # finds the username taken by the admin the first just created.
+            existing = self.user_manager.get_by_username(username)
+            if existing and existing.role == Role.ADMIN and existing.is_active:
+                return
+            raise RuntimeError(
+                f"EDB_CREATE_ADMIN: no active admin exists, and none could be created: {e}"
+            ) from None
+        if not created:
+            return
+        user = self.user_manager.get_by_username(username)
+        self.log_audit(
+            event_type="admin",
+            action="admin_created_at_startup",
+            user_id=user.id if user else None,
+            username=username,
+            details={"source": "EDB_CREATE_ADMIN"},
+        )
+
+    def log_audit(
+        self,
+        event_type: str,
+        action: str,
+        user_id: str | None = None,
+        username: str | None = None,
+        details: dict[str, Any] | None = None,
+        ip_address: str | None = None,
+    ) -> int:
+        """Write the audit entry for a change already committed; a database error is logged, not raised (eDB#367).
+
+        A route writes its entry after its change is committed, so an entry
+        that cannot be written (the database locked past the busy timeout, or
+        full) must not turn the finished change into a 500, which a client
+        would retry, making the change twice. The failure is logged at ERROR
+        with the event type and action (not the user: no personal data in the
+        application log), and the request goes on. Any other error is a bug,
+        and is raised.
+
+        Only for a committed change. An event that changes no data (a login,
+        a refusal) is written with ``self.audit.log()``, so a failed write is
+        an error rather than a missing security record.
+
+        Args:
+            event_type, action, user_id, username, details, ip_address: As for
+                AuditLogger.log().
+
+        Returns:
+            The new entry's id, or 0 if nothing was written (logging disabled,
+            or the write failed).
+
+        Example::
+
+            state = AppState(EDBConfig(db_path=":memory:"))
+            state.log_audit(event_type="query", action="kv_set", user_id="u1")  # 1
+        """
+        try:
+            return self.audit.log(
+                event_type=event_type,
+                action=action,
+                user_id=user_id,
+                username=username,
+                details=details,
+                ip_address=ip_address,
+            )
+        except sqlite3.Error:
+            logger.error(
+                "Audit entry not written for a committed change (event_type=%r, action=%r)",
+                event_type,
+                action,
+                exc_info=True,
+            )
+            return 0
+
+    def _warn_about_internal_reach(self) -> None:
+        """Log each view and trigger that reaches eDB's internal tables (eDB#334).
+
+        Report only: the API still starts. POST /sql/execute refuses to create
+        such objects (eDB#328), so these were made another way.
+        """
+        try:
+            found = find_internal_reach(self.database.engine.conn)
+        except sqlite3.Error as e:
+            logger.warning("Could not check views and triggers at startup: %s", e)
+            return
+        for item in found:
+            if item.unchecked is not None:
+                logger.warning(
+                    "The %s %r could not be checked for reaching eDB's internal tables (%r); "
+                    "run `edb check`",
+                    item.kind,
+                    item.name,
+                    item.unchecked,
+                )
+                continue
+            logger.warning(
+                "The %s %r reaches eDB's internal tables (%s); run `edb check` and drop it "
+                "unless it was created on purpose",
+                item.kind,
+                item.name,
+                # repr(), so a crafted name cannot forge a log line.
+                ", ".join(repr(table) for table in item.tables),
+            )
 
 
 def get_app_state(request: Request) -> AppState:

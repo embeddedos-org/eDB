@@ -253,9 +253,30 @@ Natural language query.
   "translated_query": {"type": "sql", "action": "select", "table": "users"},
   "confidence": 0.7,
   "explanation": "SELECT all from 'users'",
-  "result": {"success": true, "data": [...], "row_count": 5}
+  "result": {"success": true, "query_type": "sql", "data": [...], "error": null,
+             "row_count": 100,
+             "metadata": {"columns": ["id", "name"], "limit": 100, "offset": 0, "truncated": true}}
 }
 ```
+
+With `"execute": false` the response stops after `explanation`: the query is translated and checked, not run.
+
+**One page at most:** a SQL `select`, a document `find` and a `list keys` return at most 100 results. `metadata` describes the page: `limit` (100), `offset` (0), and `truncated`, which is `true` when more matches exist; `row_count` is the number returned. eBot's translator sets no `limit` or `offset`, so this route only returns the first page. To read the rest, use the store's own routes, which take `limit` and `offset`: `GET /sql/tables/{table_name}` or `POST /sql/tables/{table_name}/select`, `POST /docs/{collection}/find`, and `GET /kv/keys`. These are offset pages over live data: a row, document or key written, deleted or expired between two requests shifts the later pages, so one can be repeated or missed.
+
+**Status codes:** check the status code, and `result.success` when the body has a `result` (a request with `"execute": false`, or one refused before it ran, has none).
+
+| Status | When | Body |
+|---|---|---|
+| 200 | Translated and, if `execute` is true, the query ran | as above |
+| 200 | The text could not be translated, or the query uses something the caller may not (an internal `_` table, raw SQL other than "list tables", an action the role lacks) | `{"success": false, "original_text": ..., "error": ...}`; nothing ran |
+| 400 | The query engine refused or failed the query (for example `no such table: nosuch`) | as above, with `result.success: false` and `result.error`. The top-level `success` stays `true`: the text was translated |
+| 400 | The text looks like a prompt injection or SQL injection | `{"detail": {"message": "Query rejected", "warnings": [...]}}`, for example `"Potential SQL injection in natural language query"` |
+| 422 | The request body is invalid | FastAPI's validation error, `{"detail": [...]}` |
+| 422 | The query parser refused the translated query | the top-level fields as above, with `"result": {"success": false, "error": ...}` and nothing else in `result` |
+| 401 | No token or a bad token | `{"detail": "Missing authentication token"}`, or another `detail` message |
+| 403 | The role lacks the `ebot:query` permission (all three built-in roles have it) | `{"detail": ...}` |
+
+An error outside the query engine is a 500; the query engine reports its own errors as the 400 above.
 
 **Document find:** `find <collection> where <key>=<value>`
 
@@ -264,12 +285,13 @@ Natural language query.
 ```
 
 The filter value is built from the query text, then compared to the stored
-value with Python `==`:
+value as JSON values:
 
 | Query text | Filter value | Matches |
 |---|---|---|
 | `threshold=42` | `42` (number) | a stored `42` |
 | `value=3.14`, `value=1e5` | number | the stored number |
+| `active=true`, `active=false` | `true` / `false` (boolean) | a stored `true` / `false`, not `1` / `0` |
 | `name=alice` | `"alice"` (string) | a stored `"alice"` |
 | `id="25"`, `id='25'` | `"25"` (string) | a stored `"25"`, not `25` |
 
@@ -277,14 +299,14 @@ Text is read as a number only when it is exactly a JSON number. Forms that
 Python would accept but no stored document can contain are left as strings:
 `1_000`, `01`, `+25`, `0x10`, `nan`, `inf`, and `1e400` (which overflows). A
 digit run longer than CPython's integer parsing limit (4300 digits) also stays
-a string. Quote a value to keep it a string when it would otherwise read as a
-number.
+a string. Text is read as a boolean only when it is exactly `true` or `false`,
+in lowercase. Quote a value to keep it a string when it would otherwise read as
+a number or a boolean: `active="true"` matches the string `"true"`.
 
-Because the comparison is Python equality rather than a JSON type match, a
-numeric filter matches any numerically equal stored number: `value=3.0` also
-matches a stored `3`. Python equates `True` with `1` and `False` with `0`, so
-`flag=1` also matches a stored `true` (see issue #340). Quoted strings are never
-equal to numbers, so `id="25"` and `id=25` stay distinct.
+A numeric filter matches any numerically equal stored number: `value=3.0` also
+matches a stored `3`, as JSON has one number type. A boolean matches only a
+boolean, so `flag=1` does not match a stored `true` (#340). Quoted strings are
+never equal to numbers, so `id="25"` and `id=25` stay distinct.
 
 ---
 

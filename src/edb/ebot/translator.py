@@ -11,6 +11,7 @@ import sys
 from bisect import bisect_right
 from typing import Any
 
+from edb.ebot.llm_translator import LLMTranslator
 from edb.ebot.models import TranslationResult
 
 # The only raw SQL eBot ever emits ("list tables"). Internal "_" and "sqlite_"
@@ -54,6 +55,34 @@ _WS_RUN = re.compile(r"\s+")
 _WORD_RUN = re.compile(r"\w+")
 _NON_SPACE_RUN = re.compile(r"\S+")
 _INSERT_KEYWORDS = ("into", "to", "in")
+
+# Words people put between the verb and the name: "show me all users", "list
+# the orders", "count all users". Skipped, so the name is the first other word
+# (eDB#384). A table or collection with one of these names cannot be named
+# this way; the query format (Chapter 8 of the book) still reaches it.
+_FILLER_WORDS = frozenset({"me", "the", "all", "every", "my", "from", "of"})
+_SELECT_VERB = re.compile(r"(?:show|list|get|display|find)\s+", re.IGNORECASE)
+_COUNT_VERB = re.compile(r"(?:count|how\s+many)\s+", re.IGNORECASE)
+
+
+def _name_after_fillers(text: str, pos: int) -> str | None:
+    """Return the first word at or after *pos* that is not a filler word.
+
+    One pass, left to right: each word is matched once and then either skipped
+    or returned, so the scan is linear (CodeQL py/polynomial-redos, eDB#332).
+    Stops at the first character that is neither a word nor a space, so a name
+    is only taken from the words right after the verb.
+    """
+    while True:
+        word = _WORD_RUN.match(text, pos)
+        if word is None:
+            return None
+        if word.group(0).lower() not in _FILLER_WORDS:
+            return word.group(0)
+        gap = _WS_RUN.match(text, word.end())
+        if gap is None:
+            return None
+        pos = gap.end()
 
 
 def _insert_table(text: str, pos: int) -> str | None:
@@ -148,6 +177,39 @@ def _skip_spaces(text: str, pos: int) -> int:
     return run.end() if run is not None else pos
 
 
+class _CutShortValueError(ValueError):
+    """An unquoted insert value stopped at a quote inside it (eDB#341).
+
+    ``name='Ada''s book'`` or ``name=Ada's book`` used to store just ``Ada``
+    and drop the rest without a word. There is no escape for a quote inside a
+    value wrapped in the same quote; the other quote works
+    (``name="Ada's book"``), so the insert is refused with that advice instead
+    of storing a shortened value.
+    """
+
+    def __init__(self, key: str, quote: str) -> None:
+        other = '"' if quote == "'" else "'"
+        super().__init__(
+            f"The value of '{key}' has a {quote} inside it, which would cut it short, "
+            f"so nothing was inserted. Wrap the value in {other} instead, "
+            f"for example {key}={other}...{quote}...{other}"
+        )
+
+
+def _quote_before_next_pair(text: str, pos: int, quote: str, last_quote: dict[str, int]) -> bool:
+    """Does *quote* appear at or after *pos*, before the next ``=``?
+
+    Only the text up to the next ``=`` is searched, and the walk in
+    _parse_simple_data() goes on to read that text anyway, so the search adds
+    no more than a constant factor and the parse stays linear. With no ``=``
+    left, the last position of the quote, found once, answers it.
+    """
+    equals = text.find("=", pos)
+    if equals == -1:
+        return last_quote[quote] >= pos
+    return text.find(quote, pos, equals) != -1
+
+
 def _read_value(text: str, pos: int) -> tuple[str | None, int]:
     """Read one insert value at *pos*; return it and the offset after it.
 
@@ -183,10 +245,11 @@ _JSON_NUMBER = re.compile(r"-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?
 def _coerce_numeric(value: str) -> int | float | str:
     """Interpret *value* as a JSON number, or return it unchanged.
 
-    Document filter comparisons are ``==``-based, so a stored ``25`` (int) does
-    not match a filter value of ``"25"`` (str). Text that is exactly a JSON
-    number is therefore returned as its Python numeric type so that the filter
-    matches; anything else is left as the string it came in as.
+    Document filters compare JSON values (numbers as numbers, eDB#340), so a
+    stored ``25`` (int) does not match a filter value of ``"25"`` (str). Text
+    that is exactly a JSON number is therefore returned as its Python numeric
+    type so that the filter matches; anything else is left as the string it
+    came in as.
     """
     if not _JSON_NUMBER.fullmatch(value):
         return value
@@ -206,6 +269,22 @@ def _coerce_numeric(value: str) -> int | float | str:
     # and could not have been stored, so no filter value should become one.
     # NaN cannot arise here: the grammar above has no spelling for it.
     return value if math.isinf(f) else f
+
+
+def _coerce_literal(value: str) -> bool | int | float | str:
+    """Interpret *value* as a JSON boolean or number, or return it unchanged.
+
+    Exactly ``true`` or ``false``, as JSON spells them, is the boolean: a
+    document filter matches a stored boolean only with a boolean (eDB#340), and
+    the query text has no other way to write one. Anything else goes through
+    _coerce_numeric(). A quoted value is never coerced (see the caller), so
+    ``where flag="true"`` still matches the string.
+    """
+    if value == "true":
+        return True
+    if value == "false":
+        return False
+    return _coerce_numeric(value)
 
 
 def _extract_value(raw: str) -> str | None:
@@ -255,8 +334,30 @@ class NLQueryTranslator:
     """Translates natural language queries into eDB query DSL."""
 
     def __init__(self, provider: str = "rule_based", **kwargs: Any) -> None:
+        """Pick the translator.
+
+        Args:
+            provider: ``"rule_based"`` (the patterns below) or ``"openai"``,
+                which hands each query to :class:`LLMTranslator` (eDB#382).
+            **kwargs: For ``"openai"``, LLMTranslator's arguments:
+                ``api_key``, and optionally ``model``, ``base_url``,
+                ``timeout`` and ``max_retries``.
+
+        Returns:
+            None. The LLM client is created per query, so building the
+            translator makes no network call.
+
+        Example::
+
+            NLQueryTranslator().translate("count orders").translated_query
+            # {'type': 'document', 'action': 'count', 'collection': 'orders'}
+
+            # Needs the ebot extra and a key; each translate() asks the LLM.
+            NLQueryTranslator(provider="openai", api_key="sk-...", model="gpt-4o-mini")
+        """
         self._provider = provider
         self._kwargs = kwargs
+        self._llm = LLMTranslator(**kwargs) if provider == "openai" else None
 
     def translate(self, text: str, context: dict[str, Any] | None = None) -> TranslationResult:
         """Translate a natural language query to eDB query DSL."""
@@ -266,6 +367,8 @@ class NLQueryTranslator:
 
         if self._provider == "rule_based":
             return self._rule_based_translate(text, context)
+        elif self._llm is not None:
+            return self._llm.translate(text, context)
         else:
             return TranslationResult(
                 original_text=text,
@@ -329,7 +432,7 @@ class NLQueryTranslator:
                 # An explicitly quoted value is text the user asked for by name,
                 # so it is never coerced: `where id="25"` has to keep matching a
                 # stored "25" string, which is the only way to query one at all.
-                filter_value = value if quoted else _coerce_numeric(value)
+                filter_value = value if quoted else _coerce_literal(value)
                 return TranslationResult(
                     original_text=text,
                     translated_query={
@@ -363,13 +466,9 @@ class NLQueryTranslator:
                 )
 
         # "show all/list <table>" → SELECT
-        match = re.match(
-            r"(?:show|list|get|display|find)\s+(?:all\s+)?(?:from\s+)?(\w+)",
-            text,
-            re.IGNORECASE,
-        )
-        if match:
-            table = match.group(1)
+        verb = _SELECT_VERB.match(text)
+        table = _name_after_fillers(text, verb.end()) if verb else None
+        if table is not None:
             return TranslationResult(
                 original_text=text,
                 translated_query={
@@ -382,9 +481,23 @@ class NLQueryTranslator:
             )
 
         # "count <collection/table>" → COUNT
-        match = re.match(r"(?:count|how many)\s+(\w+)", text, re.IGNORECASE)
-        if match:
-            target = match.group(1)
+        verb = _COUNT_VERB.match(text)
+        target = _name_after_fillers(text, verb.end()) if verb else None
+        if target is not None:
+            # A SQL table is counted as a table: counting a document
+            # collection of that name answered 0 (eDB#384). The caller passes
+            # the table names as context["tables"]; without them, a document
+            # collection is counted, as before. SQLite table names ignore case,
+            # so "Users" is the table "users", named as the table spells it.
+            tables = {name.lower(): name for name in (context or {}).get("tables", ())}
+            table = tables.get(target.lower())
+            if table is not None:
+                return TranslationResult(
+                    original_text=text,
+                    translated_query={"type": "sql", "action": "count", "table": table},
+                    confidence=0.6,
+                    explanation=f"Count rows in table '{table}'",
+                )
             return TranslationResult(
                 original_text=text,
                 translated_query={
@@ -425,7 +538,10 @@ class NLQueryTranslator:
                     continue
                 # The regex committed to this first split, so an unparseable
                 # data string falls through to the next rule, as it did before.
-                data = self._parse_simple_data(data_str)
+                try:
+                    data = self._parse_simple_data(data_str)
+                except _CutShortValueError as e:
+                    return TranslationResult(original_text=text, error=str(e))
                 if data:
                     return TranslationResult(
                         original_text=text,
@@ -476,7 +592,10 @@ class NLQueryTranslator:
 
         A value wrapped in matching quotes is taken whole, so
         ``name='Ada Lovelace'`` keeps its space and ``note="a, b"`` its comma.
-        An unquoted value ends at the first space, comma or quote.
+        An unquoted value ends at the first space, comma or quote. If a quote
+        ends it with more of the value straight after (``name='Ada''s book'``,
+        ``name=Ada's``), _CutShortValueError is raised instead of keeping the
+        part before the quote and dropping the rest (eDB#341).
 
         Walked by hand rather than with one ``finditer`` pattern. ``(\w+)\s*=``
         has to re-try a whole run of word characters once per starting offset
@@ -488,6 +607,9 @@ class NLQueryTranslator:
         data: dict[str, str] = {}
         pos = 0
         size = len(data_str)
+        # Where each quote last appears, found once, for a value with no "="
+        # after it (see below).
+        last_quote = {"'": data_str.rfind("'"), '"': data_str.rfind('"')}
         while pos < size:
             key = _WORD_RUN.match(data_str, pos)
             if key is None:
@@ -498,10 +620,32 @@ class NLQueryTranslator:
                 # Not a pair: step over the whole word, never back into it.
                 pos = key.end()
                 continue
-            value, after_value = _read_value(data_str, _skip_spaces(data_str, after_key + 1))
+            value_start = _skip_spaces(data_str, after_key + 1)
+            value, after_value = _read_value(data_str, value_start)
             if value is None:
                 pos = key.end()
                 continue
+            # A quoted value always ends where a value may end; an unquoted
+            # one that does not was stopped by a quote mid-value. The run stops
+            # only at a space, comma or quote, and takes one quote after it, so
+            # the character before after_value is that quote.
+            if not _ends_value(data_str, after_value):
+                raise _CutShortValueError(key.group(0), data_str[after_value - 1])
+            # A value that opens a quote it does not close, stops at a space,
+            # and has that quote again before the next pair was meant to run
+            # on to it: title="The ""Best"" one" stored just "The". A quote
+            # after the next "=" belongs to a later pair, so a='x b='y' still
+            # reads two pairs, and stopping at a comma or the end is left
+            # alone: name='Ada, city='Paris' reads two pairs too.
+            opened = data_str[value_start] if value_start < size else ""
+            if (
+                opened in ("'", '"')
+                and data_str[after_value - 1] != opened
+                and after_value < size
+                and data_str[after_value].isspace()
+                and _quote_before_next_pair(data_str, after_value, opened, last_quote)
+            ):
+                raise _CutShortValueError(key.group(0), opened)
             data[key.group(0)] = value
             pos = after_value
         return data or None

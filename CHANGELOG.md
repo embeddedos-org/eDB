@@ -4,6 +4,31 @@
 
 ### Added
 
+- `EDB_CREATE_ADMIN` creates an admin at startup, from the new `EDB_ADMIN_USERNAME` and
+  `EDB_ADMIN_PASSWORD` settings (#383). It was accepted and read by nothing, and there was no
+  setting for the admin's credentials, so `edb admin create` was the only way to get the first
+  admin. With `EDB_CREATE_ADMIN=true`, the API creates that admin when the database has no active
+  admin, as `edb admin create` does, and writes an `admin_created_at_startup` audit entry; with an
+  active admin already there nothing changes, so a restart neither adds an admin nor resets the
+  password, and the two settings are not needed. When an admin is to be created, a missing username
+  or password, a weak password, or a username that belongs to another user stops startup with an
+  error that names the setting. Spaces around the username are removed. The password is a secret
+  setting: it is masked in the config's `repr()`, and a settings error no longer quotes the values
+  it was given. Off by default. A deployment that sets `EDB_CREATE_ADMIN=true` without the two new
+  settings, which did nothing before, keeps starting while its database has an active admin; with
+  none, it now fails to start: set them, or remove `EDB_CREATE_ADMIN`. `.env.example` set it to
+  `true`, and now sets it to `false`, with the two new settings commented out.
+- `edb check` and a startup warning for views and triggers that reach eDB's internal tables (#334).
+  `POST /sql/execute` refuses to create them (#328), but one made another way (the `edb shell`, an
+  earlier release, any SQLite tool) stays in the file: a view over `_edb_users` shows password hashes
+  to anyone who may read it, and a trigger runs on every write to its table, through any route.
+  `edb check --db PATH` lists each one with the internal tables it reaches and exits 1 if there is
+  any (0 if not, 2 if the file cannot be checked); it opens the database read-only. The API logs a
+  warning for each one at startup and still starts. Nothing is dropped or refused. An object SQLite
+  cannot prepare is reported too, not skipped: one over an internal table that does not exist yet
+  (a file eDB has not initialised) is reported as reaching it, and any other as unchecked. They are found by
+  preparing, never running, a statement through each one under a SQLite authorizer, so quoted names
+  and views over views are found too.
 - `AuditLogger.checkpoint()` and `verify_checkpoint()`, and a `checkpoint` (`last_id`, `head`) in the
   `GET /admin/audit/verify` response. Recorded outside the database and passed back as
   `?last_id=...&head=...`, it shows whether entries up to it were deleted, which `verify_chain()` alone
@@ -48,15 +73,152 @@
   ordinary character of an unquoted value, as it was, and no longer swallows the pairs after it:
   `add name='Ada, city='Paris' into users` inserts both fields instead of dropping `city`. An unquoted
   value still ends at the first space, comma or quote. A quoted value has no escape for its own quote;
-  `name='Ada''s book'` still reads `Ada` (#341).
+  since #341 a value that one would cut short, such as `name='Ada''s book'`, is refused.
+- Processes that open a new database file at the same moment no longer fail with
+  `database is locked` (#405). The first switch of a new file to WAL mode needs the file to
+  itself, and SQLite does not wait for the busy timeout there, so with `uvicorn --workers N` on a
+  first start, or the API and an `edb` command started together, every process but the first could
+  fail at once: 71 to 80 of 120 processes in the issue's reproduction. `StorageEngine` now waits
+  for that switch as it waits for any other lock, retrying for up to the 5-second busy timeout;
+  once another connection has switched the file, the retry succeeds at once. A database that is
+  already in WAL mode is not affected.
+- `RelationalStore.insert_many()` inside a caller's transaction no longer lets a failed batch be
+  committed (#393). If undoing the batch failed, its savepoint was released anyway, which kept the
+  rows written before the failure; and if every row was written but releasing the savepoint failed,
+  nothing undid the batch. Either way `insert_many()` raised, and a caller that caught the error and
+  committed stored the batch. A failed release is now undone like any other failure, and if the undo
+  itself fails, the caller's whole transaction is rolled back, its earlier writes included, as
+  `DocumentStore.insert_many()` does since #362. The caller still gets the error that failed the batch:
+  `Database.transaction()` replaced it with "no such savepoint" once the transaction had been rolled
+  back inside its block, for documents too. Now an error on its way out is re-raised unchanged, and
+  a block that ends normally after such a rollback raises an `OperationalError` that says so; a write
+  made after the rollback was outside any transaction and was saved, as before.
+- Stored text that is not valid UTF-8 is raised as damage in the database, not reported as a bad
+  query, and its error no longer quotes the stored text (#406). `sqlite3` raised
+  `OperationalError`, the error a bad query gives, so `QueryPlanner.execute()` returned it as
+  `success: false` and `POST /ebot/query` answered 400 with the row's text in the body.
+  `StorageEngine` now decodes stored text itself and raises `StoredTextError`, an
+  `sqlite3.DataError`, whose message leaves the text out; the planner raises it as it raises stored
+  data that is not JSON, so `POST /ebot/query` answers 500. So do the `/sql` routes, which
+  answered 400 with the text in the body as well. A client that branches on 400 for these
+  requests now gets 500 for this damage; a bad request is still 400.
+- An eBot insert value that a quote would cut short is refused instead of stored short (#341).
+  `insert name='Ada''s book' into books`, `name='Ada\'s book'`, `name=Ada's` and
+  `title="The ""Best"" one"` each stored only the text before the inner quote (`Ada`, `The`) and
+  dropped the rest without an error. They now insert nothing and answer with an error that names
+  the field and says to wrap the value in the other quote (`name="Ada's book"`), which already
+  worked. There is no escape syntax. A quote that is not closed before a comma, at the end or before
+  the next pair reads as before (`name='Ada, city='Paris'` and `a='x b='y'` are still two pairs).
+- `Database.transaction()` on a `":memory:"` database no longer commits work that a failed
+  rollback left behind (#394). When a rollback fails, the engine discards the connection, which
+  undoes the work, and `transaction()` refuses to commit on a replaced connection. The last
+  connection to a `":memory:"` database is kept instead, since closing it would free the database,
+  so a block that caught the error and ended normally committed it, including a batch that had
+  been reported as failed. Such a connection is now marked while it is still in that transaction
+  (`StorageEngine.kept_after_failed_rollback()`), and `transaction()` raises
+  `sqlite3.OperationalError` and rolls the block back instead of committing it.
+- Audit entries written by several processes at once keep one chain (#399). `AuditLogger.log()`
+  read the newest entry's hash and inserted the next entry under a thread lock, which does not
+  reach other processes, so two workers (`uvicorn --workers N`, or an `edb` command beside the API)
+  could chain two entries to the same predecessor, and `verify_chain()` then reported the log as
+  tampered. `log()` now takes SQLite's write lock (`BEGIN IMMEDIATE`) before reading the hash and
+  commits after the insert, so a second writer waits, up to the busy timeout, and chains to the
+  first one's entry. Inside a caller's transaction the entry is still written in that transaction
+  and committed by the caller. A log already broken this way still fails `verify_chain()`.
+- `FullTextSearch.search()` no longer returns no results for every error (#413). It caught any
+  exception around its `MATCH` query and returned `[]`, the same as a search that matched nothing,
+  so a malformed query, a failing or locked database, or a bug all looked like "no matches". A query
+  FTS5 refuses (an unclosed quote, a bare `AND`, a column the index does not have, an empty query)
+  now raises `FTSQueryError`, a `ValueError`, naming the index, the query and SQLite's reason. An
+  index whose table was dropped or altered outside eDB raises SQLite's own error, as does any other
+  failure. This is a breaking change for text passed straight in: `it's`, `hello-world` or `C++` is
+  FTS5 syntax and now raises where it returned `[]`. `edb.core.fts.quote_query(text)` makes any text
+  a literal phrase, so `search(index, quote_query(user_text))` finds what the user typed. A search
+  on an index that does not exist still returns `[]`.
 - `POST /ebot/query` no longer takes quadratic time over insert data. Reading `key=value` pairs
   re-tried a run of word characters from every offset when no `=` followed it, so a 16,000-character
   insert took 1.7s of CPU and a longer one proportionally more (CodeQL `py/polynomial-redos`). The
   pairs are now read in a single pass: the same input takes 0.6ms.
+- `DocumentStore.find()` and `count()` no longer match JSON `true` with `1` or `false` with `0`
+  (#340). Filter values were compared with Python's `==`, where `True == 1`, also inside lists and
+  objects, so `{"enabled": 1}` returned documents storing `true` and `{"enabled": true}` returned
+  documents storing `1`. A boolean now matches only a boolean; numbers still match as numbers (`1`
+  matches `1.0`). This is a behaviour change: a caller that relied on `1` matching a stored `true`
+  must filter for `true`. It applies to `POST /docs/{collection}/find`, the query planner and eBot,
+  which all filter through `find()`. eBot's `find ... where flag = 1` no longer finds stored `true`
+  values; `where flag = true` (or `false`), unquoted and in lowercase, now filters for the boolean,
+  so it no longer matches a stored string `"true"` or `"false"`: quote the value (`where flag =
+  "true"`) to match the string.
+- `EDB_EBOT_PROVIDER=openai` now makes eBot translate with the LLM (`LLMTranslator`, with the `ebot`
+  extra), using `EDB_EBOT_OPENAI_API_KEY` and `EDB_EBOT_OPENAI_MODEL`. Before, nothing built the LLM
+  translator, the two settings were never read, and every `POST /ebot/query` answered "Provider
+  'openai' not available". The LLM's query goes through the same checks as a rule-based one
+  (permissions, no internal tables, no raw SQL but the table list) before it runs. A query with no
+  `action`, an empty one or one that is not a string is refused as an invalid action (a non-string
+  made that check raise a 500, and a missing one was reported as a permission error), and so is an
+  LLM answer that is not a JSON object. Each LLM call waits at most 30 seconds, with one retry (`LLMTranslator`'s
+  `timeout` and `max_retries`); the client's default was 10 minutes. Startup now refuses an
+  `EDB_EBOT_PROVIDER` other than `rule_based` or `openai`, and `openai` without a non-blank
+  `EDB_EBOT_OPENAI_API_KEY`, with an empty `EDB_EBOT_OPENAI_MODEL`, or without the `openai`
+  package, instead of failing each request. Such a setting now stops the whole service from
+  starting, not only eBot; with `EDB_EBOT_ENABLED=false` the openai settings are not checked.
+  (eDB#382)
+- `GET /kv/{key}` and `GET /docs/{collection}/{doc_id}` no longer answer a stored value that JSON
+  cannot carry (#241). A value stored outside the API with a NaN or Infinity answered `200` with
+  `"value": null`, a different value with no sign of it. Now it answers `500` with `stored value
+  cannot be returned as JSON` and the reason. A value nested more than 100 levels is refused the
+  same way, so a value of 101 to about 300 levels that the API served as `200` is now a `500` (a
+  deliberate tightening: the API cannot store such a value). A value too deep to parse at all
+  answers `500` with `nested too deep to read`. Values within the limits are unchanged, and the
+  Python API still returns what is stored. Lists and find pages are not changed yet.
+- Two `PUT /admin/users/{user_id}/activate` requests for the same user at the same time no longer
+  revoke a login made in between (#375). Each read the user, revoked its tokens and reactivated it as
+  separate steps, so both could see the user inactive; the second then revoked the tokens of a login
+  made after the first had reactivated the user, and answered `User is already active`. The
+  revocation and the reactivation are now one transaction that takes the write lock and checks the
+  user again, so the second request waits for the first, up to the 5 s busy timeout, and then finds
+  the user active and revokes nothing; a request that changes nothing (no such user, or already
+  active) is answered without the lock. If SQLite rolls the transaction back while the tokens are
+  revoked (a full disk, an I/O error), the user is not reactivated.
+- `UserManager.ensure_admin_exists()` creates one first admin when several processes call it at
+  once (#401). It checked for an active admin, then inserted one, with no lock between the two
+  steps, so two `edb admin create` runs at once with different usernames could each see no admin
+  and each create one. It now takes SQLite's write lock (`BEGIN IMMEDIATE`) before checking again
+  and commits after the insert, so a second caller waits, up to the busy timeout, and then finds the
+  first one's admin. When an admin already exists it answers without taking the lock. Inside a
+  caller's transaction the admin is written in that transaction and committed by the caller.
+- A change made through the API is answered as made even if its audit entry cannot be written
+  (#367). Each route commits its change and then writes the entry; a failed write (the database
+  locked past the busy timeout, or full) turned the finished change into a 500, or a 400 for
+  `POST /sql/execute`, so a client that retried made the change twice. The routes that change data
+  now write through `AppState.log_audit()`, which logs a database error at ERROR with the entry's
+  event type and action (not the user) and answers as the change did; the change then has no audit
+  entry. Any other error still raises. A login or a refusal changes no data, so a failed audit write
+  there is still an error.
+- Two password changes made at once with the same current password no longer both succeed (#403).
+  `UserManager.change_password()` verified the current password, hashed the new one, then wrote it
+  with an unconditional `UPDATE`, so a second change that had verified the same password in the
+  meantime overwrote the first, both reported success, and the last write chose the password. The
+  write now applies only over the hash that was verified: a change overtaken by another one writes
+  nothing and returns `False`, and `POST /auth/password` answers it with 400, "Wrong current
+  password". If the other change set the same password again, the password given is still
+  current, so the change goes ahead.
 - `KeyValueStore.set_many()` and `get_many()` now work inside `Database.transaction()` or a caller's
   `BEGIN`. They opened their own transaction with `BEGIN`, which raised `cannot start a transaction
   within a transaction` there and rolled back the caller's whole transaction. They now use a savepoint,
   which nests; outside a transaction they still commit on their own.
+- `EDB_EBOT_ENABLED=false` turns eBot off (part of #383). The setting was read by nothing, so
+  `POST /ebot/query` was always served. With it false, the API leaves out the eBot routes: the route
+  answers 404 and is not in the OpenAPI schema. eBot stays on by default.
+- eBot reads the name after filler words, and counts a SQL table as a table (#384). The translator
+  took the first word after the verb as the name, so "Show me all users" queried a table called `me`,
+  "list the users" one called `the`, and "count all users" counted a collection called `all`; words
+  such as `me`, `the`, `all`, `every` and `my` are now skipped. `count <name>` and `how many <name>`
+  always counted a document collection, so "how many users" answered 0 for a SQL table of users; when
+  the name is a SQL table, `POST /ebot/query` now counts its rows. For this, the query engine gains a
+  SQL `count` action (`{"type": "sql", "action": "count", "table": ..., "where": ...}`, answering
+  `{"count": n}` like a document count) and `RelationalStore.count(table, where=None)`. Text that is
+  only filler words ("show all") is no longer read as a table name.
 - `KeyValueStore.get_many()` raises instead of returning when it cannot undo its own expired-key
   cleanup. Deleting an expired key can abort the whole transaction -- a trigger running
   `RAISE(ROLLBACK, ...)` does -- which destroys the savepoint, so the caller's transaction ends and
@@ -64,6 +226,12 @@
   autocommit outside the transaction the caller thought it still held. The cleanup is still
   best-effort when it can be undone cleanly: the expired rows simply stay until a later `get()` or
   `prune_expired()`.
+- `EDB_AUDIT_ENABLED` and `EDB_API_RELOAD` take effect (part of #383). Both were accepted and read by
+  nothing: `EDB_AUDIT_ENABLED=false` still wrote every audit entry, and `EDB_API_RELOAD=true` did not
+  turn reload on. With `EDB_AUDIT_ENABLED=false`, `AuditLogger.log()` now writes nothing and returns
+  0 (`AuditLogger(..., enabled=False)`), and the API logs a warning at startup; the entries already
+  stored can still be read and verified. Auditing stays on by default. `edb serve` reloads with
+  `--reload` or with `EDB_API_RELOAD=true`. `EDB_CREATE_ADMIN` still has no effect (#383).
 - `DocumentStore.update()` reads and writes the document in one transaction, so two updates of the
   same document at the same time no longer lose one of them. Both merges reported success, but the
   second write was based on the version before the first, so `PUT /docs/{collection}/{doc_id}` with
@@ -100,8 +268,12 @@
   moment, it starts without the cleanup and logs a warning. Cutoff markers have no expiry, but a
   user keeps only the newest one (#337): only it is read, and it revokes every token an older one
   did, so `revoke_all_for_user()` deletes the user's older markers and the startup cleanup removes
-  those already stored. The table grows with the number of users, not with every password change
-  and reactivation.
+  those already stored, in one pass over the table rather than one scan per row, so it no longer
+  depends on the index, which can be missing at the first start after an upgrade. Measured in one
+  run (CPython 3.11.7, SQLite 3.41.2, arm64 macOS, in-memory database, index absent, 10 markers per
+  user): 20,000 markers took 0.014 s against 26.6 s for the previous query, and 100,000 took 0.088 s,
+  so the cost grows linearly with the number of markers. The table grows with the
+  number of users, not with every password change and reactivation.
 - `POST /auth/refresh` and every route that needs a login reject a token without a `jti` with 401.
   `POST /auth/logout` could not revoke such a token, although it answered `Logged out successfully`, and
   a refresh token without one was not single-use. Every token eDB has issued since logout revocation
@@ -312,13 +484,36 @@
   run under the same check, so a trigger created that way that reaches an internal table (deleting
   audit entries, copying password hashes) makes the write fail with 403, audited as
   `sql_table_refused`, instead of running.
+- `DocumentStore.insert_many()` writes every document or none (#360). Each document was inserted
+  and committed on its own, so one that could not be stored (a `set` or `bytes` value) left the
+  documents before it written, and inside `Database.transaction()` a caller that caught the error
+  committed them. Every document is now encoded before anything is written, and the batch goes in
+  one transaction, rolled back on any error, an interrupt included; inside `Database.transaction()`
+  it runs in a savepoint of the caller's transaction. If that savepoint cannot be rolled back (a
+  disk error during the undo), the caller's whole transaction is rolled back rather than the
+  savepoint released, so a caller that catches the error and commits can never store a failed batch.
 - `StorageEngine.close()` (and `Database.close()`) closes the connections of every thread, not only
   the calling thread's. A thread that uses the engine afterwards opens a new connection; for
   `:memory:` that is a new, empty database.
+- An interrupt (`KeyboardInterrupt`, `SystemExit`) inside `Database.transaction()`,
+  `KeyValueStore.set_many()` or the expired-key cleanup in `KeyValueStore.get_many()` rolls the work
+  back and is re-raised (#359). They rolled back only on `Exception`, so an interrupt left the
+  connection inside its savepoint: the interrupted writes stayed visible on that connection, and
+  every later write on it looked saved and was never committed (the state #267 describes). Each
+  savepoint is now also opened inside the protected block, as `GraphStore.delete_node()` opens its
+  transaction, so an interrupt that lands just after it opens is undone too; if the `SAVEPOINT`
+  itself fails, nothing is rolled back. The other stores already handled this.
 - `PUT /kv/keys` returns 409 instead of storing an entry that could never be read over HTTP:
   `GET /kv/keys` lists keys, so an entry under the key `keys` could be written and deleted but not
   read back (#316). The key is reserved for writes over HTTP; `DELETE /kv/keys` still removes an
   entry stored before, and `keys/...` keys are unaffected. The store and eBot queries are unchanged.
+- `GET /admin/audit/verify` answers a bad `last_id` or `head` with the standard 422 body, a list of
+  errors with `loc`, `type` and `msg`, like every other 422 from the API (#350). Its two own checks
+  (both or neither of `last_id` and `head`; `last_id` from 1 to 2^63 - 1) raised 422 with a plain
+  string `detail`, which a client handling 422s generically would iterate character by character.
+  The status code and the checks are the same; a request that breaks both now gets the range error
+  only (`?last_id=0` with no `head`: before, "must be given together"). The query parameters are now one pydantic model,
+  which FastAPI supports from 0.115, so the minimum FastAPI version is raised from 0.110 to 0.115.
 - The API rate limiter: a 429 now carries the CORS headers, so a browser app on an allowed origin can
   read it instead of seeing a CORS error; browser preflight (`OPTIONS`) requests no longer count
   against the limit; and setting the system clock back no longer keeps clients locked out, since the
@@ -326,6 +521,16 @@
   preflight requests are answered by CORS and are not rate limited at all: an accepted trade-off, as
   they need no authentication and reach no route. `X-Process-Time` and the request log measure
   durations on the monotonic clock too.
+- `DocumentStore.find()` stops reading once its page is full (#353): it read, decoded and filtered
+  every document in the collection before it took `offset` and `limit`, so a page of 10 from a large
+  collection cost as much as reading all of it. It now reads documents in order, in batches of 256
+  through the collection index, applies the filters to each, and stops after `offset` + `limit`
+  matches; `limit=0` reads nothing. The results are the same. Each batch is read in full before
+  `filter_fn` runs, and documents appended during the call are not read, so the scan always ends
+  (it is not a snapshot: a document inserted after the newest one was deleted can reuse its rowid
+  and be read). A document after the end of the page is no longer decoded, so a corrupt one there no
+  longer raises; one inside the page still does. A `limit` or `offset` that is not an `int` raises
+  `TypeError`. This applies to `POST /docs/{collection}/find`, eBot's `find` and the query planner.
 - `FullTextSearch` no longer lets an index name reach another index whose name differs only in case.
   SQLite table names ignore case, so `Articles` and `articles` shared one table: `drop_index("articles")`
   deleted the documents of `Articles`, `delete_document("articles", ...)` deleted from it, and
@@ -345,6 +550,19 @@
 
 ### Changed
 
+- **Behavior change: `QueryPlanner.execute()` raises an error that is not the query's fault** (#367).
+  It caught every exception and returned it as `success: false` with the exception's text, so a bug
+  in eDB looked like a fault in the query, and `POST /ebot/query` answered it with a 400 and that
+  text. It now reports only `sqlite3.Error` (no such table or column, a constraint, bad raw SQL),
+  `ValueError` (a store's own check, such as a bad name or `ORDER BY`) and `OverflowError` (an
+  integer above 2^63 - 1); any other exception is raised, and the route answers 500, after writing
+  an `nl_query_failed` audit entry. A malformed `create_table` column (not an object, an unknown
+  field or `col_type`, a name that is not a string) is checked first and reported as `Invalid column
+  definition`. A document or key-value value that `json.dumps()` refuses (a set, an object: only a
+  Python caller can pass one) is refused by `QueryParser` with the other unstorable values. Stored
+  document or key data that is not valid JSON is raised, not reported: it is damage in the database.
+  A locked or failing database, and stored text that is not valid UTF-8, are still reported as
+  `success: false`, as SQLite raises them as an `sqlite3.Error`.
 - **Behavior change: `GraphStore` defaults match the `/graph` routes** (#286). `traverse()` walks 1
   hop by default, as `POST /graph/traverse` does (it walked 10), and `get_edges()` returns edges in
   both directions by default, as `GET /graph/nodes/{node_id}/edges` does (it returned outgoing
@@ -372,6 +590,14 @@
   `POST /sql/tables/{table_name}/select` and `POST /docs/{collection}/find` refuse `true`, `false`, `1.0`
   and `"2"` with 422; they were converted, so `"limit": true` returned one row and `"offset": "1"`
   skipped one (#299). Query strings are unchanged: `GET` routes still read `?limit=2`.
+- **Behavior change: the paged GET routes refuse a `limit` or `offset` that is not a whole number**
+  (#302). `GET /sql/tables/{table_name}`, `GET /kv/keys`, `GET /admin/audit` and `GET /graph/nodes`
+  read `?limit=1.0` as 1, `?limit=1_0` as 10 and `?offset= 5` (with a space before or after) as 5;
+  these are now refused with 422, as the JSON bodies refuse `1.0` (#299). A whole number, with an
+  optional `+` or `-` sign or leading zeros, is accepted as before, and a negative one still gets the
+  range error. Every refused value now gets the error type `value_error` ("must be a whole number"),
+  including `5.`, `1e2`, `0x10`, words and an empty value, which were already refused with
+  `int_parsing`.
 - **Behavior change: `GET /kv/keys` returns one page of keys.** It takes `limit` (1 to 1000, default
   100) and `offset`, like the other GET routes, and returns keys in key order; it returned every key
   in one response and ignored both. A client that read every key in one call must now page with an
@@ -381,6 +607,16 @@
   otherwise `ValueError`, or `TypeError` for a value that is not an `int`) and now always returns
   keys in key order; without `limit` it still returns every key. This changes the response of a
   published route, a breaking change under Semantic Versioning.
+- **Behavior change: `POST /ebot/query` answers a failed query with an error status** (#349). When
+  the translated query failed to parse or to run, the route answered 200 with the failure only in
+  `result.success` and `result.error`, so a client checking the status code saw success. It now
+  answers 422 if the query parser refuses the translated query and 400 if the store refuses it (a
+  missing table, a value it cannot take), with the same body; an unexpected error is no longer
+  caught, so it is a 500 and its message no longer reaches the client (it was returned in
+  `result.error`). A query that runs is still 200, and so are the earlier refusals (text eBot
+  cannot translate, a name or action the role may not use), which report `success: false`. The
+  top-level `success` says the text was translated and `result.success` whether it ran, so a 400 or
+  422 can carry `success: true` at the top; the published schema declares both 422 shapes.
 - **Behavior change: the `kv list` query returns one page of keys.** `POST /ebot/query` "list keys",
   like a `{"type": "kv", "action": "list"}` query run through `QueryPlanner`, returns at most 100 keys,
   in key order; it returned every key in one response (#280). The result's `metadata` gives the page's
@@ -390,6 +626,18 @@
   translator sets neither, so through `POST /ebot/query` only the first page can be read. A caller
   that read every key with one query must now page with an increasing `offset` until `truncated` is
   false. This changes the response of a published route, a breaking change under Semantic Versioning.
+- **Behavior change: SQL `select` and document `find` queries return one page too.** `POST /ebot/query`
+  "show all <table>" and "find <collection> where ...", like `select` and `find` queries run through
+  `QueryPlanner`, return 100 rows or documents unless they set `limit` (up to 1000); they returned
+  every match in one response (#298). The result's `metadata` gives `limit`, `offset` and
+  `truncated`, as for `kv list` (a `select` keeps its `columns` there too), and the queries take and
+  check `limit` and `offset` the same way. eBot's rule-based translator sets neither, so through
+  `POST /ebot/query` only the first page can be read; `truncated` says when more matches exist.
+  `RelationalStore.select()` and `DocumentStore.find()` are unchanged: without `limit` they still
+  return every match. A `find` page bounds the response, not the work: `DocumentStore.find()` still
+  reads and filters the whole collection before it pages, and a `raw` query is not paged
+  (#353). This changes the response of a published route, a breaking change under Semantic
+  Versioning.
 
 ## [3.0.1] - 2026-05-16
 

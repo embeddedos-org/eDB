@@ -4,8 +4,8 @@
 
 ```bash
 # Clone the repository
-git clone https://github.com/your-org/edb.git
-cd edb
+git clone https://github.com/embeddedos-org/eDB.git
+cd eDB
 
 # Create a virtual environment
 python -m venv .venv
@@ -116,6 +116,8 @@ curl -X POST http://localhost:8000/ebot/query \
   -H "Content-Type: application/json" \
   -d '{"text": "show all products"}'
 ```
+
+eBot returns at most the first 100 rows, documents or keys; `result.metadata.truncated` is `true` when there are more (see `POST /ebot/query` in [api-reference.md](api-reference.md)).
 
 ## Configuration
 

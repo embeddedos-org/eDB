@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import math
 import re
+import sqlite3
 import uuid
 from contextlib import suppress
 from dataclasses import dataclass, field
@@ -13,6 +14,7 @@ from typing import Any
 from .engine import StorageEngine
 from .json_limits import check_json_value
 from .models import ColumnType, TableSchema
+from .paging import check_page_arg
 
 _TYPE_MAP = {
     ColumnType.INTEGER: "INTEGER",
@@ -27,20 +29,13 @@ _TYPE_MAP = {
 # pasted into the SQL text. Only plain identifiers may get that far
 # (SECURITY-STANDARDS.md: identifiers need an allowlist).
 _IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
-
-# The largest value SQLite can bind as an INTEGER.
-_MAX_SQLITE_INT = 2**63 - 1
-
-
-def _check_page_arg(name: str, value: object, minimum: int) -> None:
-    """Raise unless `value` is an int SQLite can take as LIMIT or OFFSET."""
-    # bool is an int subclass, and SQLite would convert a str or float ("-1" and
-    # -1.0 both mean "no limit"), so only a real int is accepted.
-    if isinstance(value, bool) or not isinstance(value, int):
-        raise TypeError(f"{name} must be an int, not {type(value).__name__}")
-    if not minimum <= value <= _MAX_SQLITE_INT:
-        raise ValueError(f"{name} must be between {minimum} and {_MAX_SQLITE_INT}, not {value}")
-
+# Statements execute_raw() must not wrap in its own transaction (eDB#416): transaction
+# control, which the API refuses after it runs, and VACUUM, ATTACH, DETACH and PRAGMA,
+# which SQLite refuses or changes inside a transaction.
+_UNWRAPPED = re.compile(
+    r"\s*(BEGIN|SAVEPOINT|RELEASE|COMMIT|END|ROLLBACK|VACUUM|ATTACH|DETACH|PRAGMA)\b",
+    re.IGNORECASE,
+)
 
 def _ident(name: str) -> str:
     """Return ``name`` unchanged if it is a plain SQL identifier, else raise."""
@@ -218,7 +213,9 @@ class RelationalStore:
         row as it went and left the earlier ones written. Inside
         Database.transaction() the rows go in a savepoint of the caller's
         transaction, so a failed batch is undone there too, even if the caller
-        catches the error and commits.
+        catches the error and commits. If the savepoint cannot be undone, the
+        caller's whole transaction is rolled back, its earlier writes included,
+        rather than let a failed batch be committed (eDB#393).
 
         Args:
             table: The table to insert into.
@@ -258,22 +255,36 @@ class RelationalStore:
             )
             try:
                 result = self._insert_many(table, rows, keys)
+                # Inside the try, so a failed release is undone too: the
+                # caller is told the batch failed, so it must not be committed
+                # with the caller's transaction (eDB#393).
+                self._e.execute(  # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query
+                    f"RELEASE SAVEPOINT {savepoint}"
+                )
             except BaseException:
-                # Best effort: if undoing the batch fails too, whatever the
-                # error, the caller still gets the one that failed the batch.
-                # Separate blocks, so a failed rollback does not skip the release.
-                with suppress(Exception):
+                try:
                     self._e.execute(  # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query
                         f"ROLLBACK TO SAVEPOINT {savepoint}"
                     )
-                with suppress(Exception):
-                    self._e.execute(  # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query
-                        f"RELEASE SAVEPOINT {savepoint}"
-                    )
+                except BaseException:
+                    # The batch could not be undone on its own, so its rows are
+                    # still pending in the caller's transaction. Releasing the
+                    # savepoint would keep them, and a caller that catches the
+                    # error and commits would store a failed batch (eDB#393).
+                    # Roll the whole transaction back instead, as
+                    # DocumentStore.insert_many() does (eDB#360).
+                    with suppress(Exception):
+                        self._e.rollback()
+                else:
+                    # Best effort: the rows are already undone, so a failed
+                    # release cannot leave the batch committable.
+                    with suppress(Exception):
+                        self._e.execute(  # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query
+                            f"RELEASE SAVEPOINT {savepoint}"
+                        )
+                # Bare, so the caller gets the error that failed the batch
+                # rather than the cleanup's.
                 raise
-            self._e.execute(  # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query
-                f"RELEASE SAVEPOINT {savepoint}"
-            )
             return result
         try:
             # Inside the try, so an interrupt that lands just after BEGIN
@@ -290,10 +301,9 @@ class RelationalStore:
         return result
 
     def _insert_many(self, table: str, rows: list[dict[str, Any]], keys: list[str]) -> QueryResult:
-        # insert_many() has checked table, rows and keys. Inside a transaction,
-        # the commit() below does nothing: the caller commits.
-        if not rows:
-            return QueryResult()
+        # insert_many() has checked table, rows and keys, and returned for an
+        # empty batch. Inside a transaction, the commit() below does nothing:
+        # the caller commits.
         cols = ", ".join(keys)
         placeholders = ", ".join(["?"] * len(keys))
         # Bind each row's values in the column order of the first row, not
@@ -326,9 +336,9 @@ class RelationalStore:
         # past its 64-bit range. None (the default) means no limit / no offset; a
         # limit must be at least 1, as on the routes (PageLimit).
         if limit is not None:
-            _check_page_arg("limit", limit, 1)
+            check_page_arg("limit", limit, 1)
         if offset is not None:
-            _check_page_arg("offset", offset, 0)
+            check_page_arg("offset", offset)
         table = _ident(table)
         col_str = ", ".join(_ident(c) for c in columns) if columns else "*"
         sql = f"SELECT {col_str} FROM {table}"
@@ -350,6 +360,32 @@ class RelationalStore:
         result_rows = [dict(r) for r in rows]
         cols_out = list(result_rows[0].keys()) if result_rows else []
         return QueryResult(rows=result_rows, affected_rows=len(result_rows), columns=cols_out)
+
+    def count(self, table: str, where: dict[str, Any] | None = None) -> int:
+        """Return how many rows of ``table`` match ``where`` (every row without it).
+
+        Counted by SQLite (``SELECT COUNT(*)``), so no row is read into Python.
+
+        Args:
+            table: The table, a plain SQL identifier.
+            where: Column-to-value equality conditions, as for select().
+
+        Returns:
+            The number of matching rows.
+
+        Example::
+
+            store.count("users")                       # 2
+            store.count("users", where={"age": 30})    # 1
+        """
+        sql = f"SELECT COUNT(*) AS n FROM {_ident(table)}"
+        params: list[Any] = []
+        if where:
+            where_clause, where_params = _where(where)
+            sql += " WHERE " + where_clause
+            params.extend(where_params)
+        row = self._e.fetchone(sql, tuple(params))
+        return int(row["n"]) if row is not None else 0
 
     def update(self, table: str, data: dict[str, Any], where: dict[str, Any]) -> QueryResult:
         # Both dicts belong to the caller and are read more than once below: the
@@ -383,8 +419,73 @@ class RelationalStore:
         return QueryResult(rows=[], affected_rows=cur.rowcount)
 
     def execute_raw(self, sql: str, params: tuple = ()) -> QueryResult:
-        cur = self._e.execute(sql, params)
-        self._e.commit()
+        # A RETURNING write applies each row as the statement steps, so a read
+        # that fails (eDB#416) must undo the statement, not commit it beside the
+        # error. The rows are read before anything is committed, as in
+        # insert_many(). Inside a caller's transaction, a savepoint does the same.
+        if _UNWRAPPED.match(sql):
+            # The API refuses some of these after they run (routes/sql.py), and
+            # wrapping one would fail first with a different error, so it runs as before.
+            cur = self._e.execute(sql, params)
+            self._e.commit()
+            return self._rows_of(cur)
+        if self._e.conn.in_transaction:
+            savepoint = f"execute_raw_{uuid.uuid4().hex}"
+            self._e.execute(  # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query
+                f"SAVEPOINT {savepoint}"
+            )
+            open_cursor: sqlite3.Cursor | None = None
+            try:
+                open_cursor = self._e.execute(sql, params)
+                result = self._rows_of(open_cursor)
+                self._e.execute(  # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query
+                    f"RELEASE SAVEPOINT {savepoint}"
+                )
+            except BaseException:
+                # A failed read leaves its statement open, and SQLite then refuses
+                # to release the savepoint; closing the cursor ends the statement.
+                if open_cursor is not None:
+                    with suppress(Exception):
+                        open_cursor.close()
+                try:
+                    # ROLLBACK TO keeps the savepoint on the stack, so it is released
+                    # too; without that, every failed call leaves one behind.
+                    self._e.execute(  # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query
+                        f"ROLLBACK TO SAVEPOINT {savepoint}"
+                    )
+                    self._e.execute(  # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query
+                        f"RELEASE SAVEPOINT {savepoint}"
+                    )
+                except BaseException:
+                    # As in insert_many(): if the savepoint cannot be undone,
+                    # roll back the caller's transaction rather than keep the rows.
+                    with suppress(Exception):
+                        self._e.rollback()
+                raise
+            return result
+        try:
+            # Inside the try, so an interrupt that lands just after BEGIN still
+            # rolls back (eDB#267). A plain BEGIN, not BEGIN IMMEDIATE: a read
+            # must not take the write lock (a reader would fail on a concurrent
+            # writer). A write takes the lock at its first statement, so there is
+            # no lock upgrade to fail. sqlite3 does not open a transaction for
+            # UPDATE ... RETURNING itself, so it is opened here.
+            self._e.execute("BEGIN")
+            result = self._execute_raw(sql, params)
+            self._e.execute("COMMIT")
+        except BaseException:
+            # Guarded, so a failed cleanup cannot replace the error the caller
+            # should see (as on the savepoint path above).
+            with suppress(Exception):
+                self._e.rollback()
+            raise
+        return result
+
+    def _execute_raw(self, sql: str, params: tuple) -> QueryResult:
+        return self._rows_of(self._e.execute(sql, params))
+
+    @staticmethod
+    def _rows_of(cur: sqlite3.Cursor) -> QueryResult:
         rows = cur.fetchall()
         result_rows = [dict(r) for r in rows] if rows else []
         cols = [d[0] for d in cur.description] if cur.description else []

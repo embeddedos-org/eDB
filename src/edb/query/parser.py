@@ -30,6 +30,7 @@ class QueryParser:
         "raw",
         "create_table",
         "drop_table",
+        "count",
     }
     VALID_DOC_ACTIONS: ClassVar[set[str]] = {
         "find",
@@ -52,15 +53,15 @@ class QueryParser:
 
         # A field of the wrong type (e.g. "limit": "ten") fails the query model's
         # validation; report it as a parse error like every other bad query.
+        # One parser per type. A type added to QueryType without a parser here
+        # raises KeyError instead of being parsed as another type.
+        parsers = {
+            QueryType.SQL: self._parse_sql,
+            QueryType.DOCUMENT: self._parse_document,
+            QueryType.KV: self._parse_kv,
+        }
         try:
-            if query_type == QueryType.SQL:
-                return self._parse_sql(query_dict)
-            elif query_type == QueryType.DOCUMENT:
-                return self._parse_document(query_dict)
-            elif query_type == QueryType.KV:
-                return self._parse_kv(query_dict)
-            else:
-                raise QueryParseError(f"Unknown query type: {query_dict.get('type')}")
+            return parsers[query_type](query_dict)
         except ValidationError as e:
             raise QueryParseError(f"Invalid query fields: {e}") from e
 
@@ -90,6 +91,15 @@ class QueryParser:
             )
         return type_map[raw_type]
 
+    @staticmethod
+    def _paging(q: dict[str, Any]) -> dict[str, Any]:
+        """The query's limit and offset, leaving out any that is absent or null.
+
+        A left-out field takes the model's default, the first 100 rows, keys or
+        documents, as on the GET routes (eDB#280, eDB#298).
+        """
+        return {k: q[k] for k in ("limit", "offset") if q.get(k) is not None}
+
     def _parse_sql(self, q: dict[str, Any]) -> UnifiedQuery:
         action = self._lower_str(q, "action")
         if action not in self.VALID_SQL_ACTIONS:
@@ -104,10 +114,9 @@ class QueryParser:
             data=q.get("data"),
             where=q.get("where"),
             order_by=q.get("order_by"),
-            limit=q.get("limit"),
-            offset=q.get("offset"),
             raw_sql=q.get("raw_sql"),
             params=q.get("params"),
+            **self._paging(q),
         )
         return UnifiedQuery(type=QueryType.SQL, sql=sql_query)
 
@@ -127,8 +136,7 @@ class QueryParser:
             filter=q.get("filter"),
             doc_id=q.get("doc_id"),
             merge=q.get("merge", True),
-            limit=q.get("limit"),
-            offset=q.get("offset"),
+            **self._paging(q),
         )
         return UnifiedQuery(type=QueryType.DOCUMENT, document=doc_query)
 
@@ -137,16 +145,13 @@ class QueryParser:
         if action not in self.VALID_KV_ACTIONS:
             raise QueryParseError(f"Invalid KV action '{action}'. Valid: {self.VALID_KV_ACTIONS}")
 
-        # limit and offset page "list" (eDB#280); when absent or null, KVQuery's
-        # defaults apply, the first 100 keys, as on GET /kv/keys.
-        paging = {k: q[k] for k in ("limit", "offset") if q.get(k) is not None}
         kv_query = KVQuery(
             action=action,
             key=q.get("key"),
             value=q.get("value"),
             ttl=q.get("ttl"),
             prefix=q.get("prefix"),
-            **paging,
+            **self._paging(q),
         )
         return UnifiedQuery(type=QueryType.KV, kv=kv_query)
 

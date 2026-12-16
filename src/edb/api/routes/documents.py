@@ -5,15 +5,16 @@ from __future__ import annotations
 from typing import Annotated, Any, cast
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
 from edb.api.dependencies import (
     AppState,
     get_app_state,
     require_permission,
 )
-from edb.api.validation import FiniteJSONObject, PageLimit, PageOffset
+from edb.api.validation import BodyPageLimit, BodyPageOffset, FiniteJSONObject
 from edb.auth.models import Permission
+from edb.core.json_limits import check_json_value
 
 router = APIRouter()
 
@@ -31,8 +32,8 @@ class DocumentUpdateRequest(BaseModel):
 class DocumentFilterRequest(BaseModel):
     filter: dict[str, Any] | None = None
     # Strict, as in SelectRequest (eDB#299).
-    limit: Annotated[PageLimit, Field(strict=True)] | None = None
-    offset: Annotated[PageOffset, Field(strict=True)] | None = None
+    limit: BodyPageLimit | None = None
+    offset: BodyPageOffset | None = None
 
 
 @router.get("/collections")
@@ -54,7 +55,7 @@ def insert_document(
 ) -> dict[str, Any]:
     """Insert a document into a collection."""
     doc = state.database.docs.insert(collection, request.data, request.doc_id)
-    state.audit.log(
+    state.log_audit(
         event_type="query",
         action="doc_insert",
         user_id=user.get("sub"),
@@ -91,9 +92,23 @@ def get_document(
     user: Annotated[dict[str, Any], Depends(require_permission(Permission.DB_READ))],
 ) -> dict[str, Any]:
     """Get a document by ID."""
-    doc = state.database.docs.find_by_id(collection, doc_id)
+    try:
+        doc = state.database.docs.find_by_id(collection, doc_id)
+    except RecursionError as e:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="stored value cannot be returned as JSON: nested too deep to read",
+        ) from e
     if doc is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
+    # Refused like a stored KV value that cannot be sent as JSON (eDB#241).
+    try:
+        check_json_value(doc.data)
+    except ValueError as e:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"stored value cannot be returned as JSON: {e}",
+        ) from e
     return cast(dict[str, Any], doc.model_dump(mode="json"))
 
 
@@ -109,7 +124,7 @@ def update_document(
     doc = state.database.docs.update(collection, doc_id, request.data, request.merge)
     if doc is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
-    state.audit.log(
+    state.log_audit(
         event_type="query",
         action="doc_update",
         user_id=user.get("sub"),
@@ -129,7 +144,7 @@ def delete_document(
     deleted = state.database.docs.delete(collection, doc_id)
     if not deleted:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
-    state.audit.log(
+    state.log_audit(
         event_type="query",
         action="doc_delete",
         user_id=user.get("sub"),

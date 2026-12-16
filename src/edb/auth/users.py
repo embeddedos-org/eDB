@@ -254,24 +254,79 @@ class UserManager:
         Returns True if the admin was created, False if an active admin already existed.
         A deactivated admin does not count: it cannot log in, so with only such admins
         left this is the way back to an admin (`edb admin create`).
+
+        Callers in other processes are serialised by SQLite's write lock, so only
+        one of them creates the admin (eDB#401). Inside a caller's transaction the
+        lock is the caller's: call it after the transaction's first write, or
+        after BEGIN IMMEDIATE, or a concurrent caller can fail with "database is
+        locked" instead of waiting.
         """
         validate_password_strength(password)
+        # Without the lock first: an admin usually exists, and then no write
+        # lock is needed.
+        if self._active_admin_exists():
+            logger.info("Admin user already exists, skipping creation.")
+            return False
+        # The check and the insert must not interleave with another process's
+        # (two `edb admin create` runs at once), or each sees no admin and each
+        # creates one (eDB#401). The write lock is taken before the check is repeated, so a
+        # second writer waits, up to the busy timeout, and then finds this
+        # admin. It is held while create_user() hashes the password, which
+        # happens once, for the first admin. Inside a caller's transaction BEGIN
+        # would fail, so the caller's transaction is used, and the caller
+        # commits the admin.
+        engine = self._engine
+        if engine.conn.in_transaction:
+            created = self._create_first_admin(username, password)
+        else:
+            try:
+                # Inside the try, so an interrupt just after BEGIN still rolls back.
+                engine.execute("BEGIN IMMEDIATE")
+                created = self._create_first_admin(username, password)
+                # Raw COMMIT, not engine.commit(): that returns early inside an
+                # explicit transaction, so it would commit nothing.
+                engine.execute("COMMIT")
+            except BaseException:
+                # BaseException, so an interrupt does not leave the connection in
+                # the transaction (eDB#267, eDB#359). A failed ROLLBACK must not
+                # replace the error being raised, so it is logged instead:
+                # rollback() has then discarded the connection, so nothing is
+                # left in the transaction.
+                try:
+                    engine.rollback()
+                except sqlite3.Error as rollback_error:
+                    logger.error("Could not roll back a failed admin creation: %s", rollback_error)
+                raise
+        if created:
+            logger.info("Admin user '%s' created.", username)
+        else:
+            logger.info("Admin user already exists, skipping creation.")
+        return created
+
+    def _active_admin_exists(self) -> bool:
         row = self._engine.fetchone(
             f'SELECT id FROM "{USERS_TABLE}" WHERE role = ? AND is_active = 1',
             (Role.ADMIN.value,),
         )
-        if row is None:
-            self.create_user(
-                UserCreate(username=username, password=password, role=Role.ADMIN),
-                skip_password_check=True,
-            )
-            logger.info("Admin user '%s' created.", username)
-            return True
-        logger.info("Admin user already exists, skipping creation.")
-        return False
+        return row is not None
+
+    def _create_first_admin(self, username: str, password: str) -> bool:
+        """Create the admin unless one is active; the caller holds the write lock."""
+        if self._active_admin_exists():
+            return False
+        self.create_user(
+            UserCreate(username=username, password=password, role=Role.ADMIN),
+            skip_password_check=True,
+        )
+        return True
 
     def change_password(self, user_id: str, current_password: str, new_password: str) -> bool:
-        """Change a user password after verifying the current one."""
+        """Change a user password after verifying the current one.
+
+        Returns False if the user does not exist, the current password is wrong,
+        or another change replaced the password after it was verified here: two
+        changes with the same current password no longer both succeed (eDB#403).
+        """
         user = self.get_by_id(user_id)
         if user is None:
             return False
@@ -279,13 +334,30 @@ class UserManager:
             return False
         validate_password_strength(new_password)
         new_hash = self._hash_password(new_password)
-        now = datetime.now(UTC).isoformat()
-        cursor = self._engine.execute(
-            f'UPDATE "{USERS_TABLE}" SET password_hash = ?, updated_at = ? WHERE id = ?',
-            (new_hash, now, user_id),
-        )
-        self._engine.commit()
-        return bool(cursor.rowcount > 0)
+        verified_hash = user.password_hash
+        # A few attempts at most: each one that loses needs yet another change,
+        # every one of them to the same password, to land in between.
+        for _attempt in range(3):
+            # Only over the hash that was verified. bcrypt takes long enough for
+            # another change to verify the same current password and write first;
+            # an unconditional UPDATE then overwrote that change and still
+            # reported success, and the last write chose the password.
+            cursor = self._engine.execute(
+                f'UPDATE "{USERS_TABLE}" SET password_hash = ?, updated_at = ? '
+                "WHERE id = ? AND password_hash = ?",
+                (new_hash, datetime.now(UTC).isoformat(), user_id, verified_hash),
+            )
+            self._engine.commit()
+            if cursor.rowcount > 0:
+                return True
+            # Another change wrote first. If it set the same password again, the
+            # hash differs (bcrypt salts each one) but the password given is
+            # still current, so the change goes ahead over the new hash.
+            user = self.get_by_id(user_id)
+            if user is None or not self._verify_password(current_password, user.password_hash):
+                return False
+            verified_hash = user.password_hash
+        return False
 
     def _hash_password(self, password: str) -> str:
         salt = bcrypt.gensalt()

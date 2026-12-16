@@ -640,11 +640,30 @@ class TestAdminAudit:
     def test_verify_needs_both_checkpoint_parts(self, app_client, h, params):
         resp = app_client.get("/admin/audit/verify", params=params, headers=h)
         assert resp.status_code == 422
+        # The standard validation-error list, like every other 422 (#350); it
+        # was a bare string here.
+        [error] = resp.json()["detail"]
+        assert error["loc"] == ["query"]
+        assert "last_id and head must be given together" in error["msg"]
 
-    @pytest.mark.parametrize("last_id", [0, 2**63])
-    def test_verify_rejects_an_out_of_range_last_id(self, app_client, h, last_id):
+    @pytest.mark.parametrize(
+        "last_id, error_type",
+        [(0, "greater_than_equal"), (2**63, "less_than_equal"), ("x", "int_parsing")],
+    )
+    def test_verify_rejects_an_out_of_range_last_id(self, app_client, h, last_id, error_type):
         params = {"last_id": last_id, "head": "abc"}
-        assert app_client.get("/admin/audit/verify", params=params, headers=h).status_code == 422
+        resp = app_client.get("/admin/audit/verify", params=params, headers=h)
+        assert resp.status_code == 422
+        [error] = resp.json()["detail"]
+        assert (error["loc"], error["type"]) == (["query", "last_id"], error_type)
+
+    def test_verify_reports_only_the_range_error_when_both_checks_fail(self, app_client, h):
+        # last_id out of range and no head: the field check runs first, so the
+        # range error is the one reported (it was "must be given together").
+        resp = app_client.get("/admin/audit/verify", params={"last_id": 0}, headers=h)
+        assert resp.status_code == 422
+        [error] = resp.json()["detail"]
+        assert (error["loc"], error["type"]) == (["query", "last_id"], "greater_than_equal")
 
     def test_failed_verification_returns_no_checkpoint(self, app_client, h):
         # A checkpoint from a log that failed verification must never be recorded.

@@ -5,16 +5,89 @@ import contextlib
 import logging
 import sqlite3
 import threading
+import time
 import uuid
 import weakref
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, cast
 
 logger = logging.getLogger("edb.core.engine")
 
+# Seconds a connection waits for another one's lock before "database is locked";
+# Python's default, stated here.
+_BUSY_TIMEOUT = 5.0
+
+
+def _is_busy(error: sqlite3.Error) -> bool:
+    """Whether SQLite refused because another connection holds the lock."""
+    code = getattr(error, "sqlite_errorcode", None)
+    # The low byte is the primary code; the extended ones add detail above it.
+    return code is not None and code & 0xFF == sqlite3.SQLITE_BUSY
+
+
+def _enable_wal(
+    conn: sqlite3.Connection,
+    timeout: float = _BUSY_TIMEOUT,
+    clock: Callable[[], float] = time.monotonic,
+    sleep: Callable[[float], None] = time.sleep,
+) -> None:
+    """Ask SQLite for WAL mode, waiting for a connection doing the same.
+
+    The first switch of a new file needs the file to itself, and SQLite does
+    not wait for the busy timeout there: a process that opened the same new
+    file at the same moment got "database is locked" at once (eDB#405). The
+    switch is retried until `timeout`, as any other lock is waited for, and
+    then the error is raised. Once another connection has switched the file,
+    the retry finds it in WAL mode and returns at once.
+
+    SQLite does wait for its busy timeout on some other locks, so an attempt
+    started just before the deadline could wait that long again: the
+    connection's busy timeout is 0 during the loop, which makes each attempt
+    fail at once and leaves all the waiting to the loop, and it is restored
+    after. SQLite can also decline WAL mode without an error (a file system
+    that does not support it); the file then keeps the mode it had, as it did
+    before this retry existed.
+    """
+    deadline = clock() + timeout
+    restore = conn.execute("PRAGMA busy_timeout").fetchone()[0]
+    conn.execute("PRAGMA busy_timeout=0")
+    try:
+        while True:
+            try:
+                conn.execute("PRAGMA journal_mode=WAL")
+                return
+            except sqlite3.OperationalError as error:
+                if not _is_busy(error) or clock() >= deadline:
+                    raise
+            sleep(0.01)
+    finally:
+        conn.execute(f"PRAGMA busy_timeout={int(restore)}")
+
 
 class _Connection(sqlite3.Connection):
     """A plain sqlite3 connection that, unlike the base class, can be weakly referenced."""
+
+
+class StoredTextError(sqlite3.DataError):
+    """Text read from the database is not valid UTF-8: damage in the database.
+
+    sqlite3 reported it as an OperationalError, the error a bad query gives,
+    with the stored text in the message (eDB#406). This error says what it is
+    and leaves the text out. It is still an sqlite3.Error, so code that carries
+    on past a database error still does.
+    """
+
+
+def _decode_text(data: bytes) -> str:
+    """Decode a stored text value, as sqlite3 does, or raise StoredTextError."""
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError:
+        pass
+    # Raised outside the except block, so the UnicodeDecodeError, which holds
+    # the stored bytes, is not kept as this error's context.
+    raise StoredTextError("Stored text is not valid UTF-8; the database may be damaged")
 
 
 class StorageEngine:
@@ -40,6 +113,13 @@ class StorageEngine:
         # The database exists while a connection is open; _keeper holds one until close().
         self._uri = f"file:/edb-{uuid.uuid4().hex}?vfs=memdb" if path == ":memory:" else None
         self._keeper: sqlite3.Connection | None = None
+        # Connections discard_connection() had to keep, possibly still in their
+        # transaction (see kept_after_failed_rollback()).
+        self._kept_in_transaction: weakref.WeakSet[sqlite3.Connection] = weakref.WeakSet()
+        # Whether that set may hold a connection. _get_conn() runs before every
+        # statement, and a bool is cheaper to test there than the WeakSet is. It
+        # is changed only under _conns_lock, together with the set.
+        self._has_kept = False
         # Ensure the file exists
         if path != ":memory:":
             Path(path).parent.mkdir(parents=True, exist_ok=True)
@@ -54,9 +134,7 @@ class StorageEngine:
                 check_same_thread=False,
                 isolation_level=None,
                 factory=_Connection,
-                # Seconds a connection waits for another one's lock before
-                # "database is locked"; Python's default, stated here.
-                timeout=5.0,
+                timeout=_BUSY_TIMEOUT,
             )
         except sqlite3.OperationalError as e:
             if self._uri is not None and "no such vfs" in str(e):
@@ -65,8 +143,9 @@ class StorageEngine:
                     f"VFS; this Python uses SQLite {sqlite3.sqlite_version}"
                 ) from e
             raise
+        conn.text_factory = _decode_text
         conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA journal_mode=WAL")
+        _enable_wal(conn)
         conn.execute("PRAGMA foreign_keys=ON")
         with self._conns_lock:
             self._conns.add(conn)
@@ -85,6 +164,18 @@ class StorageEngine:
             conn = self._connect()
             self._local.conn = conn
             self._local.generation = generation
+        elif (
+            self._has_kept
+            and not conn.in_transaction
+            and conn in self._kept_in_transaction
+        ):
+            # A kept connection's transaction has ended, with whatever a failed
+            # rollback left in it: clear the mark before this call can start a
+            # new transaction on it (eDB#394). Only that connection's own thread
+            # marks it, so other threads skip the lock while a mark is set.
+            with self._conns_lock:
+                self._kept_in_transaction.discard(conn)
+                self._has_kept = bool(self._kept_in_transaction)
         return conn
 
     @property
@@ -113,6 +204,24 @@ class StorageEngine:
         if getattr(self._local, "generation", None) != self._generation:
             return None
         return conn
+
+    def kept_after_failed_rollback(self, conn: sqlite3.Connection) -> bool:
+        """Whether conn may hold work that a failed rollback should have undone.
+
+        discard_connection() replaces a connection a rollback could not end,
+        and closing it undoes that work. The last connection to a ":memory:"
+        database is kept instead, so it can still be in that transaction, with
+        the work in it. That holds until the transaction ends: the next use of
+        the connection after that clears the mark (eDB#394).
+
+        Returns True for such a connection while it is still in a transaction.
+
+        Example::
+
+            engine = StorageEngine(":memory:")
+            assert not engine.kept_after_failed_rollback(engine.conn)
+        """
+        return conn in self._kept_in_transaction and conn.in_transaction
 
     def execute(self, sql: str, params: tuple[Any, ...] | list[Any] = ()) -> sqlite3.Cursor:
         return self.conn.execute(sql, params)
@@ -174,8 +283,14 @@ class StorageEngine:
                     "would free the database. It may still be in its transaction, "
                     "so later writes on this thread may not be saved."
                 )
+                self._kept_in_transaction.add(old)
+                self._has_kept = True
                 return
             self._conns.discard(cast(_Connection, old))
+            # A connection kept earlier may be closed now that another one
+            # exists; a closed connection is no longer kept.
+            self._kept_in_transaction.discard(old)
+            self._has_kept = bool(self._kept_in_transaction)
             if self._keeper is old:
                 self._keeper = others[0] if others else None
         self._local.conn = None
@@ -195,6 +310,8 @@ class StorageEngine:
             for conn in list(self._conns):
                 conn.close()
             self._conns.clear()
+            self._kept_in_transaction.clear()
+            self._has_kept = False
             self._keeper = None
             self._generation += 1
 
