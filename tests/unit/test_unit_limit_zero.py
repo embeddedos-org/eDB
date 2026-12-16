@@ -15,8 +15,8 @@ from edb.security.audit import AuditLogger
 def db():
     database = Database(":memory:")
     database.kv.set("a", 1)
-    database.docs.insert("items", {"n": 1})
-    database.sql.execute_raw("CREATE TABLE items (id INTEGER PRIMARY KEY, n INT)")
+    database.docs.insert("docs_items", {"n": 1})
+    database.sql.execute_raw("CREATE TABLE rows (id INTEGER PRIMARY KEY, n INT)")
     yield database
     database.close()
 
@@ -26,12 +26,12 @@ def test_list_keys_returns_nothing_for_a_limit_of_zero(db):
 
 
 def test_document_find_returns_nothing_for_a_limit_of_zero(db):
-    assert db.docs.find("items", limit=0) == []
+    assert db.docs.find("docs_items", limit=0) == []
 
 
 def test_relational_select_refuses_a_limit_of_zero(db):
     with pytest.raises(ValueError, match="limit must be between 1"):
-        db.sql.select("items", limit=0)
+        db.sql.select("rows", limit=0)
 
 
 def test_graph_find_nodes_refuses_a_limit_of_zero(db):
@@ -47,6 +47,6 @@ def test_audit_get_logs_refuses_a_limit_of_zero(db):
 
 def test_document_find_accepts_a_limit_past_sqlites_range(db):
     # Documented on find(): no upper bound, unlike list_keys() (eDB#363 review).
-    assert len(db.docs.find("items", limit=10**19)) == 1
+    assert len(db.docs.find("docs_items", limit=10**19)) == 1
     with pytest.raises(ValueError, match="limit must be between"):
         db.kv.list_keys(limit=10**19)
