@@ -3,6 +3,7 @@ import unittest
 
 
 class TestEDBPerformance(unittest.TestCase):
+    @unittest.skip("stub: does not exercise eDB; not a pass (eDB#435)")
     def test_query_throughput(self):
         start = time.perf_counter()
         for _ in range(1000):
