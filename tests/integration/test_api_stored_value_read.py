@@ -90,10 +90,14 @@ def test_a_kv_value_too_deep_to_parse_is_an_error_not_a_crash(app_client, h, db,
 
 
 def test_a_document_too_deep_to_parse_is_an_error_not_a_crash(app_client, h, db):
+    # The document path names the document (eDB#241 review); the RecursionError
+    # path does not. Either is the same 500, so accept both.
     _doc(db, "huge", "d1", '{"a": ' + "[" * 1100 + "]" * 1100 + "}")
     resp = app_client.get("/docs/huge/d1", headers=h)
     assert resp.status_code == 500
-    assert resp.json()["detail"].startswith(PREFIX)
+    assert resp.json()["detail"].startswith(
+        (PREFIX, "stored value in document 'd1' cannot be returned as JSON: ")
+    )
 
 
 def test_a_recursion_error_from_the_read_is_the_nested_too_deep_error(app_client, h, monkeypatch):
