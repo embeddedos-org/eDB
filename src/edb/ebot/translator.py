@@ -65,8 +65,18 @@ _SELECT_VERB = re.compile(r"(?:show|list|get|display|find)\s+", re.IGNORECASE)
 _COUNT_VERB = re.compile(r"(?:count|how\s+many)\s+", re.IGNORECASE)
 
 
+# A condition after the name of a select or a count. Those rules read the name
+# and nothing after it, so "count users where age=30" answered with the count
+# of every row (eDB#449). Searched once, from the end of the name.
+_WHERE_WORD = re.compile(r"\bwhere\b", re.IGNORECASE)
+
+
 def _name_after_fillers(text: str, pos: int) -> str | None:
     """Return the first word at or after *pos* that is not a filler word.
+
+    None too when the word "where" comes after that name: the callers would
+    drop the condition, and text that is not understood is declined, not
+    answered without its condition (eDB#449).
 
     One pass, left to right: each word is matched once and then either skipped
     or returned, so the scan is linear (CodeQL py/polynomial-redos, eDB#332).
@@ -78,6 +88,8 @@ def _name_after_fillers(text: str, pos: int) -> str | None:
         if word is None:
             return None
         if word.group(0).lower() not in _FILLER_WORDS:
+            if _WHERE_WORD.search(text, word.end()):
+                return None
             return word.group(0)
         gap = _WS_RUN.match(text, word.end())
         if gap is None:
