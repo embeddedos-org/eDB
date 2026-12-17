@@ -65,6 +65,11 @@
 
 ### Fixed
 
+- `edb admin create` exits 1 when it creates no admin (#465). It printed the error and exited 0 for a
+  weak password, two prompted passwords that differ, a username already taken and an admin that
+  already exists, so a script that provisions the first admin could not tell that none was made.
+  The messages are unchanged, and a created admin still exits 0. **Behavior change:** a script that
+  runs the command again on a database that already has an admin, and relied on the 0, now sees 1.
 - eBot inserts keep a quoted value whole: `insert name='Ada Lovelace' into users` now inserts
   `Ada Lovelace`. Before, a quoted value stopped at its first space or comma and the rest was dropped
   with no error. `into`, `to` and `in` are recognised as the table separator only outside a quoted
