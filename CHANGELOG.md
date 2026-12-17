@@ -65,6 +65,13 @@
 
 ### Fixed
 
+- `FullTextSearch.search()` checks `limit` like the other stores (#447). It was bound into the query
+  as given, and SQLite reads a negative limit as "no limit": `limit=-1`, `"-1"` and `-1.0` each
+  returned every match. A `str`, a whole `float` or a `bool` was converted (`"5"` to 5, `True` to 1),
+  `1.5` failed with `datatype mismatch`, and a value past SQLite's integer range with
+  `OverflowError`. `limit` must now be an `int` from 0 to 2^63 - 1: a `TypeError` for anything that
+  is not an `int`, a `ValueError` for one out of range. `limit=0` still returns nothing; which
+  stores accept 0 is #363.
 - eBot inserts keep a quoted value whole: `insert name='Ada Lovelace' into users` now inserts
   `Ada Lovelace`. Before, a quoted value stopped at its first space or comma and the rest was dropped
   with no error. `into`, `to` and `in` are recognised as the table separator only outside a quoted

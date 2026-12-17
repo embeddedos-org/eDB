@@ -158,6 +158,35 @@ class TestSearch:
             )
         assert len(articles.search("articles", "Python", limit=2)) == 2
 
+    @pytest.fixture
+    def five(self, articles):
+        for i in range(5):
+            articles.index_document("articles", str(i), {"title": "Python", "body": "x"})
+        return articles
+
+    # eDB#447: the limit was bound unchecked, and SQLite reads a negative one
+    # as "no limit" and converts a str, a float or a bool.
+    @pytest.mark.parametrize("limit", [-1, -(2**63), 2**63])
+    def test_search_refuses_a_limit_out_of_range(self, five, limit):
+        with pytest.raises(ValueError, match="limit must be between 0 and"):
+            five.search("articles", "Python", limit=limit)
+
+    @pytest.mark.parametrize("limit", ["-1", "5", -1.0, 2.0, 1.5, True, None])
+    def test_search_refuses_a_limit_that_is_not_an_int(self, five, limit):
+        with pytest.raises(TypeError, match="limit must be an int"):
+            five.search("articles", "Python", limit=limit)
+
+    def test_search_checks_the_limit_of_a_missing_index_too(self, fts):
+        with pytest.raises(ValueError, match="limit must be between"):
+            fts.search("nope", "Python", limit=-1)
+
+    def test_search_with_limit_zero_still_returns_nothing(self, five):
+        # Unchanged here; which stores accept 0 is eDB#363.
+        assert five.search("articles", "Python", limit=0) == []
+
+    def test_search_takes_the_largest_limit_sqlite_can(self, five):
+        assert len(five.search("articles", "Python", limit=2**63 - 1)) == 5
+
 
 class TestDeleteDocument:
     def test_delete_returns_true_then_false(self, articles):

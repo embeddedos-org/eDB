@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from typing import Any, TypeVar
 
 from .engine import StorageEngine
+from .paging import check_page_arg
 
 _META = """
 CREATE TABLE IF NOT EXISTS _fts_meta (
@@ -191,6 +192,10 @@ class FullTextSearch:
         self._write(replace)
 
     def search(self, index: str, query: str, limit: int = 20) -> list[SearchResult]:
+        # SQLite reads a negative LIMIT, "-1" and -1.0 alike, as "no limit", and
+        # converts or refuses other non-ints (eDB#447). 0 is left as it was, an
+        # empty result: whether a store accepts it is eDB#363.
+        check_page_arg("limit", limit)
         meta = self._e.execute(
             "SELECT fields FROM _fts_meta WHERE index_name = ?", (index,)
         ).fetchone()
