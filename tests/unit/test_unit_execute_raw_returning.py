@@ -102,6 +102,8 @@ LEADING_COMMENTS = [
     ";",
     "; ;\n",
     ";/* a */;-- b\n;",
+    "\ufeff",
+    "\ufeff-- a\n;\ufeff ",
 ]
 
 

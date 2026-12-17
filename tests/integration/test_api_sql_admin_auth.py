@@ -131,7 +131,7 @@ class TestSQLExecute:
     # to be wrapped and committed away, and answered 200.
     @pytest.mark.parametrize(
         "sql",
-        ["BEGIN", "SAVEPOINT sp1", "-- c\nSAVEPOINT sp1", "/* c\n*/ SAVEPOINT sp1", "-- c\nBEGIN", ";SAVEPOINT sp1"],
+        ["BEGIN", "SAVEPOINT sp1", "-- c\nSAVEPOINT sp1", "/* c\n*/ SAVEPOINT sp1", "-- c\nBEGIN", ";SAVEPOINT sp1", "\ufeffSAVEPOINT sp1"],
     )
     def test_transaction_control_rejected(self, app_client, h, sql):
         resp = app_client.post("/sql/execute", json={"sql": sql}, headers=h)

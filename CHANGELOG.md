@@ -71,7 +71,8 @@
   `/* ... */` comment the statement was wrapped: `VACUUM` failed with `cannot VACUUM from within a
   transaction`, and `PRAGMA foreign_keys=OFF` returned normally and changed nothing, because SQLite
   ignores it inside a transaction. Leading comments are now skipped before the statement is
-  recognised, and so is a leading `;` (an empty statement), which had the same effect. A keyword
+  recognised, and so are a leading `;` (an empty statement) and a byte-order mark, which had the
+  same effect. A keyword
   inside the comment does not count: `/* VACUUM */ UPDATE ...` is still wrapped. `POST /sql/execute`
   therefore answers a commented statement as it answers the bare one: `-- c` and then `SAVEPOINT s`
   was 200 and is now the 400 for transaction control, and a commented `VACUUM` is the 403 that
