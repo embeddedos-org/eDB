@@ -180,9 +180,16 @@ def find_internal_reach(conn: sqlite3.Connection) -> list[InternalReach]:
             except sqlite3.Error as e:
                 # A view over a table that is gone has no columns to list. That
                 # is one object SQLite cannot prepare, not the end of the check:
-                # its triggers are reported like any other failure (eDB#445).
+                # each of its triggers is reported unchecked (eDB#445). What a
+                # trigger's body reaches is unknown here, so the error is not
+                # read for an internal table's name as failed() would; the view
+                # itself is reported with that. A trigger whose own table is
+                # internal still reaches it.
                 for name in names:
-                    failed(("trigger", name), str(e))
+                    if is_internal_table(table):
+                        found.setdefault(("trigger", name), set()).add(table)
+                    else:
+                        unchecked.setdefault(("trigger", name), str(e))
                 continue
             target = f"main.{_quote(table)}"
             # Every table and view has a column, so the SET list is never empty.
