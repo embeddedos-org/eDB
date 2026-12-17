@@ -729,3 +729,43 @@ def test_insert_of_a_document_json_cannot_hold_writes_nothing(db, value):
         db.docs.insert("typo", {"tags": value})
     assert db.docs.list_collections() == []
     assert db.docs.count("typo") == 0
+
+
+# A document row SQLite refuses (a doc_id it cannot bind) is a failed insert
+# too, and wrote the collection before it failed (eDB#448).
+UNBINDABLE_IDS = [["a"], object(), "\ud800"]
+
+
+@pytest.mark.parametrize("doc_id", UNBINDABLE_IDS)
+def test_insert_with_a_doc_id_sqlite_cannot_bind_writes_nothing(db, doc_id):
+    with pytest.raises((sqlite3.Error, UnicodeEncodeError)):
+        db.docs.insert("typo", {"n": 1}, doc_id=doc_id)
+    assert db.docs.list_collections() == []
+    assert db.docs.count("typo") == 0
+    # The connection is not left inside the failed insert's transaction.
+    assert db.engine.conn.in_transaction is False
+    db.docs.insert("real", {"n": 1})
+    assert db.docs.list_collections() == ["real"]
+
+
+@pytest.mark.parametrize("doc_id", UNBINDABLE_IDS)
+def test_a_failed_insert_in_a_transaction_leaves_nothing_to_commit(db, doc_id):
+    with db.transaction():
+        db.docs.insert("kept", {"n": 1})
+        with pytest.raises((sqlite3.Error, UnicodeEncodeError)):
+            db.docs.insert("typo", {"n": 1}, doc_id=doc_id)
+    assert db.docs.list_collections() == ["kept"]
+    assert db.docs.count("kept") == 1
+
+
+def test_insert_into_a_new_collection_is_seen_by_another_connection(tmp_db_path):
+    # Both rows are committed, not left pending.
+    with Database(tmp_db_path) as db:
+        db.docs.insert("notes", {"n": 1}, doc_id="d1")
+        other = sqlite3.connect(tmp_db_path)
+        try:
+            assert other.execute("SELECT name FROM _doc_collections").fetchall() == [("notes",)]
+            assert other.execute("SELECT doc_id FROM _documents").fetchall() == [("d1",)]
+        finally:
+            other.close()
+

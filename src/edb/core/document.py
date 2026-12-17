@@ -130,25 +130,47 @@ class DocumentStore:
         # Encoded before the first write: a document JSON cannot hold (a set,
         # bytes) used to raise after the collection had been created (eDB#448).
         text = json.dumps(data)
-        # Auto-create collection
-        self._e.execute(
-            "INSERT OR IGNORE INTO _doc_collections (name) VALUES (?)", (collection,)
-        )
+        # Both rows or neither. Each statement used to commit on its own, so a
+        # document row that failed (a doc_id SQLite cannot bind) left the
+        # collection behind. Inside a caller's transaction a BEGIN would fail,
+        # so that transaction is used as it is, as update() does.
+        if self._e.conn.in_transaction:
+            self._insert(collection, did, text, now)
+        else:
+            self._e.execute("BEGIN IMMEDIATE")
+            try:
+                self._insert(collection, did, text, now)
+                self._e.execute("COMMIT")
+            except BaseException:
+                # BaseException, so an interrupt does not leave the connection
+                # in this transaction (eDB#267).
+                self._e.rollback()
+                raise
+        return Document(id=did, collection=collection, data=data, created_at=now)
+
+    def _insert(self, collection: str, doc_id: str, text: str, now: float) -> None:
+        # The document row first: it binds every value the collection row
+        # does, so a value SQLite refuses fails here, before anything is
+        # written. Inside a caller's transaction there is no rollback of our
+        # own to undo a collection row written ahead of a failed document.
+        #
         # An upsert keeps the rowid: INSERT OR REPLACE deleted the row and
         # inserted a new one, moving a re-inserted document to the end of
         # find() and breaking paging (eDB#228). Same stored data as before.
         # Re-inserting is still a fresh write of the whole document, so
         # created_at moves to the new time (eDB#129) -- it has to, because that
-        # is the value this method returns below.
+        # is the value insert() returns.
         self._e.execute(
             "INSERT INTO _documents (doc_id, collection, data, created_at)"
             " VALUES (?, ?, ?, ?)"
             " ON CONFLICT(doc_id, collection) DO UPDATE SET"
             " data = excluded.data, created_at = excluded.created_at",
-            (did, collection, text, now),
+            (doc_id, collection, text, now),
         )
-        self._e.commit()
-        return Document(id=did, collection=collection, data=data, created_at=now)
+        # Auto-create collection
+        self._e.execute(
+            "INSERT OR IGNORE INTO _doc_collections (name) VALUES (?)", (collection,)
+        )
 
     def insert_many(self, collection: str, docs: list[dict[str, Any]]) -> list[Document]:
         """Insert every document, each under a new id, or none of them.
