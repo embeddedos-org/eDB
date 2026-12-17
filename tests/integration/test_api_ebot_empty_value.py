@@ -33,3 +33,13 @@ def test_delete_where_empty_string_deletes_the_empty_rows(app_client, h):
 
     rows = app_client.get("/sql/tables/users", headers=h).json()["rows"]
     assert rows == [{"id": 2, "name": "'"}, {"id": 3, "name": "ada"}]
+
+
+@pytest.mark.parametrize("empty", ["''", '""'])
+def test_get_key_with_an_empty_quoted_key_is_refused(app_client, h, empty):
+    # The query layer takes no empty key, so the request is refused rather
+    # than answered for the key "'" as it was.
+    assert app_client.put("/kv/'", json={"value": "quote"}, headers=h).status_code == 200
+    resp = app_client.post("/ebot/query", json={"text": f"get key {empty}"}, headers=h)
+    assert resp.status_code == 400, resp.text
+    assert "Get requires 'key'" in resp.text
