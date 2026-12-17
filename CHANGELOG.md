@@ -65,6 +65,14 @@
 
 ### Fixed
 
+- `execute_raw()` runs a statement the same way with a comment before it (#446). `VACUUM`, `PRAGMA`,
+  `ATTACH`, `DETACH` and transaction control are not wrapped in `execute_raw()`'s own transaction
+  (#416), but they were recognised only at the very start of the text. After a leading `-- ...` or
+  `/* ... */` comment the statement was wrapped: `VACUUM` failed with `cannot VACUUM from within a
+  transaction`, and `PRAGMA foreign_keys=OFF` returned normally and changed nothing, because SQLite
+  ignores it inside a transaction. Leading comments are now skipped before the statement is
+  recognised. A keyword inside the comment does not count: `/* VACUUM */ UPDATE ...` is still
+  wrapped.
 - eBot inserts keep a quoted value whole: `insert name='Ada Lovelace' into users` now inserts
   `Ada Lovelace`. Before, a quoted value stopped at its first space or comma and the rest was dropped
   with no error. `into`, `to` and `in` are recognised as the table separator only outside a quoted

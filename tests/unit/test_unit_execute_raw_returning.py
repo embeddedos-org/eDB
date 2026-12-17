@@ -92,6 +92,44 @@ def test_vacuum_still_runs_outside_a_transaction(db):
     assert db.engine.conn.in_transaction is False
 
 
+# A comment before the statement must not change how it runs (eDB#446).
+LEADING_COMMENTS = ["/* tidy */ ", "-- tidy\n", "  /* a */\n-- b\n/* c * d */\t", "/**/"]
+
+
+@pytest.mark.parametrize("comment", LEADING_COMMENTS)
+def test_vacuum_after_a_comment_still_runs_outside_a_transaction(db, comment):
+    db.sql.execute_raw(comment + "VACUUM")
+    assert db.engine.conn.in_transaction is False
+
+
+@pytest.mark.parametrize("comment", LEADING_COMMENTS)
+def test_a_pragma_after_a_comment_takes_effect(db, comment):
+    # Inside a transaction SQLite ignores this PRAGMA and reports no error.
+    assert db.sql.execute_raw("PRAGMA foreign_keys").rows == [{"foreign_keys": 1}]
+    db.sql.execute_raw(comment + "PRAGMA foreign_keys=OFF")
+    assert db.sql.execute_raw("PRAGMA foreign_keys").rows == [{"foreign_keys": 0}]
+
+
+@pytest.mark.parametrize("comment", LEADING_COMMENTS)
+def test_transaction_control_after_a_comment_runs_as_before(db, comment):
+    db.sql.execute_raw(comment + "BEGIN")
+    assert db.engine.conn.in_transaction is True
+    db.engine.rollback()
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "/* VACUUM */ UPDATE items SET n = 9 WHERE id = 1 RETURNING n",
+        "-- PRAGMA\nUPDATE items SET n = 9 WHERE id = 1 RETURNING n",
+    ],
+)
+def test_a_keyword_inside_the_comment_does_not_unwrap_the_statement(db, sql):
+    # The write is still wrapped: it commits, and leaves no transaction open.
+    assert db.sql.execute_raw(sql).rows == [{"n": 9}]
+    assert db.engine.conn.in_transaction is False
+
+
 def test_a_read_is_not_blocked_by_another_connections_write(db, path):
     # A read through execute_raw() must not take the write lock: while another
     # connection holds one, the read still answers (eDB#416 review).

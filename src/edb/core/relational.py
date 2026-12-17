@@ -31,9 +31,14 @@ _TYPE_MAP = {
 _IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 # Statements execute_raw() must not wrap in its own transaction (eDB#416): transaction
 # control, which the API refuses after it runs, and VACUUM, ATTACH, DETACH and PRAGMA,
-# which SQLite refuses or changes inside a transaction.
+# which SQLite refuses or changes inside a transaction. Leading comments are skipped
+# as SQLite skips them: "-- off\nPRAGMA foreign_keys=OFF" was wrapped, and SQLite
+# ignores that PRAGMA inside a transaction without an error (eDB#446). The
+# quantifiers are possessive ("*+"): once a comment is read it is not read again
+# another way, so text that is all comment markers cannot make the match backtrack.
 _UNWRAPPED = re.compile(
-    r"\s*(BEGIN|SAVEPOINT|RELEASE|COMMIT|END|ROLLBACK|VACUUM|ATTACH|DETACH|PRAGMA)\b",
+    r"(?:\s|--[^\n]*+|/\*(?:[^*]|\*(?!/))*+\*/)*+"
+    r"(BEGIN|SAVEPOINT|RELEASE|COMMIT|END|ROLLBACK|VACUUM|ATTACH|DETACH|PRAGMA)\b",
     re.IGNORECASE,
 )
 
