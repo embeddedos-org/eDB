@@ -63,7 +63,8 @@ db.close()
 ## Quick Start: CLI
 
 ```bash
-# Initialize a new database with default admin user
+# Initialize a new database. It has no users yet; see the REST quick start
+# below for creating the first admin.
 edb init --db my_app.db
 
 # Open interactive SQL shell
@@ -82,21 +83,27 @@ edb serve --host 0.0.0.0 --port 8000 --db my_app.db
 ## Quick Start: REST API
 
 ```bash
-# Start the server
-edb serve
+# Create the first admin. There is no default one. A password needs at least
+# 12 characters, with upper and lower case letters, a digit and a special
+# character; leave --password out to be asked for it instead.
+edb admin create --username admin --password 'Example-Adm1n-Pass!' --db my_app.db
 
-# Register a user
-curl -X POST http://localhost:8000/auth/register \
-  -H "Content-Type: application/json" \
-  -d '{"username": "alice", "password": "secure123", "role": "read_write"}'
+# Start the server
+edb serve --db my_app.db
 
 # Login and get tokens
 curl -X POST http://localhost:8000/auth/login \
   -H "Content-Type: application/json" \
-  -d '{"username": "admin", "password": "admin1234"}'
+  -d '{"username": "admin", "password": "Example-Adm1n-Pass!"}'
 
 # Use the access_token from login response
 TOKEN="<your-access-token>"
+
+# Register another user. A new user is always read_only; an admin raises the
+# role with PUT /admin/users/{user_id}/role.
+curl -X POST http://localhost:8000/auth/register \
+  -H "Content-Type: application/json" \
+  -d '{"username": "alice", "password": "Example-Us3r-Pass!"}'
 
 # Create a table
 curl -X POST http://localhost:8000/sql/tables \
@@ -128,8 +135,8 @@ eDB is configured via environment variables (prefixed with `EDB_`):
 | `EDB_DB_PATH` | `edb_data.db` | Database file path |
 | `EDB_API_HOST` | `127.0.0.1` | API server host |
 | `EDB_API_PORT` | `8000` | API server port |
-| `EDB_JWT_SECRET` | (default) | JWT signing secret — **change in production!** |
-| `EDB_ENCRYPTION_KEY` | (default) | AES-256 encryption key — **change in production!** |
+| `EDB_JWT_SECRET` | random for each run | JWT signing secret. Set it for any persistent deployment: without it, tokens stop working after a restart |
+| `EDB_ENCRYPTION_KEY` | random for each run | AES-256 encryption key. Set it for any persistent deployment: without it, encrypted data from an earlier run cannot be read |
 | `EDB_EBOT_ENABLED` | `true` | Enable ebot AI queries |
 | `EDB_AUDIT_ENABLED` | `true` | Enable audit logging |
 

@@ -11,7 +11,7 @@ All endpoints except `/auth/register`, `/auth/login`, and `/health` require a `B
 ### `GET /health`
 Returns server health status.
 
-**Response:** `{"status": "healthy", "version": "0.1.0"}`
+**Response:** `{"status": "healthy", "version": "3.0.1"}`
 
 ---
 
@@ -22,13 +22,17 @@ Register a new user.
 
 **Body:**
 ```json
-{"username": "alice", "password": "secure123", "role": "read_only"}
+{"username": "alice", "password": "Example-Us3r-Pass!"}
 ```
+
+The password needs at least 12 characters, with upper and lower case letters, a digit and a
+special character; a weaker one is refused with 400. The body carries no role: a new user is
+always `read_only`, and an admin raises it with `PUT /admin/users/{user_id}/role`.
 
 ### `POST /auth/login`
 Authenticate and receive tokens.
 
-**Body:** `{"username": "alice", "password": "secure123"}`
+**Body:** `{"username": "alice", "password": "Example-Us3r-Pass!"}`
 
 **Response:**
 ```json
