@@ -65,6 +65,13 @@
 
 ### Fixed
 
+- `edb check` and the startup warning no longer stop at a trigger on a view SQLite cannot prepare
+  (#445). `find_internal_reach()` lists the columns of every table that has a trigger, and for a
+  view over a table that is gone that raised `sqlite3.OperationalError` out of the whole function:
+  `edb check` printed "Could not check" and exited 2, API startup logged one warning, and nothing
+  was reported, a view over `_edb_users` in the same file included. Each trigger on such a view is
+  now reported as unchecked, like any other object that cannot be prepared, and the rest of the
+  check runs.
 - eBot inserts keep a quoted value whole: `insert name='Ada Lovelace' into users` now inserts
   `Ada Lovelace`. Before, a quoted value stopped at its first space or comma and the rest was dropped
   with no error. `into`, `to` and `in` are recognised as the table separator only outside a quoted

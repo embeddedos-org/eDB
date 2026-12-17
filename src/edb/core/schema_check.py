@@ -97,7 +97,8 @@ def find_internal_reach(conn: sqlite3.Connection) -> list[InternalReach]:
     internal table does not exist yet, the object is reported as reaching it;
     for any other failure it is reported with ``unchecked`` set. A failed
     statement on a table with several triggers cannot be pinned on one of
-    them, so each is reported unchecked. An UPDATE or DELETE on a view that
+    them, so each is reported unchecked. So is every trigger on a view whose
+    columns SQLite cannot list. An UPDATE or DELETE on a view that
     has no INSTEAD OF trigger for it fails as expected and is not reported.
 
     The connection's authorizer is replaced while this runs and removed after.
@@ -174,7 +175,15 @@ def find_internal_reach(conn: sqlite3.Connection) -> list[InternalReach]:
             failed(("view", view), error)
         for table, names in triggers.items():
             seen.clear()
-            columns = _columns(conn, table)
+            try:
+                columns = _columns(conn, table)
+            except sqlite3.Error as e:
+                # A view over a table that is gone has no columns to list. That
+                # is one object SQLite cannot prepare, not the end of the check:
+                # its triggers are reported like any other failure (eDB#445).
+                for name in names:
+                    failed(("trigger", name), str(e))
+                continue
             target = f"main.{_quote(table)}"
             # Every table and view has a column, so the SET list is never empty.
             assignments = ", ".join(f"{_quote(c)} = {_quote(c)}" for c in columns)

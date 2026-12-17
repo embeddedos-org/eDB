@@ -143,6 +143,26 @@ def test_objects_over_a_missing_user_table_are_reported_unchecked(path):
     ]
 
 
+def test_a_trigger_on_a_view_over_a_missing_table_does_not_stop_the_check(path):
+    # eDB#445: listing the broken view's columns raised, so nothing was
+    # reported at all, the view over _edb_users included.
+    _create(
+        path,
+        "CREATE TABLE log (id INTEGER)",
+        "CREATE VIEW broken AS SELECT * FROM log",
+        "CREATE TRIGGER on_broken INSTEAD OF INSERT ON broken BEGIN DELETE FROM items; END",
+        "CREATE TRIGGER on_broken_too INSTEAD OF DELETE ON broken BEGIN DELETE FROM items; END",
+        "DROP TABLE log",
+        "CREATE VIEW staff AS SELECT username, password_hash FROM _edb_users",
+    )
+    assert _find(path) == [
+        InternalReach("view", "broken", (), unchecked="no such table: main.log"),
+        InternalReach("view", "staff", ("_edb_users",)),
+        InternalReach("trigger", "on_broken", (), unchecked="no such table: main.log"),
+        InternalReach("trigger", "on_broken_too", (), unchecked="no such table: main.log"),
+    ]
+
+
 def test_objects_planted_before_the_internal_tables_exist_are_found(tmp_path):
     # srpatcha's case from the review of #369: a file that eDB has not
     # initialised yet. Both objects become live once eDB creates the tables,
