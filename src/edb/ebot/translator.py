@@ -560,10 +560,11 @@ class NLQueryTranslator:
         # Same head-plus-slice shape as the find arm.
         match = _DELETE_HEAD.match(text)
         if match:
-            value = _extract_value(text[match.end() :])
+            value, quoted = _extract_value_quoted(text[match.end() :])
             if value is not None:
                 table = match.group(1)
                 key = match.group(2)
+                value = value if quoted else _coerce_literal(value)
                 return TranslationResult(
                     original_text=text,
                     translated_query={
