@@ -318,6 +318,12 @@ def _extract_value_quoted(raw: str) -> tuple[str | None, bool]:
     value = raw.strip()
     if "\n" in value:
         return None, False
+    # An empty quoted value is the empty string, as the insert rule reads it.
+    # The guards below strip only the opening quote of '' and left the closing
+    # one as the value, so "delete ... where name=''" deleted the rows named
+    # "'" (eDB#467).
+    if len(value) == 2 and value[0] == value[1] and value[0] in _VALUE_QUOTES:
+        return "", True
     # ``len(value) > 1`` mirrors the old ``.+?``, which always kept at least
     # one character and so never consumed a lone quote as a delimiter.
     quoted = False
