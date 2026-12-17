@@ -70,7 +70,8 @@
   as they were, and it only takes bytes that are valid UTF-8: one binary value made every read of
   its table a 500, `SELECT randomblob(8)` was a 500, and an `INSERT ... RETURNING` of a BLOB was
   committed and audited and still answered 500, so a client that retried wrote the row twice. A
-  BLOB is now returned as `{"$base64": "<standard base64>"}`. **Behavior change:** a BLOB whose
+  BLOB is now returned as `{"$base64": "<standard base64>"}`. `POST /ebot/query` returns it the same
+  way: `show all <table>` was a 500 for a table with one binary value. **Behavior change:** a BLOB whose
   bytes happened to be valid UTF-8 was returned as a plain string, which could not be told from
   TEXT; it now takes the same form as any other BLOB.
 - eBot inserts keep a quoted value whole: `insert name='Ada Lovelace' into users` now inserts

@@ -93,3 +93,18 @@ def test_text_that_looks_like_base64_stays_a_string(app_client, h, files):
     execute(app_client, h, "INSERT INTO files VALUES (6, NULL, 'SGk=')")
     resp = app_client.post(f"/sql/tables/{files}/select", json={"where": {"id": 6}}, headers=h)
     assert resp.json()["rows"] == [{"id": 6, "body": None, "name": "SGk="}]
+
+
+def test_ebot_returns_blobs_as_base64_objects(app_client, h, files):
+    resp = app_client.post("/ebot/query", json={"text": f"show all {files}"}, headers=h)
+    assert resp.status_code == 200, resp.text
+    result = resp.json()["result"]
+    assert result["success"] is True
+    assert sorted(result["data"], key=lambda row: row["id"]) == EXPECTED
+
+
+def test_ebot_count_of_a_table_with_blobs_is_unchanged(app_client, h, files):
+    resp = app_client.post("/ebot/query", json={"text": f"count {files}"}, headers=h)
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["result"]["data"] == {"count": 4}
+

@@ -170,8 +170,10 @@ def _table_route_error(
     return HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=guard.refused)
 
 
-def _json_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Return ``rows`` with each BLOB value in the form the SQL routes answer with.
+def json_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Return ``rows`` with each BLOB value in the form the API answers with.
+
+    Used by every route that returns SQL rows: the SQL routes here and eBot's.
 
     A BLOB column, or an expression such as randomblob(8), reads as ``bytes``,
     which JSON has no type for. The response encoder decoded them as UTF-8, so
@@ -190,7 +192,7 @@ def _json_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
     Example::
 
-        _json_rows([{"id": 1, "body": b"\x89PNG"}])
+        json_rows([{"id": 1, "body": b"\x89PNG"}])
         # [{"id": 1, "body": {"$base64": "iVBORw=="}}]
     """
     return [
@@ -270,7 +272,7 @@ def execute_sql(
         )
         # QueryResult is a plain dataclass (not pydantic), so serialize
         # with dataclasses.asdict.
-        return {**asdict(result), "rows": _json_rows(result.rows)}
+        return {**asdict(result), "rows": json_rows(result.rows)}
     except StoredTextError:
         raise  # Damage to the database, not the request: a 500 (eDB#406).
     except Exception as e:
@@ -343,7 +345,7 @@ def get_table_data(
         # select() always returns QueryResult; no hasattr fallback needed.
         return {
             "columns": result.columns,
-            "rows": _json_rows(result.rows),
+            "rows": json_rows(result.rows),
             "row_count": len(result.rows),
         }
     except StoredTextError:
@@ -375,7 +377,7 @@ def select_from_table(
             )
         return {
             "columns": result.columns,
-            "rows": _json_rows(result.rows),
+            "rows": json_rows(result.rows),
             "row_count": len(result.rows),
         }
     except StoredTextError:
