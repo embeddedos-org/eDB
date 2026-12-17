@@ -163,8 +163,8 @@ class FullTextSearch:
                 "before #307, delete one of them from _fts_meta first"
             )
 
-    def _check_is_index_table(self, name: str, tbl: str) -> None:
-        """Refuse a name whose table exists and is not an FTS5 index's own table.
+    def _is_index_table(self, tbl: str) -> bool:
+        """Whether ``tbl`` is free, or is an FTS5 index's own table.
 
         FTS5 keeps each index in shadow tables beside it (_fts_<name>_data,
         _idx, _content, _docsize, _config), and eDB keeps _fts_meta. An index
@@ -178,7 +178,11 @@ class FullTextSearch:
             "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ? COLLATE NOCASE",
             (tbl,),
         ).fetchone()
-        if row is not None and not _FTS5_TABLE.match(row["sql"] or ""):
+        return row is None or _FTS5_TABLE.match(row["sql"] or "") is not None
+
+    def _check_is_index_table(self, name: str, tbl: str) -> None:
+        """Raise for a name whose table is not an FTS5 index's own (eDB#444)."""
+        if not self._is_index_table(tbl):
             raise ValueError(
                 f"Index name '{name}' cannot be used: its table '{tbl}' is not a "
                 "full-text index's own table; it belongs to another index or to eDB"
@@ -286,8 +290,12 @@ class FullTextSearch:
         def drop() -> None:
             self._check_owns_table(name)
             # Nor a table that is part of another index, or eDB's own (eDB#444).
-            self._check_is_index_table(name, tbl)
-            self._e.execute(f"DROP TABLE IF EXISTS {tbl}")
+            # A release before that fix could record such a name; its record is
+            # removed, so the name leaves list_indexes(), and the table stays.
+            if self._is_index_table(tbl):
+                self._e.execute(f"DROP TABLE IF EXISTS {tbl}")
+            elif not self._exists(name):
+                self._check_is_index_table(name, tbl)
             self._e.execute("DELETE FROM _fts_meta WHERE index_name = ?", (name,))
 
         self._write(drop)

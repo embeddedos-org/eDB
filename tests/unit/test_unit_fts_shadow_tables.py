@@ -73,3 +73,34 @@ def test_a_name_with_a_shadow_ending_is_usable_when_no_index_owns_its_table(engi
     fts.drop_index("sensor_data")
     assert fts.list_indexes() == []
     assert _tables(fts) == ["_fts_meta"]
+
+
+# A release before eDB#444 accepted these names and recorded them in _fts_meta.
+@pytest.fixture
+def recorded(fts):
+    for name in ("a_data", "meta"):
+        fts._e.execute(
+            "INSERT INTO _fts_meta (index_name, fields) VALUES (?, ?)", (name, '["title"]')
+        )
+    fts._e.commit()
+    return fts
+
+
+@pytest.mark.parametrize("name", ["a_data", "meta"])
+def test_drop_index_removes_a_name_recorded_before_the_fix_and_keeps_the_table(recorded, name):
+    before = _tables(recorded)
+    recorded.drop_index(name)
+    assert name not in recorded.list_indexes()
+    assert _tables(recorded) == before
+    _index_a_is_intact(recorded)
+    # Once the record is gone the name is refused like any other.
+    with pytest.raises(ValueError, match="cannot be used"):
+        recorded.drop_index(name)
+
+
+@pytest.mark.parametrize("name", ["a_data", "meta"])
+def test_create_index_still_refuses_a_name_recorded_before_the_fix(recorded, name):
+    with pytest.raises(ValueError, match="cannot be used"):
+        recorded.create_index(name, ["title"])
+    _index_a_is_intact(recorded)
+

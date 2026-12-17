@@ -70,10 +70,12 @@
   `_docsize` and `_config` beside it. An index named `a_data` therefore mapped onto a table of index
   `a`: creating it succeeded without creating anything, and dropping it dropped that table, after
   which every search of `a` and every write to it failed with `database disk image is malformed`.
-  `drop_index("a_content")` did the same with no create before it, and `create_index("meta", ...)`
-  recorded an index over eDB's own `_fts_meta` that could never be written. Each now raises
-  `ValueError` and changes nothing. The table is looked up, not the name's ending, so a name such as
-  `sensor_data` is still accepted when no index `sensor` exists.
+  `drop_index("a_content")` dropped a table of `a` too, with no create before it, and
+  `create_index("meta", ...)` recorded an index over eDB's own `_fts_meta` that could never be
+  written. Each now raises `ValueError` and changes nothing. A name of this kind that an earlier
+  release recorded can still be dropped: `drop_index()` removes its record, so it leaves
+  `list_indexes()`, and leaves the table. The table is looked up, not the name's ending, so a name
+  such as `sensor_data` is still accepted when no index `sensor` exists.
 - eBot inserts keep a quoted value whole: `insert name='Ada Lovelace' into users` now inserts
   `Ada Lovelace`. Before, a quoted value stopped at its first space or comma and the rest was dropped
   with no error. `into`, `to` and `in` are recognised as the table separator only outside a quoted
