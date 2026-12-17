@@ -52,7 +52,7 @@ edb = "edb.cli:main"
 
 [project.urls]
 Homepage = "https://github.com/embeddedos-org/eDB"
-Documentation = "https://github.com/embeddedos-org/eDB/tree/main/docs"
+Documentation = "https://github.com/embeddedos-org/eDB/tree/master/docs"
 Repository = "https://github.com/embeddedos-org/eDB"
 Issues = "https://github.com/embeddedos-org/eDB/issues"
 
