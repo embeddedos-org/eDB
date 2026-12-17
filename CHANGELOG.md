@@ -71,7 +71,8 @@
   encoded, and a `doc_id` SQLite cannot bind (a list, text with a lone surrogate) failed the
   document row. The document is now encoded before the first write, as `insert_many()` already
   did, and the two rows are written in one transaction, the document's first. Inside
-  `Database.transaction()` a failed insert leaves nothing pending for the caller to commit.
+  `Database.transaction()` the caller's transaction is used, so a document row that is refused
+  fails before anything is written.
 - eBot inserts keep a quoted value whole: `insert name='Ada Lovelace' into users` now inserts
   `Ada Lovelace`. Before, a quoted value stopped at its first space or comma and the rest was dropped
   with no error. `into`, `to` and `in` are recognised as the table separator only outside a quoted

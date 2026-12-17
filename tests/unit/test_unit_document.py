@@ -768,4 +768,3 @@ def test_insert_into_a_new_collection_is_seen_by_another_connection(tmp_db_path)
             assert other.execute("SELECT doc_id FROM _documents").fetchall() == [("d1",)]
         finally:
             other.close()
-
