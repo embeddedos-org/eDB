@@ -127,6 +127,9 @@ class DocumentStore:
                doc_id: str | None = None) -> Document:
         did = doc_id or str(uuid.uuid4())
         now = _time.time()
+        # Encoded before the first write: a document JSON cannot hold (a set,
+        # bytes) used to raise after the collection had been created (eDB#448).
+        text = json.dumps(data)
         # Auto-create collection
         self._e.execute(
             "INSERT OR IGNORE INTO _doc_collections (name) VALUES (?)", (collection,)
@@ -142,7 +145,7 @@ class DocumentStore:
             " VALUES (?, ?, ?, ?)"
             " ON CONFLICT(doc_id, collection) DO UPDATE SET"
             " data = excluded.data, created_at = excluded.created_at",
-            (did, collection, json.dumps(data), now),
+            (did, collection, text, now),
         )
         self._e.commit()
         return Document(id=did, collection=collection, data=data, created_at=now)
