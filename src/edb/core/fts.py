@@ -22,6 +22,10 @@ CREATE TABLE IF NOT EXISTS _fts_meta (
 # valid suffix of its "_fts_<name>" table; a field name is a column on its own.
 _INDEX_NAME = re.compile(r"[A-Za-z0-9_]+")
 _FIELD_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+# The statement sqlite_master keeps for an index's own table.
+_FTS5_TABLE = re.compile(
+    r"\s*CREATE\s+VIRTUAL\s+TABLE\b.*\bUSING\s+fts5\b", re.IGNORECASE | re.DOTALL
+)
 
 _T = TypeVar("_T")
 
@@ -124,6 +128,7 @@ class FullTextSearch:
                 f"Index '{name}' already exists with fields {json.loads(meta['fields'])}; "
                 "drop it first to change its fields"
             )
+        self._check_is_index_table(name, tbl)
         cols = ", ".join(fields)
         self._e.execute(
             f"CREATE VIRTUAL TABLE IF NOT EXISTS {tbl} "
@@ -156,6 +161,27 @@ class FullTextSearch:
                 f"Index '{name}' maps to the same table as index '{other}': their "
                 "names differ only in case. If both are recorded, which eDB allowed "
                 "before #307, delete one of them from _fts_meta first"
+            )
+
+    def _check_is_index_table(self, name: str, tbl: str) -> None:
+        """Refuse a name whose table exists and is not an FTS5 index's own table.
+
+        FTS5 keeps each index in shadow tables beside it (_fts_<name>_data,
+        _idx, _content, _docsize, _config), and eDB keeps _fts_meta. An index
+        named "a_data" would map onto a shadow table of index "a", and one
+        named "meta" onto _fts_meta: creating it found the table already
+        there, and dropping it dropped part of the other index (eDB#444). The
+        table is looked up rather than the name's ending, so a name such as
+        "sensor_data" stays usable when no index "sensor" owns that table.
+        """
+        row = self._e.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ? COLLATE NOCASE",
+            (tbl,),
+        ).fetchone()
+        if row is not None and not _FTS5_TABLE.match(row["sql"] or ""):
+            raise ValueError(
+                f"Index name '{name}' cannot be used: its table '{tbl}' is not a "
+                "full-text index's own table; it belongs to another index or to eDB"
             )
 
     def _exists(self, name: str) -> bool:
@@ -259,6 +285,8 @@ class FullTextSearch:
         # removed. The DROP and the row's removal are one transaction.
         def drop() -> None:
             self._check_owns_table(name)
+            # Nor a table that is part of another index, or eDB's own (eDB#444).
+            self._check_is_index_table(name, tbl)
             self._e.execute(f"DROP TABLE IF EXISTS {tbl}")
             self._e.execute("DELETE FROM _fts_meta WHERE index_name = ?", (name,))
 

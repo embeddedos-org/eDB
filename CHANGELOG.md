@@ -65,6 +65,15 @@
 
 ### Fixed
 
+- `FullTextSearch.create_index()` and `drop_index()` refuse a name whose table is not an index's own
+  (#444). Index `X` is kept in the table `_fts_X`, and FTS5 keeps `_fts_X_data`, `_idx`, `_content`,
+  `_docsize` and `_config` beside it. An index named `a_data` therefore mapped onto a table of index
+  `a`: creating it succeeded without creating anything, and dropping it dropped that table, after
+  which every search of `a` and every write to it failed with `database disk image is malformed`.
+  `drop_index("a_content")` did the same with no create before it, and `create_index("meta", ...)`
+  recorded an index over eDB's own `_fts_meta` that could never be written. Each now raises
+  `ValueError` and changes nothing. The table is looked up, not the name's ending, so a name such as
+  `sensor_data` is still accepted when no index `sensor` exists.
 - eBot inserts keep a quoted value whole: `insert name='Ada Lovelace' into users` now inserts
   `Ada Lovelace`. Before, a quoted value stopped at its first space or comma and the rest was dropped
   with no error. `into`, `to` and `in` are recognised as the table separator only outside a quoted
