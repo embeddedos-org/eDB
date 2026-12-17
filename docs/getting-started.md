@@ -85,7 +85,8 @@ edb serve --host 0.0.0.0 --port 8000 --db my_app.db
 ```bash
 # Create the first admin. There is no default one. A password needs at least
 # 12 characters, with upper and lower case letters, a digit and a special
-# character; leave --password out to be asked for it instead.
+# character; leave --password out to be asked for it instead. The passwords
+# on this page are examples: choose your own.
 edb admin create --username admin --password 'Example-Adm1n-Pass!' --db my_app.db
 
 # Start the server

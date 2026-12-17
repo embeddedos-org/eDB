@@ -26,7 +26,8 @@ Register a new user.
 ```
 
 The password needs at least 12 characters, with upper and lower case letters, a digit and a
-special character; a weaker one is refused with 400. The body carries no role: a new user is
+special character; a weaker one is refused with 400 (422 if it is shorter than 8 characters or
+longer than 128). The body carries no role: a new user is
 always `read_only`, and an admin raises it with `PUT /admin/users/{user_id}/role`.
 
 ### `POST /auth/login`
