@@ -528,6 +528,22 @@ class TestAdminCreate:
         out = capsys.readouterr().out
         assert "Admin user 'root' created successfully" in out
 
+    def test_a_failed_admin_create_closes_the_database_and_creates_no_admin(
+        self, monkeypatch, tmp_db_path
+    ):
+        # eDB#465: the failure paths now leave through SystemExit.
+        from edb.auth.users import UserManager
+        from edb.core.database import Database
+
+        with pytest.raises(SystemExit):
+            run_cli(
+                monkeypatch,
+                ["admin", "create", "--username", "weak", "--password", "password",
+                 "--db", tmp_db_path],
+            )
+        with Database(tmp_db_path) as db:
+            assert UserManager(db.engine).list_users() == []
+
     def test_admin_create_prompts_when_no_password(self, monkeypatch, tmp_db_path, capsys):
         import getpass
 
@@ -540,14 +556,19 @@ class TestAdminCreate:
 
         answers = iter(["Str0ng!Pass1", "Different!Pass2"])
         monkeypatch.setattr(getpass, "getpass", lambda prompt="": next(answers))
-        run_cli(monkeypatch, ["admin", "create", "--username", "nope", "--db", tmp_db_path])
+        with pytest.raises(SystemExit) as exc:
+            run_cli(monkeypatch, ["admin", "create", "--username", "nope", "--db", tmp_db_path])
+        assert exc.value.code == 1
         assert "Passwords do not match" in capsys.readouterr().out
 
     def test_admin_create_weak_password_rejected(self, monkeypatch, tmp_db_path, capsys):
-        run_cli(
-            monkeypatch,
-            ["admin", "create", "--username", "weak", "--password", "password", "--db", tmp_db_path],
-        )
+        with pytest.raises(SystemExit) as exc:
+            run_cli(
+                monkeypatch,
+                ["admin", "create", "--username", "weak", "--password", "password",
+                 "--db", tmp_db_path],
+            )
+        assert exc.value.code == 1
         out = capsys.readouterr().out
         assert "Password too weak" in out
 
@@ -634,14 +655,16 @@ class TestAdminCreateDuplicate:
         )
         db.close()
 
-        run_cli(
-            monkeypatch,
-            ["admin", "create", "--username", "root", "--password", "Str0ng!Pass1",
-             "--db", tmp_db_path],
-        )
+        with pytest.raises(SystemExit) as exc:
+            run_cli(
+                monkeypatch,
+                ["admin", "create", "--username", "root", "--password", "Str0ng!Pass1",
+                 "--db", tmp_db_path],
+            )
+        assert exc.value.code == 1
         out = capsys.readouterr().out
         # ensure_admin_exists -> create_user raises ValueError; the CLI
-        # catches it and reports instead of crashing.
+        # catches it and reports, with exit status 1, instead of crashing.
         assert "already exists" in out
         assert "created successfully" not in out
 
@@ -653,11 +676,13 @@ class TestAdminCreateDuplicate:
         UserManager(db.engine).ensure_admin_exists("alice", "Str0ng!Pass1")
         db.close()
 
-        run_cli(
-            monkeypatch,
-            ["admin", "create", "--username", "bob", "--password", "Str0ng!Pass2",
-             "--db", tmp_db_path],
-        )
+        with pytest.raises(SystemExit) as exc:
+            run_cli(
+                monkeypatch,
+                ["admin", "create", "--username", "bob", "--password", "Str0ng!Pass2",
+                 "--db", tmp_db_path],
+            )
+        assert exc.value.code == 1
         out = capsys.readouterr().out
         assert "created successfully" not in out
         assert "An admin user already exists; 'bob' was not created." in out

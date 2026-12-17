@@ -146,13 +146,15 @@ def _cmd_admin_create(args: argparse.Namespace) -> None:
         password_confirm = getpass.getpass("Confirm admin password: ")
         if password != password_confirm:
             print("❌ Passwords do not match.")
-            return
+            # Every failure below exits 1 too: a script that provisions the
+            # first admin has only the status to go by (eDB#465).
+            raise SystemExit(1)
 
     try:
         validate_password_strength(password)
     except ValueError as e:
         print(f"❌ {e}")
-        return
+        raise SystemExit(1) from None
 
     db = Database(args.db)
     try:
@@ -161,8 +163,10 @@ def _cmd_admin_create(args: argparse.Namespace) -> None:
             print(f"✅ Admin user '{args.username}' created successfully.")
         else:
             print(f"❌ An admin user already exists; '{args.username}' was not created.")
+            raise SystemExit(1)
     except ValueError as e:
         print(f"❌ {e}")
+        raise SystemExit(1) from None
     finally:
         db.close()
 
