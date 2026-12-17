@@ -65,6 +65,12 @@
 
 ### Fixed
 
+- A password change and a logout are written to the audit log (#466). `POST /auth/password` replaced
+  the credential and signed out every session, and `POST /auth/logout` revoked a session, with no
+  entry for either. A successful change now writes an `auth` entry `password_changed`, a logout
+  writes `logout`, and a change refused for a wrong current password writes
+  `password_change_failed`, as a failed login writes `login_failed`. Each carries the user's id and
+  name and no password or token. A new password refused as too weak writes no entry.
 - eBot inserts keep a quoted value whole: `insert name='Ada Lovelace' into users` now inserts
   `Ada Lovelace`. Before, a quoted value stopped at its first space or comma and the rest was dropped
   with no error. `into`, `to` and `in` are recognised as the table separator only outside a quoted
