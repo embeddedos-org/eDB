@@ -92,8 +92,17 @@ def test_vacuum_still_runs_outside_a_transaction(db):
     assert db.engine.conn.in_transaction is False
 
 
-# A comment before the statement must not change how it runs (eDB#446).
-LEADING_COMMENTS = ["/* tidy */ ", "-- tidy\n", "  /* a */\n-- b\n/* c * d */\t", "/**/"]
+# A comment before the statement must not change how it runs (eDB#446), nor
+# an empty statement: SQLite skips a ";" before the statement the same way.
+LEADING_COMMENTS = [
+    "/* tidy */ ",
+    "-- tidy\n",
+    "  /* a */\n-- b\n/* c * d */\t",
+    "/**/",
+    ";",
+    "; ;\n",
+    ";/* a */;-- b\n;",
+]
 
 
 @pytest.mark.parametrize("comment", LEADING_COMMENTS)
@@ -122,6 +131,7 @@ def test_transaction_control_after_a_comment_runs_as_before(db, comment):
     [
         "/* VACUUM */ UPDATE items SET n = 9 WHERE id = 1 RETURNING n",
         "-- PRAGMA\nUPDATE items SET n = 9 WHERE id = 1 RETURNING n",
+        ";UPDATE items SET n = 9 WHERE id = 1 RETURNING n",
     ],
 )
 def test_a_keyword_inside_the_comment_does_not_unwrap_the_statement(db, sql):
