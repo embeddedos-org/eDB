@@ -77,6 +77,24 @@ def test_register_and_admin_role_change(app_client, h, audit_down):
     assert audit_down == ["user_registered", "role_updated"]
 
 
+# Both are finished changes (the revoked token, the new password), so a failed
+# audit write does not fail them (eDB#466).
+def test_logout(app_client, h, audit_down):
+    resp = app_client.post("/auth/logout", headers=h)
+    assert resp.status_code == 200, resp.text
+    assert app_client.get("/auth/me", headers=h).status_code == 401
+    assert audit_down == ["logout"]
+
+
+def test_password_change(app_client, h, audit_down):
+    body = {"current_password": "Admin@12345678!", "new_password": "N3w-Admin@87654321!"}
+    resp = app_client.post("/auth/password", json=body, headers=h)
+    assert resp.status_code == 200, resp.text
+    user = app_client.app.state.edb.user_manager.authenticate("admin", "N3w-Admin@87654321!")
+    assert user is not None
+    assert audit_down == ["password_changed"]
+
+
 @pytest.mark.parametrize(
     ("path", "body", "action"),
     [

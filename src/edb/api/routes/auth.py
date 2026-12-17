@@ -165,6 +165,14 @@ def change_password(
         # The new password failed the strength rules: a client error, not a 500.
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from e
     if not result:
+        # Recorded like a failed login (eDB#466): a session whose holder does
+        # not know the password. With audit.log(), as it records no change.
+        state.audit.log(
+            event_type="auth",
+            action="password_change_failed",
+            user_id=user["sub"],
+            username=user.get("username"),
+        )
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Wrong current password",
@@ -172,6 +180,12 @@ def change_password(
     # Sign out every existing session, including this one: whoever changes a
     # password because it leaked must also cut off anyone already holding a token.
     state.token_blacklist.revoke_all_for_user(user["sub"])
+    state.log_audit(
+        event_type="auth",
+        action="password_changed",
+        user_id=user["sub"],
+        username=user.get("username"),
+    )
     return {"message": "Password changed; all sessions are signed out, log in again"}
 
 
@@ -187,6 +201,12 @@ def logout(
         refresh = state.jwt_handler.verify_token(body.refresh_token)
         if refresh and refresh.get("type") == "refresh" and refresh.get("sub") == user["sub"]:
             _revoke(state, refresh)
+    state.log_audit(
+        event_type="auth",
+        action="logout",
+        user_id=user["sub"],
+        username=user.get("username"),
+    )
     return {"message": "Logged out successfully"}
 
 

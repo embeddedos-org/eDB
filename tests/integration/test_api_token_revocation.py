@@ -190,3 +190,46 @@ def test_logout_with_a_malformed_jti_does_not_error(app_client):
     assert resp.status_code == 200
     # The real access token used for the logout is still revoked.
     assert app_client.get("/auth/me", headers=_auth(tokens["access_token"])).status_code == 401
+
+
+# A password change and a logout are written to the audit log (eDB#466).
+
+
+def _auth_audit(client):
+    """(action, username) of each auth entry other than the logins, oldest first."""
+    logs = client.app.state.edb.audit.get_logs(event_type="auth", limit=1000)
+    entries = sorted(logs, key=lambda e: e["id"])
+    return [(e["action"], e["username"]) for e in entries if not e["action"].startswith("login")]
+
+
+def test_a_password_change_is_audited_without_the_password(app_client, monkeypatch):
+    own = _login_earlier(app_client, monkeypatch)
+    assert _change_password(app_client, own, ADMIN["password"]).status_code == 200
+    assert _auth_audit(app_client) == [("password_changed", "admin")]
+    logs = app_client.app.state.edb.audit.get_logs(event_type="auth", limit=1000)
+    entry = next(e for e in logs if e["action"] == "password_changed")
+    assert entry["user_id"] == app_client.app.state.edb.user_manager.get_by_username("admin").id
+    assert NEW_PASSWORD not in str(entry) and ADMIN["password"] not in str(entry)
+
+
+def test_a_password_change_with_the_wrong_current_password_is_audited(app_client):
+    tokens = _login(app_client)
+    assert _change_password(app_client, tokens, "not-the-password").status_code == 400
+    assert _auth_audit(app_client) == [("password_change_failed", "admin")]
+
+
+def test_a_password_change_refused_as_too_weak_is_not_audited(app_client):
+    tokens = _login(app_client)
+    body = {"current_password": ADMIN["password"], "new_password": "weakpass"}
+    resp = app_client.post("/auth/password", json=body, headers=_auth(tokens["access_token"]))
+    assert resp.status_code == 400
+    assert _auth_audit(app_client) == []
+
+
+def test_a_logout_is_audited(app_client):
+    tokens = _login(app_client)
+    assert app_client.post("/auth/logout", headers=_auth(tokens["access_token"])).status_code == 200
+    assert _auth_audit(app_client) == [("logout", "admin")]
+    again = _auth(_login(app_client)["access_token"])
+    assert app_client.get("/admin/audit/verify", headers=again).json()["valid"] is True
+
