@@ -65,6 +65,14 @@
 
 ### Fixed
 
+- eBot declines `show <table> where ...` and `count <table> where ...` instead of dropping the
+  condition (#449). The select and count rules read the name after the verb and nothing else, so
+  `count users where age=30` answered with the count of every row and `show users where id=1` with
+  the whole table, at the usual confidence. A `find` whose condition the find rule cannot read
+  (`find users where age > 30`, `find users where name=`) fell through to the same unfiltered
+  select. Each is now the "Could not understand the query" error. Words other than `where` after
+  the name are still ignored (`show all users please`), and `find`/`delete` with one `=` condition
+  work as before.
 - eBot inserts keep a quoted value whole: `insert name='Ada Lovelace' into users` now inserts
   `Ada Lovelace`. Before, a quoted value stopped at its first space or comma and the rest was dropped
   with no error. `into`, `to` and `in` are recognised as the table separator only outside a quoted

@@ -178,6 +178,43 @@ class TestNLQueryTranslator:
         r = self.t.translate("Delete from users where name='Ada'")
         assert r.translated_query["where"] == {"name": "Ada"}
 
+    # eDB#449: the select and count rules read the name and dropped the rest,
+    # so a condition was answered with every row, or with the count of all rows.
+    @pytest.mark.parametrize(
+        "query",
+        [
+            "show users where id=1",
+            "list all users where name=ada",
+            "get users where id = 2",
+            "display the users WHERE id=1",
+            "count users where age=30",
+            "how many users where age=30",
+            "count logs where user=Alice",
+            # A find the find rule cannot read fell through to the select rule.
+            "find users where age > 30",
+            "find users where name=",
+        ],
+    )
+    def test_a_condition_the_rule_cannot_apply_is_declined(self, query):
+        r = self.t.translate(query, context={"tables": ["users"]})
+        assert r.translated_query is None
+        assert r.error.startswith("Could not understand the query")
+
+    def test_a_table_named_where_can_still_be_shown_and_counted(self):
+        assert self.t.translate("show where").translated_query["table"] == "where"
+        assert self.t.translate("count where").translated_query["collection"] == "where"
+
+    def test_words_after_the_name_other_than_where_are_still_ignored(self):
+        r = self.t.translate("show all users please")
+        assert r.translated_query == {"type": "sql", "action": "select", "table": "users"}
+        r = self.t.translate("count orders somewhere")
+        assert r.translated_query["collection"] == "orders"
+
+    def test_find_with_a_condition_it_can_read_is_unchanged(self):
+        r = self.t.translate("find users where name=ada")
+        assert r.translated_query["action"] == "find"
+        assert r.translated_query["filter"] == {"name": "ada"}
+
     def test_count_keeps_case_of_collection(self):
         r = self.t.translate("How many Orders")
         assert r.translated_query["collection"] == "Orders"
