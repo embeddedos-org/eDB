@@ -127,7 +127,12 @@ class TestSQLExecute:
         users = {u["username"]: u for u in app_client.get("/admin/users", headers=h).json()}
         assert users["writer"]["role"] == "read_write"
 
-    @pytest.mark.parametrize("sql", ["BEGIN", "SAVEPOINT sp1"])
+    # After a leading comment too (eDB#446): "-- c\nSAVEPOINT sp1" used to be
+    # wrapped and committed away, and answered 200.
+    @pytest.mark.parametrize(
+        "sql",
+        ["BEGIN", "SAVEPOINT sp1", "-- c\nSAVEPOINT sp1", "/* c\n*/ SAVEPOINT sp1", "-- c\nBEGIN"],
+    )
     def test_transaction_control_rejected(self, app_client, h, sql):
         resp = app_client.post("/sql/execute", json={"sql": sql}, headers=h)
         assert resp.status_code == 400
