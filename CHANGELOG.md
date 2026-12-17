@@ -550,6 +550,13 @@
 
 ### Changed
 
+- `docker-compose.yml` has no fallback for `EDB_JWT_SECRET` or `EDB_ENCRYPTION_KEY` (#443). Both
+  fell back to `change-me-in-production`, so `docker compose up` with nothing set started every
+  deployment on the same two published values, and eDB's own random per-run secret was never used.
+  Compose now stops with an error naming the variable until both are set; the README's Docker
+  section shows how to generate them. `.env.example` set both to a placeholder as well, and now
+  leaves them commented out, as it does `EDB_AUDIT_KEY`: a copied file gets the random per-run
+  secret and its warning until real values are set.
 - **Behavior change: `QueryPlanner.execute()` raises an error that is not the query's fault** (#367).
   It caught every exception and returned it as `success: false` with the exception's text, so a bug
   in eDB looked like a fault in the query, and `POST /ebot/query` answered it with a 400 and that

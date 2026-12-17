@@ -136,7 +136,13 @@ key or the `openai` package, the server refuses to start.
 
 ### Docker
 
+`docker-compose.yml` has no default for `EDB_JWT_SECRET` or
+`EDB_ENCRYPTION_KEY`, and Compose refuses to start until both are set. Generate
+them once and keep them, for example in a `.env` file next to
+`docker-compose.yml`:
+
 ```bash
+python3 -c "import secrets; print('EDB_JWT_SECRET=' + secrets.token_urlsafe(48)); print('EDB_ENCRYPTION_KEY=' + secrets.token_urlsafe(48))" >> .env
 docker compose up --build    # serves the API on port 8000, data in the edb_data volume
 ```
 
