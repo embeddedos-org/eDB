@@ -143,6 +143,60 @@ def test_objects_over_a_missing_user_table_are_reported_unchecked(path):
     ]
 
 
+def test_a_trigger_on_a_view_over_a_missing_table_does_not_stop_the_check(path):
+    # eDB#445: listing the broken view's columns raised, so nothing was
+    # reported at all, the view over _edb_users included.
+    _create(
+        path,
+        "CREATE TABLE log (id INTEGER)",
+        "CREATE VIEW broken AS SELECT * FROM log",
+        "CREATE TRIGGER on_broken INSTEAD OF INSERT ON broken BEGIN DELETE FROM items; END",
+        "CREATE TRIGGER on_broken_too INSTEAD OF DELETE ON broken BEGIN DELETE FROM items; END",
+        "DROP TABLE log",
+        "CREATE VIEW staff AS SELECT username, password_hash FROM _edb_users",
+    )
+    assert _find(path) == [
+        InternalReach("view", "broken", (), unchecked="no such table: main.log"),
+        InternalReach("view", "staff", ("_edb_users",)),
+        InternalReach("trigger", "on_broken", (), unchecked="no such table: main.log"),
+        InternalReach("trigger", "on_broken_too", (), unchecked="no such table: main.log"),
+    ]
+
+
+def test_triggers_on_a_view_over_a_missing_internal_table_are_unchecked(tmp_path):
+    # The view names the internal table and is reported as reaching it; what
+    # the triggers' bodies reach cannot be prepared, so they are unchecked.
+    path = str(tmp_path / "planted.db")
+    _create(
+        path,
+        "CREATE TABLE items (id INTEGER)",
+        "CREATE TABLE _edb_users (username TEXT)",
+        "CREATE VIEW staff AS SELECT username FROM _edb_users",
+        "CREATE TRIGGER t1 INSTEAD OF INSERT ON staff BEGIN DELETE FROM items; END",
+        "CREATE TRIGGER t2 INSTEAD OF DELETE ON staff BEGIN DELETE FROM items; END",
+        "DROP TABLE _edb_users",
+    )
+    assert _find(path) == [
+        InternalReach("view", "staff", ("_edb_users",)),
+        InternalReach("trigger", "t1", (), unchecked="no such table: main._edb_users"),
+        InternalReach("trigger", "t2", (), unchecked="no such table: main._edb_users"),
+    ]
+
+
+def test_a_trigger_on_an_internal_named_view_that_cannot_be_prepared_still_reaches_it(path):
+    _create(
+        path,
+        "CREATE TABLE log (id INTEGER)",
+        "CREATE VIEW _shadow AS SELECT * FROM log",
+        "CREATE TRIGGER t1 INSTEAD OF INSERT ON _shadow BEGIN DELETE FROM items; END",
+        "DROP TABLE log",
+    )
+    assert _find(path) == [
+        InternalReach("view", "_shadow", (), unchecked="no such table: main.log"),
+        InternalReach("trigger", "t1", ("_shadow",)),
+    ]
+
+
 def test_objects_planted_before_the_internal_tables_exist_are_found(tmp_path):
     # srpatcha's case from the review of #369: a file that eDB has not
     # initialised yet. Both objects become live once eDB creates the tables,
