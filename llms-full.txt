@@ -340,6 +340,14 @@ List all tables.
 ### `GET /sql/tables/{table_name}?limit=100&offset=0`
 Get table data. `limit`: integer, 1 to 1000 (default 100); `offset`: integer, 0 to 9223372036854775807 (2**63 - 1), default 0. Out-of-range values return 422.
 
+A `BLOB` value in a row is returned as `{"$base64": "<standard base64 of the bytes>"}` by this
+route, by `POST /sql/tables/{table_name}/select`, by `POST /sql/execute` and in the rows of a
+`POST /ebot/query` result: for example
+`{"id": 2, "body": {"$base64": "iVBORw=="}}`. Every other SQL value is a JSON scalar, so an object
+in a row is always a BLOB. The form is for responses only: to write a BLOB, use a blob literal
+(`x'89504e47'`) in `POST /sql/execute`; the same object sent to the insert or update route is
+stored as JSON text.
+
 ### `POST /sql/tables/{table_name}/select`
 Query with filters.
 

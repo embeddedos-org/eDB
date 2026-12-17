@@ -15,9 +15,11 @@ from edb.api.dependencies import (
     get_app_state,
     require_permission,
 )
+from edb.api.routes.sql import json_rows
 from edb.auth.models import Permission
 from edb.ebot.sanitizer import PromptSanitizer
 from edb.ebot.translator import NLQueryTranslator
+from edb.query.models import QueryType
 from edb.query.parser import QueryParseError, QueryParser
 from edb.query.planner import QueryPlanner
 
@@ -170,6 +172,11 @@ def ebot_query(
                 },
             )
             raise
+        if result.query_type is QueryType.SQL and isinstance(result.data, list):
+            # SQL rows can hold a BLOB's bytes, which model_dump() below decodes
+            # as UTF-8: "show all files" was a 500 for a table with one binary
+            # value (eDB#463). Same form as the SQL routes return.
+            result = result.model_copy(update={"data": json_rows(result.data)})
         response["result"] = result.model_dump(mode="json")
         state.log_audit(
             event_type="ebot",
