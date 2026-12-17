@@ -528,7 +528,7 @@ class TestAdminCreate:
         out = capsys.readouterr().out
         assert "Admin user 'root' created successfully" in out
 
-    def test_a_failed_admin_create_closes_the_database_and_creates_no_admin(
+    def test_a_failed_admin_create_creates_no_user(
         self, monkeypatch, tmp_db_path
     ):
         # eDB#465: the failure paths now leave through SystemExit.

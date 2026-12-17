@@ -753,8 +753,9 @@ edb admin create --username admin
 # Password must be 12+ chars with uppercase, lowercase, digit, and special char
 ```
 
-It exits 0 when the admin was created and 1 when it was not: the password is too weak, the two
-prompted passwords differ, the username is taken, or an admin already exists.
+It exits 0 when the admin was created and 1 when it was not: for example the password is too weak,
+the two prompted passwords differ, the username is not valid or is taken, or an admin already
+exists.
 
 ### `edb shell`
 
