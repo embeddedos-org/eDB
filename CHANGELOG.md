@@ -65,6 +65,13 @@
 
 ### Fixed
 
+- Graph writes are written to the audit log (#461). `POST /graph/nodes`, `DELETE /graph/nodes/{id}`
+  and `POST /graph/edges` changed data and left no entry, unlike the key-value, document and SQL
+  write routes. Each now writes one `query` entry after its change: `graph_add_node` (with the
+  node's id and label), `graph_delete_node` (the node's id) and `graph_add_edge` (the edge's id, its
+  two node ids and its relationship). Properties are not recorded. A request that changes nothing
+  (a 404) writes no entry, and an entry that cannot be written is logged and does not fail the
+  request, as for the other stores (#367).
 - eBot inserts keep a quoted value whole: `insert name='Ada Lovelace' into users` now inserts
   `Ada Lovelace`. Before, a quoted value stopped at its first space or comma and the rest was dropped
   with no error. `into`, `to` and `in` are recognised as the table separator only outside a quoted
