@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import base64
 import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import asdict
-from typing import Annotated, Any, cast
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
@@ -169,6 +170,40 @@ def _table_route_error(
     return HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=guard.refused)
 
 
+def _json_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Return ``rows`` with each BLOB value in the form the SQL routes answer with.
+
+    A BLOB column, or an expression such as randomblob(8), reads as ``bytes``,
+    which JSON has no type for. The response encoder decoded them as UTF-8, so
+    any other bytes were a 500, on a read of the table and on a RETURNING write
+    that was already committed (eDB#463). Each becomes ``{"$base64": "..."}``,
+    standard base64 of the bytes. An object rather than a bare string so that a
+    BLOB cannot be taken for TEXT: every other SQL value is a JSON scalar, so
+    an object in a row is always a BLOB. All bytes take this form, those that
+    are valid UTF-8 too, so a value's form does not depend on its content.
+
+    Args:
+        rows: Rows as the relational store returns them. Not modified.
+
+    Returns:
+        New rows, equal to ``rows`` except that each bytes value is replaced.
+
+    Example::
+
+        _json_rows([{"id": 1, "body": b"\x89PNG"}])
+        # [{"id": 1, "body": {"$base64": "iVBORw=="}}]
+    """
+    return [
+        {
+            name: {"$base64": base64.b64encode(value).decode("ascii")}
+            if isinstance(value, bytes)
+            else value
+            for name, value in row.items()
+        }
+        for row in rows
+    ]
+
+
 class SQLExecuteRequest(BaseModel):
     sql: str
     params: list[Any] | None = None
@@ -235,7 +270,7 @@ def execute_sql(
         )
         # QueryResult is a plain dataclass (not pydantic), so serialize
         # with dataclasses.asdict.
-        return cast(dict[str, Any], asdict(result))
+        return {**asdict(result), "rows": _json_rows(result.rows)}
     except StoredTextError:
         raise  # Damage to the database, not the request: a 500 (eDB#406).
     except Exception as e:
@@ -306,7 +341,11 @@ def get_table_data(
         with _guarded(state, guard):
             result = state.database.sql.select(table_name, limit=limit, offset=offset)
         # select() always returns QueryResult; no hasattr fallback needed.
-        return {"columns": result.columns, "rows": result.rows, "row_count": len(result.rows)}
+        return {
+            "columns": result.columns,
+            "rows": _json_rows(result.rows),
+            "row_count": len(result.rows),
+        }
     except StoredTextError:
         raise  # Damage to the database, not the request: a 500 (eDB#406).
     except Exception as e:
@@ -334,7 +373,11 @@ def select_from_table(
                 limit=request.limit,
                 offset=request.offset,
             )
-        return {"columns": result.columns, "rows": result.rows, "row_count": len(result.rows)}
+        return {
+            "columns": result.columns,
+            "rows": _json_rows(result.rows),
+            "row_count": len(result.rows),
+        }
     except StoredTextError:
         raise  # Damage to the database, not the request: a 500 (eDB#406).
     except Exception as e:
