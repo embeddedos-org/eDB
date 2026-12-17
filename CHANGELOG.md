@@ -65,6 +65,12 @@
 
 ### Fixed
 
+- eBot reads an empty quoted value, `''` or `""`, as the empty string in `find`, `delete` and
+  `get key` (#467). It read it as a value of one quote character, so
+  `delete from users where name=''` deleted the rows named `'` and kept the rows whose name is
+  empty. The insert rule already read `''` as the empty string. **Behavior change:** text that
+  filtered on a single quote character by writing `''` now filters on the empty string; write `'`
+  for the quote character.
 - eBot inserts keep a quoted value whole: `insert name='Ada Lovelace' into users` now inserts
   `Ada Lovelace`. Before, a quoted value stopped at its first space or comma and the rest was dropped
   with no error. `into`, `to` and `in` are recognised as the table separator only outside a quoted

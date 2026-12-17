@@ -236,6 +236,24 @@ class TestNLQueryTranslator:
         assert r.translated_query["filter"] == {"name": "alice"}
         assert isinstance(r.translated_query["filter"]["name"], str)
 
+    # eDB#467: '' and "" were read as a value of one quote character.
+    @pytest.mark.parametrize("empty", ["''", '""'])
+    def test_an_empty_quoted_value_is_the_empty_string(self, empty):
+        r = self.t.translate(f"find users where name={empty}")
+        assert r.translated_query["filter"] == {"name": ""}
+        r = self.t.translate(f"delete from users where name = {empty} ")
+        assert r.translated_query["where"] == {"name": ""}
+        r = self.t.translate(f"get key {empty}")
+        assert r.translated_query == {"type": "kv", "action": "get", "key": ""}
+
+    @pytest.mark.parametrize(
+        ("value", "expected"),
+        [("'", "'"), ('"', '"'), ("'\"", '"'), ("'a'", "a"), ("'''", "'")],
+    )
+    def test_other_values_made_of_quotes_are_read_as_before(self, value, expected):
+        r = self.t.translate(f"delete from users where name={value}")
+        assert r.translated_query["where"] == {"name": expected}
+
     def test_find_quoted_numeric_value_stays_string(self):
         """Quoting is the only way to ask for the stored string "25" rather than 25."""
         for query in ('find users where id="25"', "find users where id='25'"):
