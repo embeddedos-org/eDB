@@ -42,6 +42,14 @@ def add_node(
     user: Annotated[dict[str, Any], Depends(require_permission(Permission.DB_WRITE))],
 ) -> dict[str, Any]:
     node = state.database.graph.add_node(request.label, request.properties, request.node_id)
+    # Graph writes are audited like the other stores' (eDB#461): after the
+    # change, with what identifies it and not its properties.
+    state.log_audit(
+        event_type="query",
+        action="graph_add_node",
+        user_id=user.get("sub"),
+        details={"node_id": node["id"], "label": node["label"]},
+    )
     return cast(dict[str, Any], node)
 
 
@@ -80,6 +88,12 @@ def delete_node(
     deleted = state.database.graph.delete_node(node_id)
     if not deleted:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Node not found")
+    state.log_audit(
+        event_type="query",
+        action="graph_delete_node",
+        user_id=user.get("sub"),
+        details={"node_id": node_id},
+    )
     return {"deleted": True}
 
 
@@ -101,6 +115,17 @@ def add_edge(
         # (eDB#312), so 404 is right; its TypeError cannot happen here, since
         # the request model makes both ids a str.
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    state.log_audit(
+        event_type="query",
+        action="graph_add_edge",
+        user_id=user.get("sub"),
+        details={
+            "edge_id": edge["id"],
+            "source_id": edge["source_id"],
+            "target_id": edge["target_id"],
+            "relationship": edge["relationship"],
+        },
+    )
     return cast(dict[str, Any], edge)
 
 

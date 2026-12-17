@@ -112,3 +112,60 @@ def test_add_edge_with_a_missing_node_returns_404(graph, h, source_id, target_id
     assert resp.status_code == 404
     assert resp.json()["detail"] == detail
     assert graph.get("/graph/stats", headers=h).json()["edge_count"] == 3
+
+
+# Graph writes are audited, like the other stores' writes (eDB#461).
+
+
+def _graph_audit(client):
+    """(action, user_id, details) of each graph entry, oldest first."""
+    logs = client.app.state.edb.audit.get_logs(event_type="query", limit=1000)
+    entries = [e for e in logs if e["action"].startswith("graph_")]
+    return [(e["action"], e["user_id"], e["details"]) for e in sorted(entries, key=lambda e: e["id"])]
+
+
+def test_each_graph_write_leaves_an_audit_entry(app_client, h):
+    admin = app_client.get("/auth/me", headers=h).json()["id"]
+    a = app_client.post(
+        "/graph/nodes",
+        json={"label": "Person", "node_id": "a", "properties": {"secret": "s3cr3t"}},
+        headers=h,
+    )
+    assert a.status_code == 201
+    b = app_client.post("/graph/nodes", json={"label": "Company"}, headers=h).json()
+    edge = app_client.post(
+        "/graph/edges",
+        json={"source_id": "a", "target_id": b["id"], "relationship": "WORKS_AT"},
+        headers=h,
+    ).json()
+    assert app_client.delete("/graph/nodes/a", headers=h).status_code == 200
+
+    assert _graph_audit(app_client) == [
+        ("graph_add_node", admin, {"node_id": "a", "label": "Person"}),
+        ("graph_add_node", admin, {"node_id": b["id"], "label": "Company"}),
+        (
+            "graph_add_edge",
+            admin,
+            {
+                "edge_id": edge["id"],
+                "source_id": "a",
+                "target_id": b["id"],
+                "relationship": "WORKS_AT",
+            },
+        ),
+        ("graph_delete_node", admin, {"node_id": "a"}),
+    ]
+    assert app_client.get("/admin/audit/verify", headers=h).json()["valid"] is True
+
+
+def test_a_graph_request_that_changes_nothing_leaves_no_audit_entry(app_client, h):
+    assert app_client.delete("/graph/nodes/nope", headers=h).status_code == 404
+    resp = app_client.post(
+        "/graph/edges",
+        json={"source_id": "nope", "target_id": "nope", "relationship": "KNOWS"},
+        headers=h,
+    )
+    assert resp.status_code == 404
+    assert app_client.get("/graph/nodes", headers=h).status_code == 200
+    assert _graph_audit(app_client) == []
+

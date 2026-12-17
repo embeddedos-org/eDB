@@ -57,6 +57,28 @@ def test_document_insert_update_delete(app_client, h, audit_down):
     assert audit_down == ["doc_insert", "doc_update", "doc_delete"]
 
 
+def test_graph_node_and_edge_writes(app_client, h, audit_down):
+    for node_id in ("a", "b"):
+        resp = app_client.post(
+            "/graph/nodes", json={"label": "Person", "node_id": node_id}, headers=h
+        )
+        assert resp.status_code == 201, resp.text
+    resp = app_client.post(
+        "/graph/edges",
+        json={"source_id": "a", "target_id": "b", "relationship": "KNOWS"},
+        headers=h,
+    )
+    assert resp.status_code == 201, resp.text
+    assert app_client.delete("/graph/nodes/a", headers=h).status_code == 200
+    assert app_client.get("/graph/stats", headers=h).json() == {"node_count": 1, "edge_count": 0}
+    assert audit_down == [
+        "graph_add_node",
+        "graph_add_node",
+        "graph_add_edge",
+        "graph_delete_node",
+    ]
+
+
 def test_raw_sql(app_client, h, audit_down):
     # It answered 400 "database is locked": the route's except caught the audit error.
     resp = app_client.post("/sql/execute", json={"sql": "CREATE TABLE t (id INTEGER)"}, headers=h)
