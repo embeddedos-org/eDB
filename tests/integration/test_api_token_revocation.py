@@ -232,4 +232,3 @@ def test_a_logout_is_audited(app_client):
     assert _auth_audit(app_client) == [("logout", "admin")]
     again = _auth(_login(app_client)["access_token"])
     assert app_client.get("/admin/audit/verify", headers=again).json()["valid"] is True
-
