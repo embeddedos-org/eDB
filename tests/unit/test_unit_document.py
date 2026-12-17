@@ -722,9 +722,10 @@ def test_find_refuses_a_limit_or_offset_that_is_not_an_int(store, bad):
             store.find("c", **kwargs)
 
 
-def test_insert_of_a_document_json_cannot_hold_writes_nothing(db):
+@pytest.mark.parametrize("value", [{1, 2}, b"\x89PNG"])
+def test_insert_of_a_document_json_cannot_hold_writes_nothing(db, value):
     # eDB#448: the collection was created before the document was encoded.
     with pytest.raises(TypeError):
-        db.docs.insert("typo", {"tags": {1, 2}})
+        db.docs.insert("typo", {"tags": value})
     assert db.docs.list_collections() == []
     assert db.docs.count("typo") == 0
