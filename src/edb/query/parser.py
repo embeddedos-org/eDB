@@ -144,6 +144,11 @@ class QueryParser:
         action = self._lower_str(q, "action")
         if action not in self.VALID_KV_ACTIONS:
             raise QueryParseError(f"Invalid KV action '{action}'. Valid: {self.VALID_KV_ACTIONS}")
+        # Checked here, not in the planner: KVQuery.value is None both for a
+        # missing value and for null, which is a value like any other. A missing
+        # key is left to the planner, which reports it for every action.
+        if action == "set" and q.get("key") and "value" not in q:
+            raise QueryParseError("KV 'set' requires a 'value' field")
 
         kv_query = KVQuery(
             action=action,
