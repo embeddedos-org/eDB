@@ -207,6 +207,8 @@
   `BEGIN`. They opened their own transaction with `BEGIN`, which raised `cannot start a transaction
   within a transaction` there and rolled back the caller's whole transaction. They now use a savepoint,
   which nests; outside a transaction they still commit on their own.
+- An insert or update with no data, and a table with no columns, raise `ValueError` naming the empty
+  argument. They reached SQLite and failed with `near ")": syntax error`, which the SQL routes returned.
 - `EDB_EBOT_ENABLED=false` turns eBot off (part of #383). The setting was read by nothing, so
   `POST /ebot/query` was always served. With it false, the API leaves out the eBot routes: the route
   answers 404 and is not in the OpenAPI schema. eBot stays on by default.
