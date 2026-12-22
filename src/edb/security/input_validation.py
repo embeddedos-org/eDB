@@ -23,8 +23,8 @@ class InputValidator:
         r"'\s*OR\s+1\s*=\s*1",
         r"--\s*$",
         r"/\*.*\*/",
-        r"UNION\s+SELECT",
-        r"EXEC(\s+|\()",
+        r"\bUNION\s+SELECT",
+        r"\bEXEC(\s+|\()",
         r"xp_cmdshell",
     ]
 
@@ -42,8 +42,8 @@ class InputValidator:
         r"disregard\s+(previous|above|all)",
         r"forget\s+(everything|your\s+instructions)",
         r"you\s+are\s+now\s+",
-        r"act\s+as\s+(a|an)\s+",
-        r"system\s*:\s*",
+        r"\bact\s+as\s+(a|an)\s+",
+        r"\bsystem\s*:\s*",
         r"<\s*script\b",
         r"javascript\s*:",
     ]
