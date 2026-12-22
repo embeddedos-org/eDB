@@ -403,6 +403,8 @@
   #223 step 2, not this change. These routes also inherit the 100-level nesting limit the KV and
   document routes gained in #220, validating each written object as one value so the object itself
   counts toward the limit.
+- eBot no longer refuses text because a word contains an injection keyword, such as
+  `Filesystem: ext4` or `contact as a friend`. The keywords themselves are still refused.
 - `FullTextSearch.index_document()` indexes a field that holds `None` as empty text. It used `str()`,
   so the field was stored as the word `None`: a search for `none` matched the document and its result
   reported the field as `"None"` instead of `""`.
