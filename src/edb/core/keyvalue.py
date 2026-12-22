@@ -219,12 +219,19 @@ class KeyValueStore:
             ).fetchall()
         return [r["key"] for r in rows]
 
-    def count(self) -> int:
-        now = time.time()
-        row = self._e.execute(
-            "SELECT COUNT(*) as c FROM _kv WHERE expires_at IS NULL OR expires_at >= ?",
-            (now,)
-        ).fetchone()
+    def count(self, prefix: str = "") -> int:
+        """Return how many live keys there are, or how many start with `prefix`."""
+        sql = "SELECT COUNT(*) as c FROM _kv WHERE (expires_at IS NULL OR expires_at >= ?)"
+        params: list[Any] = [time.time()]
+        if prefix:
+            # The range list_keys() uses, so both match the same keys.
+            sql += " AND key >= ?"
+            params.append(prefix)
+            upper = _prefix_upper_bound(prefix)
+            if upper is not None:
+                sql += " AND key < ?"
+                params.append(upper)
+        row = self._e.execute(sql, tuple(params)).fetchone()
         return row["c"] if row else 0
 
     def prune_expired(self) -> int:

@@ -379,7 +379,7 @@ class QueryPlanner:
             return UnifiedQueryResult(query_type=QueryType.KV, data={"exists": exists}, row_count=1)
 
         elif q.action == "count":
-            cnt = store.count()
+            cnt = store.count(q.prefix or "")
             return UnifiedQueryResult(query_type=QueryType.KV, data={"count": cnt}, row_count=cnt)
 
         return UnifiedQueryResult(

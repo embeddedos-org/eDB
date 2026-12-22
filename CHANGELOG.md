@@ -305,6 +305,8 @@
   without the writes that were still in the `-wal`. Make backups with `edb backup`, which copies a
   consistent database. Stop the server before restoring: a running one keeps writing to the database
   it had open.
+- A query-layer `kv` `count` applies its `prefix`; it counted every key. `KeyValueStore.count()`
+  takes a `prefix`, with the same meaning as in `list_keys()`.
 - An admin can no longer change their own role: `PUT /admin/users/{user_id}/role` on yourself is
   rejected with 400 `Cannot change your own role`, as deactivating yourself already was. Before, the
   only admin could demote themselves and leave nobody able to manage users through the API.
