@@ -208,6 +208,7 @@ eDB/
 │   ├── edb/                  # Python backend
 │   │   ├── api/              # FastAPI routes and dependencies
 │   │   ├── auth/             # JWT, users, RBAC
+│   │   ├── core/             # Storage engine and the five stores
 │   │   ├── ebot/             # AI/NLP query interface
 │   │   ├── query/            # Query parser and planner
 │   │   ├── security/         # Encryption, audit, input validation
@@ -312,10 +313,12 @@ from edb.core.database import Database
 
 db = Database("my_data.db")
 
-# All three models in one database
+# All in one database
 db.sql      # SQL engine
 db.docs     # Document store
 db.kv       # Key-value store
+db.graph    # Graph store (4.5)
+db.fts      # Full-text search (4.5)
 
 # Close when done
 db.close()
@@ -354,6 +357,40 @@ CREATE INDEX _kv_expires_at_idx ON _kv(expires_at);
 ```
 
 These are the statements eDB runs, as `sqlite_master` holds them. All of eDB's own tables start with `_`: besides these, `_graph_nodes`, `_graph_edges` and `_fts_meta` (plus one FTS5 table per full-text index) hold the graph and search data, and the API adds `_edb_users`, `_edb_audit_log` and `_edb_token_blacklist`. `edb.core.tables` lists them. They are internal, and their layout can change between releases. The HTTP API refuses SQL that touches them (`POST /sql/execute` and the table routes reject any table whose name starts with `_` or `sqlite_`), but the Python library does not guard them: `db.sql.execute_raw()` can read or even drop them, so leave them alone.
+
+## 4.5 Graph and Full-Text Search
+
+The graph store holds nodes with a label and properties, and directed edges between them:
+
+```python
+from edb.core.database import Database
+
+with Database(":memory:") as db:
+    for name in ("alice", "bob", "carol"):
+        db.graph.add_node("person", {"name": name}, node_id=name)
+    db.graph.add_edge("alice", "bob", "knows")
+    db.graph.add_edge("bob", "carol", "knows")
+
+    reached = db.graph.traverse("alice", relationship="knows", depth=2)
+    [node["id"] for node in reached]  # ['alice', 'bob', 'carol']
+    db.graph.shortest_path("alice", "carol")  # ['alice', 'bob', 'carol']
+```
+
+Full-text search uses SQLite's FTS5. An index holds the fields you name, and you add each document to it yourself: it does not follow the document store.
+
+```python
+from edb.core.database import Database
+from edb.core.fts import quote_query
+
+with Database(":memory:") as db:
+    db.fts.create_index("notes", ["title", "body"])
+    db.fts.index_document("notes", "n1", {"title": "Pump", "body": "Replace the C++ driver"})
+    db.fts.index_document("notes", "n2", {"title": "Valve", "body": "Check the seal"})
+
+    [hit.doc_id for hit in db.fts.search("notes", "driver")]  # ['n1']
+    # quote_query() searches for text as it is; "C++" alone is a malformed query
+    [hit.doc_id for hit in db.fts.search("notes", quote_query("C++"))]  # ['n1']
+```
 
 ---
 
