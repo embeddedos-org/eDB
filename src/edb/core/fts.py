@@ -23,6 +23,9 @@ CREATE TABLE IF NOT EXISTS _fts_meta (
 _INDEX_NAME = re.compile(r"[A-Za-z0-9_]+")
 _FIELD_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
+# "doc_id" is the index's own column; "rank" and "rowid" are FTS5's.
+_RESERVED_FIELDS = frozenset({"doc_id", "rank", "rowid"})
+
 _T = TypeVar("_T")
 
 
@@ -67,9 +70,21 @@ class FullTextSearch:
         return f"_fts_{name}"
 
     def create_index(self, name: str, fields: list[str]) -> None:
+        # A str is a sequence too: "title" would be read as the fields t, i, t, l, e.
+        if not isinstance(fields, (list, tuple)):
+            raise TypeError(f"fields must be a list of names, not {type(fields).__name__}")
+        if not fields:
+            raise ValueError("fields must not be empty; an index needs at least one")
+        seen: set[str] = set()
         for f in fields:
             if not isinstance(f, str) or not _FIELD_NAME.fullmatch(f):
                 raise ValueError(f"Invalid field name: {f!r}")
+            # Column names ignore case.
+            if f.lower() in _RESERVED_FIELDS:
+                raise ValueError(f"Field name {f!r} is reserved")
+            if f.lower() in seen:
+                raise ValueError(f"Field {f!r} is given twice")
+            seen.add(f.lower())
         tbl = self._table(name)
         # The checks below, the CREATE and the metadata row are one write
         # transaction: two calls at the same time with "Articles" and "articles"
