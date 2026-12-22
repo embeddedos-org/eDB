@@ -503,6 +503,8 @@
   savepoint is now also opened inside the protected block, as `GraphStore.delete_node()` opens its
   transaction, so an interrupt that lands just after it opens is undone too; if the `SAVEPOINT`
   itself fails, nothing is rolled back. The other stores already handled this.
+- The web UI's demo query editor refuses a `SELECT` it cannot run. It ignored a column list, `WHERE`
+  and `LIMIT`, and showed the whole table as the result.
 - `PUT /kv/keys` returns 409 instead of storing an entry that could never be read over HTTP:
   `GET /kv/keys` lists keys, so an entry under the key `keys` could be written and deleted but not
   read back (#316). The key is reserved for writes over HTTP; `DELETE /kv/keys` still removes an
