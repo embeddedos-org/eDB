@@ -24,11 +24,17 @@ logger = logging.getLogger("edb.api")
 
 
 def _json_safe(value: Any) -> Any:
-    """Replace NaN and infinities, which JSON cannot encode, with their string form."""
+    """Replace what a JSON response cannot hold with a text form of it.
+
+    NaN and infinities become their names, and half of a surrogate pair, which
+    UTF-8 cannot encode, its escape.
+    """
     if isinstance(value, float) and not math.isfinite(value):
         return str(value)
+    if isinstance(value, str):
+        return value.encode("utf-8", "backslashreplace").decode("utf-8")
     if isinstance(value, dict):
-        return {k: _json_safe(v) for k, v in value.items()}
+        return {_json_safe(k): _json_safe(v) for k, v in value.items()}
     if isinstance(value, list):
         return [_json_safe(v) for v in value]
     return value

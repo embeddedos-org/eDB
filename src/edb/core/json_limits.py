@@ -21,8 +21,8 @@ MAX_JSON_DEPTH = 100
 def check_json_value(value: Any) -> Any:
     """Return `value` unchanged, or raise ValueError if eDB must not store it.
 
-    Refused: NaN and infinities, nesting deeper than MAX_JSON_DEPTH, and a dict
-    key that is not a string, which json.dumps() would turn into one, so 1 and
+    Refused: NaN and infinities, nesting deeper than MAX_JSON_DEPTH, text that is
+    not valid Unicode (half of a surrogate pair, as in "\\ud800"), and a dict key that is not a string, which json.dumps() would turn into one, so 1 and
     "1" would collide in the stored object (eDB#318).
     """
     return _check(value, storable_as_json=False)
@@ -44,6 +44,14 @@ def check_json_storable(value: Any) -> Any:
 _JSON_SCALARS = (str, int, float, type(None))
 
 
+def _check_text(text: str) -> None:
+    """Refuse text UTF-8 cannot encode: it was stored, and then no response could carry it."""
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        raise ValueError("text holds half of a surrogate pair, which is not valid Unicode") from None
+
+
 def _check(value: Any, storable_as_json: bool) -> Any:
     # Python's JSON parser accepts NaN and Infinity, but they are not valid JSON.
     # Stored as-is, they were written to the database as invalid JSON and read
@@ -60,10 +68,13 @@ def _check(value: Any, storable_as_json: bool) -> Any:
             )
         if isinstance(item, float) and not math.isfinite(item):
             raise ValueError("NaN and Infinity are not valid JSON numbers")
+        if isinstance(item, str):
+            _check_text(item)
         if isinstance(item, dict):
             for key, child in item.items():
                 if not isinstance(key, str):
                     raise ValueError(f"JSON object keys must be strings, not {key!r}")
+                _check_text(key)
                 stack.append((child, depth + 1))
         elif isinstance(item, (list, tuple)):
             # A tuple never comes from JSON, but a Python caller of the query layer

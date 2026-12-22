@@ -416,6 +416,9 @@
 - `GET /graph/nodes?label=` no longer scans every node: `_graph_nodes` gains an index on `label`,
   named `idx_graph_nodes_label`. The index is created on the next open of an existing database and
   changes no results.
+- A document, key-value value, graph property or SQL row holding half of a surrogate pair is refused
+  (422). It was stored, and every response that included it was then a 500. The 422
+  repeats the rejected text in escaped form, so it can be sent.
 - `GraphStore.add_edge()` and `POST /graph/edges` refuse an edge whose source or target node does
   not exist (#312): `add_edge()` raises `ValueError` naming the missing node and the route returns
   404 with that message. Before, the edge was stored with no node owning it, and a node created
