@@ -17,7 +17,7 @@ export default function QueryEditor({ tables }: QueryEditorProps) {
     if (q.startsWith('SELECT')) {
       const match = query.match(/FROM\s+(\w+)/i);
       const tableName = match?.[1];
-      const table = tables.find((t) => t.name === tableName);
+      const table = tables.find((t) => t.name.toLowerCase() === tableName?.toLowerCase());
       if (!table) {
         setIsError(true);
         setResults(`Error: Table "${tableName || '?'}" not found.`);
