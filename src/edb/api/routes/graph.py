@@ -25,6 +25,8 @@ class AddEdgeRequest(BaseModel):
     target_id: str
     relationship: str
     properties: FiniteJSONObject | None = None
+    # Strict: a JSON number only, so true and "2" are refused, not converted.
+    weight: float = Field(default=1.0, allow_inf_nan=False, strict=True)
 
 
 class TraverseRequest(BaseModel):
@@ -95,6 +97,7 @@ def add_edge(
             request.target_id,
             request.relationship,
             request.properties,
+            request.weight,
         )
     except ValueError as exc:
         # add_edge() raises ValueError only for a node that does not exist

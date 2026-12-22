@@ -462,7 +462,9 @@ Add an edge.
 
 `properties` must be valid JSON; `NaN` and infinities, at any depth, and values nested more than 100 levels deep, return 422.
 
-**Body:** `{"source_id": "...", "target_id": "...", "relationship": "knows", "properties": {...}}`
+**Body:** `{"source_id": "...", "target_id": "...", "relationship": "knows", "properties": {...}, "weight": 2.5}`
+
+`weight`: a finite number, optional (default 1.0). Anything else returns 422.
 
 ### `GET /graph/nodes/{node_id}/edges?direction=both`
 List a node's edges. `direction`: one of `out`, `in`, `both` (default `both`); anything else returns 422. `relationship` optionally filters by relationship.
