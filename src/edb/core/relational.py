@@ -489,4 +489,6 @@ class RelationalStore:
         rows = cur.fetchall()
         result_rows = [dict(r) for r in rows] if rows else []
         cols = [d[0] for d in cur.description] if cur.description else []
-        return QueryResult(rows=result_rows, affected_rows=cur.rowcount, columns=cols)
+        # sqlite3 reports -1 for a statement with no row count, such as SELECT or
+        # CREATE TABLE: no row was affected.
+        return QueryResult(rows=result_rows, affected_rows=max(cur.rowcount, 0), columns=cols)
