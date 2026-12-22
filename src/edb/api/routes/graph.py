@@ -45,7 +45,22 @@ def add_node(
     return cast(dict[str, Any], node)
 
 
-@router.get("/nodes/{node_id}")
+# ":path", as for KV keys: an id may hold a "/", and "%2F" is decoded before
+# routing. Before the node route, whose pattern matches this path too.
+@router.get("/nodes/{node_id:path}/edges")
+def get_edges(
+    node_id: str,
+    state: Annotated[AppState, Depends(get_app_state)],
+    user: Annotated[dict[str, Any], Depends(require_permission(Permission.DB_READ))],
+    # Any other value used to fall through to "both" without an error.
+    direction: Literal["out", "in", "both"] = "both",
+    relationship: str | None = None,
+) -> dict[str, Any]:
+    edges = state.database.graph.get_edges(node_id, direction, relationship)
+    return {"edges": edges, "count": len(edges)}
+
+
+@router.get("/nodes/{node_id:path}")
 def get_node(
     node_id: str,
     state: Annotated[AppState, Depends(get_app_state)],
@@ -71,7 +86,7 @@ def find_nodes(
     return cast(dict[str, Any], {"nodes": nodes, "count": len(nodes)})
 
 
-@router.delete("/nodes/{node_id}")
+@router.delete("/nodes/{node_id:path}")
 def delete_node(
     node_id: str,
     state: Annotated[AppState, Depends(get_app_state)],
@@ -102,19 +117,6 @@ def add_edge(
         # the request model makes both ids a str.
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     return cast(dict[str, Any], edge)
-
-
-@router.get("/nodes/{node_id}/edges")
-def get_edges(
-    node_id: str,
-    state: Annotated[AppState, Depends(get_app_state)],
-    user: Annotated[dict[str, Any], Depends(require_permission(Permission.DB_READ))],
-    # Any other value used to fall through to "both" without an error.
-    direction: Literal["out", "in", "both"] = "both",
-    relationship: str | None = None,
-) -> dict[str, Any]:
-    edges = state.database.graph.get_edges(node_id, direction, relationship)
-    return {"edges": edges, "count": len(edges)}
 
 
 @router.post("/traverse")

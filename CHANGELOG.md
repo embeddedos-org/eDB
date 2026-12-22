@@ -316,6 +316,8 @@
   be left before this change. `UserManager.ensure_admin_exists()` counted deactivated admins, who
   cannot log in, so it refused and the only way to get an admin back was editing `_edb_users` by hand.
   A deactivated account still cannot be reactivated: no route or command does that.
+- `GET` and `DELETE /graph/nodes/{node_id}` and `GET /graph/nodes/{node_id}/edges` accept an id that
+  holds a `/`. Such a node could be stored but answered 404.
 - `RelationalStore.insert_many()` binds every row's values by column name. It used each row's own
   key order with the first row's column list, so `[{"a": 1, "b": 2}, {"b": 3, "a": 4}]` stored the
   second row as `a=3, b=4`. A row whose columns differ from the first row's now raises `ValueError`
