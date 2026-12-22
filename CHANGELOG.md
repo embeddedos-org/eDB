@@ -195,6 +195,9 @@
   event type and action (not the user) and answers as the change did; the change then has no audit
   entry. Any other error still raises. A login or a refusal changes no data, so a failed audit write
   there is still an error.
+- eBot reads `list tables`, `list collections` and `list keys` as commands only at the start of a
+  query, so an insert or a filter whose value holds the words is no longer replaced by a listing.
+  `show keys`, `list all tables` and similar forms now work; they looked for a table of that name.
 - Two password changes made at once with the same current password no longer both succeed (#403).
   `UserManager.change_password()` verified the current password, hashed the new one, then wrote it
   with an unconditional `UPDATE`, so a second change that had verified the same password in the
