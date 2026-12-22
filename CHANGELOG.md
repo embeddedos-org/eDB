@@ -607,6 +607,8 @@
   otherwise `ValueError`, or `TypeError` for a value that is not an `int`) and now always returns
   keys in key order; without `limit` it still returns every key. This changes the response of a
   published route, a breaking change under Semantic Versioning.
+- `GraphStore.shortest_path()` no longer slows down quadratically with the number of nodes waiting to
+  be visited.
 - **Behavior change: `POST /ebot/query` answers a failed query with an error status** (#349). When
   the translated query failed to parse or to run, the route answered 200 with the failure only in
   `result.success` and `result.error`, so a client checking the status code saw success. It now
