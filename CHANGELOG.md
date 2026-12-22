@@ -171,6 +171,7 @@
   deliberate tightening: the API cannot store such a value). A value too deep to parse at all
   answers `500` with `nested too deep to read`. Values within the limits are unchanged, and the
   Python API still returns what is stored. Lists and find pages are not changed yet.
+- The web UI's eBot sidebar no longer takes keyboard focus while it is closed.
 - Two `PUT /admin/users/{user_id}/activate` requests for the same user at the same time no longer
   revoke a login made in between (#375). Each read the user, revoked its tokens and reactivated it as
   separate steps, so both could see the user inactive; the second then revoked the tokens of a login
