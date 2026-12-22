@@ -26,11 +26,11 @@ export default function EBotSidebar({ open, connected, loading, onClose, onGener
   };
 
   return (
-    <div className={`ebot-sidebar ${open ? 'open' : ''}`}>
+    <div className={`ebot-sidebar ${open ? 'open' : ''}`} inert={!open}>
       <div className="ebot-sidebar-inner">
         <div className="ebot-sidebar-header">
           <div className="ebot-sidebar-title"><span>🤖</span><span>eBot — DB AI</span></div>
-          <button className="ebot-sidebar-close" onClick={onClose}>✕</button>
+          <button className="ebot-sidebar-close" onClick={onClose} aria-label="Close eBot">✕</button>
         </div>
         {!connected ? (
           <div className="ebot-offline">
@@ -47,6 +47,7 @@ export default function EBotSidebar({ open, connected, loading, onClose, onGener
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 placeholder="Describe query or paste SQL..."
+                aria-label="Describe query or paste SQL"
                 onKeyDown={(e) => { if (e.key === 'Enter') handleAction('generate'); }}
               />
               <div className="ebot-actions-grid" style={{ marginTop: 8 }}>
