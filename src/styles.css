@@ -254,6 +254,13 @@ body {
 }
 
 .table-list-item-name {
+  border: none;
+  padding: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -273,7 +280,8 @@ body {
   justify-content: center;
 }
 
-.table-list-item:hover .table-list-delete { display: flex; }
+.table-list-item:hover .table-list-delete,
+.table-list-item:focus-within .table-list-delete { display: flex; }
 .table-list-delete:hover { background: rgba(234, 67, 53, 0.1); }
 
 /* === Table View (Data Grid) === */

@@ -13,7 +13,7 @@ export default function TableList({ tables, selectedTableId, onSelect, onCreate,
     <div className="table-list">
       <div className="table-list-header">
         <span>Tables</span>
-        <button className="table-list-add" onClick={onCreate} title="New table">+</button>
+        <button className="table-list-add" onClick={onCreate} title="New table" aria-label="New table">+</button>
       </div>
       <div className="table-list-items">
         {tables.map((t) => (
@@ -22,14 +22,20 @@ export default function TableList({ tables, selectedTableId, onSelect, onCreate,
             className={`table-list-item ${t.id === selectedTableId ? 'active' : ''}`}
             onClick={() => onSelect(t.id)}
           >
-            <span className="table-list-item-name">
-              <span>🗃️</span>
+            {/* A click bubbles to the row, which selects the table. */}
+            <button
+              type="button"
+              className="table-list-item-name"
+              aria-current={t.id === selectedTableId ? 'true' : undefined}
+            >
+              <span aria-hidden="true">🗃️</span>
               <span>{t.name}</span>
-            </span>
+            </button>
             <button
               className="table-list-delete"
               onClick={(e) => { e.stopPropagation(); onDrop(t.id); }}
               title="Drop table"
+              aria-label={`Drop table ${t.name}`}
             >✕</button>
           </div>
         ))}
