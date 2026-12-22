@@ -424,6 +424,8 @@
   deletes the node and its edges in one transaction, so an edge added from another connection at the
   same moment cannot be left pointing at the deleted node, and `add_edge()` raises `TypeError` for a
   source or target id that is not a `str`.
+- `KeyValueStore.set()` and `set_many()` refuse a NaN ttl (`ValueError`) and one that is not a
+  number, a bool included (`TypeError`). SQLite stores NaN as NULL, so the key never expired.
 - `GraphStore.find_nodes()` and `GraphStore.get_edges()` check their own arguments, as the
   `/graph/*` routes already did, so Python callers get an error instead of a wrong answer.
   `find_nodes()` takes an `int` `limit` from 1 to 2^63 - 1 and `offset` from 0 to 2^63 - 1, and
