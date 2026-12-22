@@ -24,7 +24,7 @@ from edb.api.validation import (
     PageOffset,
 )
 from edb.auth.models import Permission
-from edb.core.engine import StoredTextError
+from edb.core.engine import StoredTextError, is_database_fault
 
 router = APIRouter()
 
@@ -156,7 +156,13 @@ def _guarded(state: AppState, guard: _RawSQLGuard) -> Iterator[None]:
 def _table_route_error(
     state: AppState, user: dict[str, Any], guard: _RawSQLGuard, table: str, error: Exception
 ) -> HTTPException:
-    """The HTTP error for a failed table-route call: 403, audited, if refused."""
+    """The HTTP error for a failed table-route call: 403, audited, if refused.
+
+    A locked or failing database is not the request's fault: its error is
+    raised as it is, for a 500.
+    """
+    if is_database_fault(error):
+        raise error
     if guard.refused is None:
         return HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(error))
     state.audit.log(
@@ -239,6 +245,8 @@ def execute_sql(
     except StoredTextError:
         raise  # Damage to the database, not the request: a 500 (eDB#406).
     except Exception as e:
+        if is_database_fault(e):
+            raise
         if guard.refused is not None:
             # A refusal is worth a record more than a success: the authorizer
             # is already removed, so this write is not refused itself.
@@ -277,6 +285,8 @@ def create_table(
     except StoredTextError:
         raise  # Damage to the database, not the request: a 500 (eDB#406).
     except Exception as e:
+        if is_database_fault(e):
+            raise
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from e
 
 

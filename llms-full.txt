@@ -520,7 +520,7 @@ With `"execute": false` the response stops after `explanation`: the query is tra
 | 401 | No token or a bad token | `{"detail": "Missing authentication token"}`, or another `detail` message |
 | 403 | The role lacks the `ebot:query` permission (all three built-in roles have it) | `{"detail": ...}` |
 
-An error outside the query engine is a 500; the query engine reports its own errors as the 400 above.
+An error outside the query engine is a 500, and so is a locked or failing database; the query engine reports its other errors as the 400 above.
 
 ---
 

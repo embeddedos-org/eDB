@@ -7,7 +7,7 @@ import sqlite3
 from typing import Any
 
 from edb.core.database import Database
-from edb.core.engine import StoredTextError
+from edb.core.engine import StoredTextError, is_database_fault
 from edb.core.models import ColumnDefinition, ColumnType, TableSchema
 from edb.query.models import (
     DocumentQuery,
@@ -23,8 +23,8 @@ from edb.query.models import (
 # (a bad name, ORDER BY or value: ValueError), or an integer SQLite cannot
 # hold (OverflowError, above 2**63 - 1). These are reported in the result.
 # sqlite3.Error also covers a locked or failing database, which is not the
-# query's fault; telling it apart would mean matching SQLite's messages. Stored
-# text that is not valid UTF-8 is told apart: it is a StoredTextError, raised.
+# query's fault: is_database_fault() tells it apart, and it is raised. So is
+# stored text that is not valid UTF-8, a StoredTextError.
 _QUERY_ERRORS = (sqlite3.Error, ValueError, OverflowError)
 
 
@@ -97,6 +97,8 @@ class QueryPlanner:
             # (eDB#367, eDB#406).
             raise
         except _QUERY_ERRORS as e:
+            if is_database_fault(e):
+                raise
             return UnifiedQueryResult(
                 success=False,
                 query_type=query.type,

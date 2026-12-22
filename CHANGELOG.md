@@ -320,6 +320,9 @@
   key order with the first row's column list, so `[{"a": 1, "b": 2}, {"b": 3, "a": 4}]` stored the
   second row as `a=3, b=4`. A row whose columns differ from the first row's now raises `ValueError`
   instead of binding values to the wrong columns.
+- The SQL routes and `POST /ebot/query` answer 500, not 400, when the database is locked past the busy
+  timeout, full, read-only or damaged. `QueryPlanner.execute()` raises such an error instead of
+  reporting it as the query's.
 - `RelationalStore.insert_many()` writes every row or none. A row that failed (a constraint, a bad
   value) left the rows before it written, because the engine commits each statement on its own
   (#324). The rows now go in one transaction, rolled back on any error, an interrupt included. Inside
