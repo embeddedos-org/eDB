@@ -521,6 +521,8 @@
   preflight requests are answered by CORS and are not rate limited at all: an accepted trade-off, as
   they need no authentication and reach no route. `X-Process-Time` and the request log measure
   durations on the monotonic clock too.
+- `select()`, the table routes and a query-layer `select` report the column names when no row matches.
+  They came from the first row, so an empty table looked like one without columns.
 - `DocumentStore.find()` stops reading once its page is full (#353): it read, decoded and filtered
   every document in the collection before it took `offset` and `limit`, so a page of 10 from a large
   collection cost as much as reading all of it. It now reads documents in order, in batches of 256
