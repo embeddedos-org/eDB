@@ -396,6 +396,8 @@
 - `PUT /kv/{key}`, `POST /docs/{collection}` and `PUT /docs/{collection}/{doc_id}` reject `NaN`,
   `Infinity` and `-Infinity` anywhere in the value or document with 422. Python's JSON parser accepts
   them although they are not valid JSON, so they were stored as invalid JSON and read back as `null`.
+- `execute_raw()` and `POST /sql/execute` refuse an empty statement. SQLite does nothing for one, and
+  it was answered as a success.
 - `POST /sql/tables/{table}/insert`, `PUT /sql/tables/{table}/update`, `POST /graph/nodes` and
   `POST /graph/edges` reject `NaN`, `Infinity` and `-Infinity` anywhere in the written data or
   properties with 422, like the KV and document routes since #219. They were stored and read back as
