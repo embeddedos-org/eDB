@@ -103,7 +103,9 @@ class QueryParser:
     def _parse_sql(self, q: dict[str, Any]) -> UnifiedQuery:
         action = self._lower_str(q, "action")
         if action not in self.VALID_SQL_ACTIONS:
-            raise QueryParseError(f"Invalid SQL action '{action}'. Valid: {self.VALID_SQL_ACTIONS}")
+            raise QueryParseError(
+                f"Invalid SQL action '{action}'. Valid: {', '.join(sorted(self.VALID_SQL_ACTIONS))}"
+            )
         if action != "raw" and not q.get("table"):
             raise QueryParseError("SQL queries require a 'table' field")
 
@@ -124,7 +126,8 @@ class QueryParser:
         action = self._lower_str(q, "action")
         if action not in self.VALID_DOC_ACTIONS:
             raise QueryParseError(
-                f"Invalid document action '{action}'. Valid: {self.VALID_DOC_ACTIONS}"
+                f"Invalid document action '{action}'. "
+                f"Valid: {', '.join(sorted(self.VALID_DOC_ACTIONS))}"
             )
         if action != "list_collections" and not q.get("collection"):
             raise QueryParseError("Document queries require a 'collection' field")
@@ -143,7 +146,9 @@ class QueryParser:
     def _parse_kv(self, q: dict[str, Any]) -> UnifiedQuery:
         action = self._lower_str(q, "action")
         if action not in self.VALID_KV_ACTIONS:
-            raise QueryParseError(f"Invalid KV action '{action}'. Valid: {self.VALID_KV_ACTIONS}")
+            raise QueryParseError(
+                f"Invalid KV action '{action}'. Valid: {', '.join(sorted(self.VALID_KV_ACTIONS))}"
+            )
 
         kv_query = KVQuery(
             action=action,
