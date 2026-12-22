@@ -238,6 +238,8 @@ Natural language query.
 {"text": "show all users", "execute": true}
 ```
 
+`text` holds at most 2000 characters; a longer one returns 422.
+
 **Response:**
 ```json
 {
