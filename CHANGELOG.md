@@ -437,6 +437,8 @@
   `ColumnDefinition.default` into the table as a `DEFAULT` clause. It was ignored, so a row inserted
   without that column got `NULL` instead of the default. Text, numbers, booleans and bytes are
   accepted; any other default is rejected with `ValueError` before the table is created.
+- A new username must not start or end with white space. Registration accepted
+  `"   "`, and `" bob "` beside `"bob"`.
 - `AuditLogger.verify_chain()` (and `GET /admin/audit/verify`) now detects a changed `username` or
   `ip_address` in an audit entry. Both were stored but left out of the entry's hash, so an edited
   entry was reported as intact. New entries are hashed over every stored field (hash version 2, kept
