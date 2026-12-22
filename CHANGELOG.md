@@ -4,6 +4,8 @@
 
 ### Added
 
+- `GET /admin/audit` takes an optional `user_id` and returns that user's entries. It ignored the
+  parameter and returned everyone's.
 - `EDB_CREATE_ADMIN` creates an admin at startup, from the new `EDB_ADMIN_USERNAME` and
   `EDB_ADMIN_PASSWORD` settings (#383). It was accepted and read by nothing, and there was no
   setting for the admin's credentials, so `edb admin create` was the only way to get the first
