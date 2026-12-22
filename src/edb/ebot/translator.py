@@ -330,6 +330,31 @@ def _extract_value_quoted(raw: str) -> tuple[str | None, bool]:
     return (value or None), quoted
 
 
+# "and"/"or" and the start of another comparison. No two quantifiers beside each
+# other can match the same character, so a search is linear, as for the rules above.
+_NEXT_CONDITION = re.compile(r"\s(?:and|or)\s+\w+\s*[=<>!]", re.IGNORECASE)
+
+
+def _second_condition(text: str, raw: str) -> TranslationResult | None:
+    """The refusal of a filter with a second condition, or None if it has one only.
+
+    *raw* is what follows the first "=". The rules read all of it as the value,
+    so "age=36 and city=Paris" searched for "36 and city=Paris". A quoted value
+    is skipped: whatever it holds is text.
+    """
+    raw = raw.strip()
+    start = _read_value(raw, 0)[1] if raw[:1] in ("'", '"') else 0
+    if _NEXT_CONDITION.search(raw, start) is None:
+        return None
+    return TranslationResult(
+        original_text=text,
+        error=(
+            "Only one condition is supported after 'where'. If the value itself contains "
+            "'and' or 'or', wrap it in quotes"
+        ),
+    )
+
+
 class NLQueryTranslator:
     """Translates natural language queries into eDB query DSL."""
 
@@ -425,6 +450,9 @@ class NLQueryTranslator:
         # _FIND_HEAD stops at the "="; the value is whatever follows it.
         match = _FIND_HEAD.match(text)
         if match:
+            refusal = _second_condition(text, text[match.end() :])
+            if refusal is not None:
+                return refusal
             value, quoted = _extract_value_quoted(text[match.end() :])
             if value is not None:
                 collection = match.group(1)
@@ -560,6 +588,9 @@ class NLQueryTranslator:
         # Same head-plus-slice shape as the find arm.
         match = _DELETE_HEAD.match(text)
         if match:
+            refusal = _second_condition(text, text[match.end() :])
+            if refusal is not None:
+                return refusal
             value = _extract_value(text[match.end() :])
             if value is not None:
                 table = match.group(1)
