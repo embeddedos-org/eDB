@@ -327,6 +327,8 @@
   undone even if the caller catches the error and commits. An empty batch, a bad table or column name
   and rows with different columns no longer wait for the write lock: they are answered before the
   transaction opens.
+- An empty `node_id` is refused: `ValueError` from `GraphStore.add_node()`, 422 from
+  `POST /graph/nodes`. The node was stored under a random id the caller had not asked for.
 - A KV value or document nested more than 100 levels deep is rejected with 422 instead of being
   stored and then failing every response with 500. Past about 300 levels FastAPI/Pydantic could not
   serialize the response, so the write succeeded and the value could never be read back; the 422
