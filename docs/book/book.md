@@ -1195,13 +1195,13 @@ translator.translate("What are the top 5 most expensive items?").translated_quer
 
 ## 14.3 Supported Query Patterns
 
-The patterns are tried in this order, case-insensitively; the three `list`/`show` ones match anywhere in the text, the others from its start:
+The patterns are tried in this order, case-insensitively; each is matched from the start of the text. If none matches, `list tables`, `show tables`, `list collections` or `list keys` anywhere in it is used:
 
 | Pattern | Example | Translated query |
 |---|---|---|
-| `list tables` / `show tables` | "list tables" | SQL `raw`: the user tables (eDB's internal ones are left out) |
-| `list collections` | "list collections" | document `list_collections` |
-| `list keys` | "list keys" | KV `list` (one page) |
+| `list`/`show`/`get`/`display` `[me] [all] [the] tables` | "list tables" | SQL `raw`: the user tables (eDB's internal ones are left out) |
+| the same with `collections` | "show collections" | document `list_collections` |
+| the same with `keys` | "list all keys" | KV `list` (one page) |
 | `find [in] <collection> where <field> = <value>` | "find in logs where user = Alice" | document `find` with `filter: {"user": "Alice"}` |
 | `get key <key>` | "get key config:theme" | KV `get` |
 | `show`/`list`/`get`/`display`/`find` `[me] [all] [the] [from] <table>` | "show me all users" | SQL `select` on `users` |
