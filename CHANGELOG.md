@@ -374,6 +374,8 @@
   while the expired rows stayed stored. The call still returns the values it read. The warning is
   logged before the rollback; if the rollback fails as well, its error is raised, since the connection
   may still be inside the transaction, where later writes would not be committed.
+- eBot refuses a `find` or `delete` with a second condition (`where a=1 and b=2`) and says only one is
+  supported. It searched for the value `1 and b=2` and reported success with no matches.
 - A failed `ROLLBACK` no longer makes later writes disappear. It could leave the thread's connection
   inside its transaction, where `StorageEngine.commit()` does nothing, so every later write on that
   thread reported success and read back on the same connection but was never saved.
