@@ -17,7 +17,7 @@ router = APIRouter()
 class AddNodeRequest(BaseModel):
     label: str
     properties: FiniteJSONObject | None = None
-    node_id: str | None = None
+    node_id: str | None = Field(default=None, min_length=1)
 
 
 class AddEdgeRequest(BaseModel):

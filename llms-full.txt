@@ -448,6 +448,8 @@ Add a node.
 
 **Body:** `{"label": "person", "properties": {...}, "node_id": "optional-custom-id"}`
 
+Leave `node_id` out to have one generated; an empty one returns 422.
+
 ### `GET /graph/nodes/{node_id}`
 Get a node by ID. 404 `Node not found` when there is no such node.
 
