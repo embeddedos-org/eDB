@@ -550,6 +550,8 @@
 
 ### Changed
 
+- `EncryptionManager.decrypt()` derives a passphrase's key once per salt rather than once per value,
+  so reading many encrypted fields no longer costs about 50 ms each.
 - **Behavior change: `QueryPlanner.execute()` raises an error that is not the query's fault** (#367).
   It caught every exception and returned it as `success: false` with the exception's text, so a bug
   in eDB looked like a fault in the query, and `POST /ebot/query` answered it with a 400 and that
