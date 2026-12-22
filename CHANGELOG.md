@@ -393,6 +393,8 @@
   time of the read as `created_at`, a different value on every call. `update()` keeps the original
   value. An existing database gains the column on open; documents written before that report
   `created_at: null`.
+- `edb backup` refuses a `--dest` that is the database itself, which it reported as a backup, and says
+  why a destination cannot be written instead of ending in a traceback.
 - `PUT /kv/{key}`, `POST /docs/{collection}` and `PUT /docs/{collection}/{doc_id}` reject `NaN`,
   `Infinity` and `-Infinity` anywhere in the value or document with 422. Python's JSON parser accepts
   them although they are not valid JSON, so they were stored as invalid JSON and read back as `null`.

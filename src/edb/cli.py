@@ -223,6 +223,7 @@ def _cmd_shell(args: argparse.Namespace) -> None:
 
 def _cmd_backup(args: argparse.Namespace) -> None:
     import os
+    import sqlite3
 
     from edb.core.database import Database
 
@@ -232,9 +233,19 @@ def _cmd_backup(args: argparse.Namespace) -> None:
         print(f"❌ No database at {args.db}; nothing was backed up.")
         raise SystemExit(1)
 
+    # A backup onto itself would copy nothing and still report success.
+    if os.path.exists(args.dest) and os.path.samefile(args.db, args.dest):
+        print(f"❌ {args.dest} is the database itself; nothing was backed up.")
+        raise SystemExit(1)
+
     db = Database(args.db)
-    db.engine.backup(args.dest)
-    db.close()
+    try:
+        db.engine.backup(args.dest)
+    except sqlite3.Error as e:
+        print(f"❌ Could not write the backup to {args.dest}: {e}")
+        raise SystemExit(1) from None
+    finally:
+        db.close()
     print(f"✅ Backup created: {args.dest}")
 
 
