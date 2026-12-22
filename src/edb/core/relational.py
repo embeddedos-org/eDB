@@ -44,13 +44,23 @@ def _ident(name: str) -> str:
     return name
 
 
+def _quoted(name: str) -> str:
+    """Check ``name`` with _ident() and quote it, so a keyword such as "order" is a name.
+
+    In square brackets, not double quotes: SQLite takes a double-quoted name
+    that matches no column as a string, so a misspelt column would match
+    nothing instead of raising.
+    """
+    return f"[{_ident(name)}]"
+
+
 def _order_by(clause: str) -> str:
     """Allow ``column`` or ``column ASC|DESC``; reject anything else."""
     parts = clause.split()
     if len(parts) == 1:
-        return _ident(parts[0])
+        return _quoted(parts[0])
     if len(parts) == 2 and parts[1].upper() in ("ASC", "DESC"):
-        return f"{_ident(parts[0])} {parts[1].upper()}"
+        return f"{_quoted(parts[0])} {parts[1].upper()}"
     raise ValueError(f"Invalid SQL ORDER BY clause: {clause!r}")
 
 
@@ -106,9 +116,9 @@ def _where(where: dict[str, Any]) -> tuple[str, list[Any]]:
     params: list[Any] = []
     for k, v in where.items():
         if v is None:
-            clauses.append(f"{_ident(k)} IS NULL")
+            clauses.append(f"{_quoted(k)} IS NULL")
         else:
-            clauses.append(f"{_ident(k)} = ?")
+            clauses.append(f"{_quoted(k)} = ?")
             params.append(v)
     return " AND ".join(clauses), params
 
@@ -163,7 +173,7 @@ class RelationalStore:
     def create_table(self, schema: TableSchema) -> None:
         cols = []
         for c in schema.columns:
-            col = f"{_ident(c.name)} {_TYPE_MAP[c.col_type]}"
+            col = f"{_quoted(c.name)} {_TYPE_MAP[c.col_type]}"
             if c.primary_key:
                 col += " PRIMARY KEY"
             if not c.nullable and not c.primary_key:
@@ -173,12 +183,12 @@ class RelationalStore:
             if c.default is not None:
                 col += f" DEFAULT {_default_literal(c.default)}"
             cols.append(col)
-        ddl = f"CREATE TABLE IF NOT EXISTS {_ident(schema.name)} ({', '.join(cols)})"
+        ddl = f"CREATE TABLE IF NOT EXISTS {_quoted(schema.name)} ({', '.join(cols)})"
         self._e.execute(ddl)
         self._e.commit()
 
     def drop_table(self, name: str) -> None:
-        name = _ident(name)
+        name = _quoted(name)
         self._e.execute(f"DROP TABLE IF EXISTS {name}")
         self._e.commit()
 
@@ -190,8 +200,8 @@ class RelationalStore:
         return [r["name"] for r in rows]
 
     def insert(self, table: str, data: dict[str, Any]) -> QueryResult:
-        table = _ident(table)
-        cols = ", ".join(_ident(k) for k in data)
+        table = _quoted(table)
+        cols = ", ".join(_quoted(k) for k in data)
         placeholders = ", ".join(["?"] * len(data))
         cur = self._e.execute(
             f"INSERT INTO {table} ({cols}) VALUES ({placeholders})",
@@ -243,7 +253,7 @@ class RelationalStore:
         # is locked" when another writer holds the lock.
         if not rows:
             return QueryResult()
-        table = _ident(table)
+        table = _quoted(table)
         keys = _check_insert_many_rows(rows)
         if self._e.conn.in_transaction:
             # The savepoint name is a fixed prefix and a fresh UUID, never
@@ -304,7 +314,7 @@ class RelationalStore:
         # insert_many() has checked table, rows and keys, and returned for an
         # empty batch. Inside a transaction, the commit() below does nothing:
         # the caller commits.
-        cols = ", ".join(keys)
+        cols = ", ".join(_quoted(k) for k in keys)
         placeholders = ", ".join(["?"] * len(keys))
         # Bind each row's values in the column order of the first row, not
         # in the row's own dict order, so {"b": .., "a": ..} lands in a and b.
@@ -339,8 +349,8 @@ class RelationalStore:
             check_page_arg("limit", limit, 1)
         if offset is not None:
             check_page_arg("offset", offset)
-        table = _ident(table)
-        col_str = ", ".join(_ident(c) for c in columns) if columns else "*"
+        table = _quoted(table)
+        col_str = ", ".join(_quoted(c) for c in columns) if columns else "*"
         sql = f"SELECT {col_str} FROM {table}"
         params: list[Any] = []
         if where:
@@ -378,7 +388,7 @@ class RelationalStore:
             store.count("users")                       # 2
             store.count("users", where={"age": 30})    # 1
         """
-        sql = f"SELECT COUNT(*) AS n FROM {_ident(table)}"
+        sql = f"SELECT COUNT(*) AS n FROM {_quoted(table)}"
         params: list[Any] = []
         if where:
             where_clause, where_params = _where(where)
@@ -398,8 +408,8 @@ class RelationalStore:
         where = dict(where)
         if not where:
             raise ValueError("where must not be empty; pass explicit conditions")
-        table = _ident(table)
-        set_clause = ", ".join([f"{_ident(k)} = ?" for k in data])
+        table = _quoted(table)
+        set_clause = ", ".join([f"{_quoted(k)} = ?" for k in data])
         where_clause, where_params = _where(where)
         params = tuple(_column_value(v) for v in data.values()) + tuple(where_params)
         cur = self._e.execute(f"UPDATE {table} SET {set_clause} WHERE {where_clause}", params)
@@ -412,7 +422,7 @@ class RelationalStore:
         where = dict(where)
         if not where:
             raise ValueError("where must not be empty; pass explicit conditions")
-        table = _ident(table)
+        table = _quoted(table)
         where_clause, where_params = _where(where)
         cur = self._e.execute(f"DELETE FROM {table} WHERE {where_clause}", tuple(where_params))
         self._e.commit()

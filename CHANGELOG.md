@@ -388,6 +388,8 @@
   `":memory:"` database is kept, with a warning, since closing it would free the database; there a
   `transaction()` block around a failed rollback ends normally and commits what the rollback left.
   New `StorageEngine.current_conn` returns the thread's connection without opening one.
+- The SQL store accepts a table or column named with an SQL keyword, such as `order` or `group`.
+  Names were checked but written unquoted, so these failed with a syntax error.
 - `DocumentStore` now stores each document's `created_at`. It was never saved, so `find()`,
   `find_by_id()`, `update()`, `GET /docs/{collection}/{doc_id}` and the document queries reported the
   time of the read as `created_at`, a different value on every call. `update()` keeps the original
