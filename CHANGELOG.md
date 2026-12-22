@@ -470,6 +470,9 @@
   no WAL, so while one thread has a write transaction open, a reader in another thread waits for it and
   raises `database is locked` after 5 seconds. The database belongs to one process: a child created
   with `os.fork()` gets a copy, not a shared database.
+- `FullTextSearch.create_index()` refuses an empty field list, a string, a repeated field and the
+  reserved names `doc_id`, `rank` and `rowid`. An index with no fields was created and could not be
+  searched; the others failed with SQLite's own error.
 - `POST /sql/execute` refuses eDB's and SQLite's internal tables with 403, as the other SQL routes
   do (#278): an admin token could read every password hash (`SELECT password_hash FROM _edb_users`)
   or delete the audit log. A SQLite authorizer checks each table a statement reaches, however it is
