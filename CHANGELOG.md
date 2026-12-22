@@ -290,6 +290,8 @@
   stored before. The shared JSON check (`edb.core.json_limits.check_json_value()`) now refuses a
   non-string `dict` key everywhere it is used, so the query layer refuses one too (`QueryParseError`);
   over HTTP every JSON key is a string, so nothing changes there.
+- `POST /sql/tables` names a malformed column and what is wrong with it. An unknown type was answered
+  with just `'FOO'`, a missing one with a Python constructor error.
 - `edb restore` refuses a `--source` that is not an eDB database before it replaces anything. It
   copied any file over the database and reported success, so a wrong `--source` (a text file, an empty
   or truncated download, another program's SQLite file) destroyed the database and its `-wal` (#314).

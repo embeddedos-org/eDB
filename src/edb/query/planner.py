@@ -28,7 +28,7 @@ from edb.query.models import (
 _QUERY_ERRORS = (sqlite3.Error, ValueError, OverflowError)
 
 
-def _column_definitions(columns: Any) -> list[ColumnDefinition]:
+def column_definitions(columns: Any) -> list[ColumnDefinition]:
     """Build create_table's columns, or raise ValueError for a malformed one.
 
     They come from the query's free-form data, so a wrong shape is the query's
@@ -196,7 +196,7 @@ class QueryPlanner:
             # `columns` is already bound as list[str] earlier in this
             # function (line 61), so build the ColumnDefinitions under a
             # fresh name instead of reusing it.
-            col_defs = _column_definitions(q.data["columns"])
+            col_defs = column_definitions(q.data["columns"])
             schema = TableSchema(name=q.table, columns=col_defs)
             store.create_table(schema)
             return UnifiedQueryResult(query_type=QueryType.SQL, data={"table_created": q.table})
