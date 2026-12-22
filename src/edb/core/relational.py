@@ -146,6 +146,8 @@ def _check_insert_many_rows(rows: list[dict[str, Any]]) -> list[str]:
     Every row must have the first row's columns, each a plain identifier.
     """
     keys = list(rows[0])
+    if not keys:
+        raise ValueError("rows must not be empty; pass at least one column")
     for i, r in enumerate(rows):
         if set(r) != set(keys):
             raise ValueError(
@@ -161,6 +163,8 @@ class RelationalStore:
         self._e = engine
 
     def create_table(self, schema: TableSchema) -> None:
+        if not schema.columns:
+            raise ValueError("columns must not be empty; a table needs at least one")
         cols = []
         for c in schema.columns:
             col = f"{_ident(c.name)} {_TYPE_MAP[c.col_type]}"
@@ -191,6 +195,8 @@ class RelationalStore:
 
     def insert(self, table: str, data: dict[str, Any]) -> QueryResult:
         table = _ident(table)
+        if not data:
+            raise ValueError("data must not be empty; pass at least one column")
         cols = ", ".join(_ident(k) for k in data)
         placeholders = ", ".join(["?"] * len(data))
         cur = self._e.execute(
@@ -398,6 +404,8 @@ class RelationalStore:
         where = dict(where)
         if not where:
             raise ValueError("where must not be empty; pass explicit conditions")
+        if not data:
+            raise ValueError("data must not be empty; pass at least one column")
         table = _ident(table)
         set_clause = ", ".join([f"{_ident(k)} = ?" for k in data])
         where_clause, where_params = _where(where)
