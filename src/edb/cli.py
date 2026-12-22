@@ -7,6 +7,10 @@ from __future__ import annotations
 
 import argparse
 import getpass
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from edb.core.database import Database
 
 
 def main() -> None:
@@ -124,12 +128,24 @@ def _cmd_serve(args: argparse.Namespace) -> None:
     )
 
 
-def _cmd_init(args: argparse.Namespace) -> None:
+def _open_database(path: str) -> Database:
+    """Open the database, or say why it cannot be opened and exit 1."""
+    import sqlite3
+
     from edb.core.database import Database
+
+    try:
+        return Database(path)
+    except (sqlite3.Error, OSError) as e:
+        print(f"❌ Could not open {path}: {e}")
+        raise SystemExit(1) from None
+
+
+def _cmd_init(args: argparse.Namespace) -> None:
     from edb.security.audit import AuditLogger
 
     print(f"📦 Initializing eDB database at: {args.db}")
-    db = Database(args.db)
+    db = _open_database(args.db)
     AuditLogger(db.engine)
     db.close()
     print("✅ Database initialized successfully")
@@ -138,7 +154,6 @@ def _cmd_init(args: argparse.Namespace) -> None:
 
 def _cmd_admin_create(args: argparse.Namespace) -> None:
     from edb.auth.users import UserManager, validate_password_strength
-    from edb.core.database import Database
 
     password = args.password
     if password is None:
@@ -154,7 +169,7 @@ def _cmd_admin_create(args: argparse.Namespace) -> None:
         print(f"❌ {e}")
         return
 
-    db = Database(args.db)
+    db = _open_database(args.db)
     try:
         um = UserManager(db.engine)
         if um.ensure_admin_exists(username=args.username, password=password):
@@ -168,9 +183,7 @@ def _cmd_admin_create(args: argparse.Namespace) -> None:
 
 
 def _cmd_shell(args: argparse.Namespace) -> None:
-    from edb.core.database import Database
-
-    db = Database(args.db)
+    db = _open_database(args.db)
     print(f"🔗 Connected to: {args.db}")
     print("   Type SQL or 'exit'. Use '.tables', '.collections', '.graph'")
     print()
@@ -224,15 +237,13 @@ def _cmd_shell(args: argparse.Namespace) -> None:
 def _cmd_backup(args: argparse.Namespace) -> None:
     import os
 
-    from edb.core.database import Database
-
     # Database() creates a missing file, so a mistyped --db would otherwise
     # leave a new empty database there and "back up" that instead.
     if not os.path.isfile(args.db):
         print(f"❌ No database at {args.db}; nothing was backed up.")
         raise SystemExit(1)
 
-    db = Database(args.db)
+    db = _open_database(args.db)
     db.engine.backup(args.dest)
     db.close()
     print(f"✅ Backup created: {args.dest}")
