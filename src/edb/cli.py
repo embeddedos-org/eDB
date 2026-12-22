@@ -9,6 +9,13 @@ import argparse
 import getpass
 
 
+def _db_path(value: str) -> str:
+    """argparse type of --db: any path but an empty one, such as an unset variable."""
+    if not value:
+        raise argparse.ArgumentTypeError("the path must not be empty")
+    return value
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="edb", description="eDB: Unified Multi-Model Database")
     subparsers = parser.add_subparsers(dest="command", help="Available commands")
@@ -19,16 +26,16 @@ def main() -> None:
     serve_p.add_argument("--host", default=None, help="Default: EDB_API_HOST or 127.0.0.1")
     serve_p.add_argument("--port", type=int, default=None, help="Default: EDB_API_PORT or 8000")
     serve_p.add_argument("--reload", action="store_true")
-    serve_p.add_argument("--db", default=None, help="Default: EDB_DB_PATH or edb_data.db")
+    serve_p.add_argument("--db", type=_db_path, default=None, help="Default: EDB_DB_PATH or edb_data.db")
 
     init_p = subparsers.add_parser("init", help="Initialize a new eDB database")
-    init_p.add_argument("--db", default="edb_data.db")
+    init_p.add_argument("--db", type=_db_path, default="edb_data.db")
 
     shell_p = subparsers.add_parser("shell", help="Open interactive SQL shell")
-    shell_p.add_argument("--db", default="edb_data.db")
+    shell_p.add_argument("--db", type=_db_path, default="edb_data.db")
 
     backup_p = subparsers.add_parser("backup", help="Backup the database")
-    backup_p.add_argument("--db", default="edb_data.db")
+    backup_p.add_argument("--db", type=_db_path, default="edb_data.db")
     backup_p.add_argument("--dest", required=True, help="Backup destination path")
 
     restore_p = subparsers.add_parser("restore", help="Restore database from backup")
@@ -40,7 +47,7 @@ def main() -> None:
             "file taken while eDB had it open can miss writes still in its -wal."
         ),
     )
-    restore_p.add_argument("--db", default="edb_data.db", help="Target database path")
+    restore_p.add_argument("--db", type=_db_path, default="edb_data.db", help="Target database path")
 
     check_p = subparsers.add_parser(
         "check",
@@ -52,14 +59,14 @@ def main() -> None:
             "The database is opened read-only and nothing is changed."
         ),
     )
-    check_p.add_argument("--db", default="edb_data.db")
+    check_p.add_argument("--db", type=_db_path, default="edb_data.db")
 
     admin_p = subparsers.add_parser("admin", help="Admin user management")
     admin_sub = admin_p.add_subparsers(dest="admin_command", help="Admin commands")
     admin_create_p = admin_sub.add_parser("create", help="Create an admin user")
     admin_create_p.add_argument("--username", required=True, help="Admin username")
     admin_create_p.add_argument("--password", default=None, help="Admin password (prompted if omitted)")
-    admin_create_p.add_argument("--db", default="edb_data.db")
+    admin_create_p.add_argument("--db", type=_db_path, default="edb_data.db")
 
     subparsers.add_parser("version", help="Show eDB version")
 
