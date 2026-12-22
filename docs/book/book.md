@@ -1252,7 +1252,7 @@ result = PromptSanitizer().validate_translation(result, user_role="read_only")
 
 ## 15.1 Overview
 
-The React frontend provides a visual database management interface with table browsing, inline editing, SQL query execution, and AI assistant integration.
+The React frontend is a prototype of a visual database manager, with table browsing, inline editing, a demo query editor and an eBot sidebar. It is not connected to the eDB server: its tables are demo data in browser memory, gone after a reload.
 
 ## 15.2 Components
 
@@ -1261,7 +1261,7 @@ The React frontend provides a visual database management interface with table br
 | TopBar | `TopBar.tsx` | App header with database controls |
 | TableList | `TableList.tsx` | Sidebar table/collection navigator |
 | TableView | `TableView.tsx` | Data grid with inline editing |
-| QueryEditor | `QueryEditor.tsx` | SQL query editor with execution |
+| QueryEditor | `QueryEditor.tsx` | Demo query editor: shows a table for `SELECT * FROM <table>` |
 | EBotSidebar | `EBotSidebar.tsx` | AI assistant chat panel |
 | StatusBar | `StatusBar.tsx` | Bottom status bar |
 
@@ -1278,44 +1278,52 @@ npm run preview      # Preview production build
 
 ### `useDatabase`
 
-In-memory database hook for CRUD operations:
+The demo tables, in memory, and the calls that change them:
 
 ```typescript
 import { useDatabase } from './hooks/useDatabase';
 
-function App() {
-    const { tables, query, insert, update, deleteRow } = useDatabase();
+function RowCount() {
+    const { selectedTable, totalRows, insertRow, updateRow, deleteRow } = useDatabase();
+    if (!selectedTable) return null;
 
-    const results = query("SELECT * FROM users");
+    const addNamed = () => {
+        insertRow(selectedTable.id);  // an empty row at the end
+        updateRow(selectedTable.id, selectedTable.rows.length, 'name', 'Alice');
+    };
+    const removeFirst = () => deleteRow(selectedTable.id, 0);
 
-    insert("users", { name: "Alice", age: 30 });
-    update("users", 1, { age: 31 });
-    deleteRow("users", 1);
+    return <button onClick={totalRows > 5 ? removeFirst : addNamed}>{totalRows}</button>;
 }
 ```
 
+It also returns `tables`, `selectedTableId`, `setSelectedTableId`, `createTable(name)` and `dropTable(id)`.
+
 ### `useEBot`
 
-AI assistant hook:
+Asks a chat service at `http://localhost:3001/api/ebot`, which this repository does not provide:
 
 ```typescript
 import { useEBot } from './hooks/useEBot';
 
-function QueryPanel() {
-    const { ask, history, isLoading } = useEBot();
+function Ask() {
+    const { connected, loading, generateQuery } = useEBot();
 
-    const handleAsk = async (question: string) => {
-        const result = await ask(question);
-        // result contains the generated SQL and execution results
+    const ask = async () => {
+        const sql = await generateQuery('all users named Alice');  // the answer's text; nothing is run
+        console.log(sql);
     };
+    return <button disabled={!connected || loading} onClick={ask}>Generate</button>;
 }
 ```
+
+It also returns `explainQuery(sql)`. Both reject when the service cannot be reached.
 
 ## 15.5 Tech Stack
 
 | Technology | Purpose |
 |---|---|
-| React 18 | UI framework |
+| React 19 | UI framework |
 | TypeScript | Type safety |
 | Vite | Build tool and dev server |
 | CSS | Styling (no CSS framework) |
@@ -1663,6 +1671,7 @@ ruff format src/ tests/
 ## 21.3 Frontend Tests
 
 ```bash
+npm test         # Vitest
 npm run build    # Type-check and build (catches TypeScript errors)
 ```
 
@@ -1724,12 +1733,9 @@ Table 'users' does not exist
 
 ## 22.3 Frontend Issues
 
-### Cannot connect to API
+### Data is not saved
 
-**Solution**:
-1. Verify the server is running: `edb serve`
-2. Check CORS configuration: `EDB_CORS_ORIGINS=http://localhost:5178`
-3. Verify the API URL in the frontend configuration
+The frontend does not call the eDB API (15.1): it shows demo data from browser memory. For a client of your own, start the server with `edb serve`, use the API (Chapters 10 and 18), and add the page's origin to `EDB_CORS_ORIGINS`.
 
 ### Build fails
 
