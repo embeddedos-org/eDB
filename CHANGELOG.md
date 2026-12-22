@@ -82,6 +82,8 @@
   for that switch as it waits for any other lock, retrying for up to the 5-second busy timeout;
   once another connection has switched the file, the retry succeeds at once. A database that is
   already in WAL mode is not affected.
+- A `where` value that is a dict, list or tuple matches a JSON column by the text `insert()` stores
+  for it. It failed with the driver's "type 'dict' is not supported".
 - `RelationalStore.insert_many()` inside a caller's transaction no longer lets a failed batch be
   committed (#393). If undoing the batch failed, its savepoint was released anyway, which kept the
   rows written before the failure; and if every row was written but releasing the savepoint failed,
