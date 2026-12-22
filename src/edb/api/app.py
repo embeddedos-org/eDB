@@ -37,10 +37,10 @@ def _json_safe(value: Any) -> Any:
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     config: EDBConfig = app.state.config
+    # Before AppState, whose startup messages would otherwise be lost.
+    logging.basicConfig(level=getattr(logging, config.log_level.upper(), logging.INFO))
     state = AppState(config)
     app.state.edb = state
-
-    logging.basicConfig(level=getattr(logging, config.log_level.upper(), logging.INFO))
 
     yield
     state.database.close()
