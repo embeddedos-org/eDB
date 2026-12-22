@@ -492,6 +492,8 @@
   it runs in a savepoint of the caller's transaction. If that savepoint cannot be rolled back (a
   disk error during the undo), the caller's whole transaction is rolled back rather than the
   savepoint released, so a caller that catches the error and commits can never store a failed batch.
+- The error for an invalid query action lists the valid ones in alphabetical order. It printed a
+  Python set, whose order changed from run to run.
 - `StorageEngine.close()` (and `Database.close()`) closes the connections of every thread, not only
   the calling thread's. A thread that uses the engine afterwards opens a new connection; for
   `:memory:` that is a new, empty database.
