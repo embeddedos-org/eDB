@@ -232,7 +232,7 @@ class GraphStore:
     ) -> list[dict[str, Any]]:
         """Return the edges leaving ("out"), entering ("in") or touching ("both") a node.
 
-        With a `relationship`, only edges of that type. Raises ValueError for any
+        In insertion order. With a `relationship`, only edges of that type. Raises ValueError for any
         other `direction`. The default is "both", as for
         GET /graph/nodes/{node_id}/edges (eDB#286; it was "out").
         """
@@ -252,7 +252,7 @@ class GraphStore:
         if relationship is not None:
             query += " AND relationship = ?"
             params = (*params, relationship)
-        rows = self._e.fetchall(query, params)
+        rows = self._e.fetchall(query + " ORDER BY rowid", params)
         return [{"id": r["edge_id"], "source_id": r["src"], "target_id": r["dst"],
                  "relationship": r["relationship"],
                  "properties": json.loads(r["properties"]),
