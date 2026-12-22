@@ -187,6 +187,8 @@
   and commits after the insert, so a second caller waits, up to the busy timeout, and then finds the
   first one's admin. When an admin already exists it answers without taking the lock. Inside a
   caller's transaction the admin is written in that transaction and committed by the caller.
+- An empty `doc_id` is refused: `ValueError` from `DocumentStore.insert()`, 422 from
+  `POST /docs/{collection}`. The document was stored under a random id the caller had not asked for.
 - A change made through the API is answered as made even if its audit entry cannot be written
   (#367). Each route commits its change and then writes the entry; a failed write (the database
   locked past the busy timeout, or full) turned the finished change into a 500, or a 400 for

@@ -142,6 +142,8 @@ Values must be valid JSON; `NaN` and infinities, at any depth, and values nested
 
 **Body:** `{"data": {"name": "Alice", "age": 30}, "doc_id": "optional-custom-id"}`
 
+Leave `doc_id` out to have one generated; an empty one returns 422.
+
 ### `POST /docs/{collection}/find`
 Find documents.
 
