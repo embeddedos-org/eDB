@@ -251,7 +251,8 @@ class QueryPlanner:
             return UnifiedQueryResult(query_type=QueryType.DOCUMENT, data=None, row_count=0)
 
         elif q.action == "insert":
-            if not q.data:
+            # None, not empty: {} is a document, as for the store and the API.
+            if q.data is None:
                 return UnifiedQueryResult(
                     success=False,
                     query_type=QueryType.DOCUMENT,
@@ -265,7 +266,7 @@ class QueryPlanner:
             )
 
         elif q.action == "update":
-            if not q.doc_id or not q.data:
+            if not q.doc_id or q.data is None:
                 return UnifiedQueryResult(
                     success=False,
                     query_type=QueryType.DOCUMENT,

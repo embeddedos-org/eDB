@@ -484,6 +484,8 @@
   run under the same check, so a trigger created that way that reaches an internal table (deleting
   audit entries, copying password hashes) makes the write fail with 403, audited as
   `sql_table_refused`, instead of running.
+- A query-layer document `insert` or `update` accepts `"data": {}`, as the store and the document
+  routes do. It was reported as missing.
 - `DocumentStore.insert_many()` writes every document or none (#360). Each document was inserted
   and committed on its own, so one that could not be stored (a `set` or `bytes` value) left the
   documents before it written, and inside `Database.transaction()` a caller that caught the error
