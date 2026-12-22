@@ -166,7 +166,9 @@ class RelationalStore:
             col = f"{_ident(c.name)} {_TYPE_MAP[c.col_type]}"
             if c.primary_key:
                 col += " PRIMARY KEY"
-            if not c.nullable and not c.primary_key:
+            # On a primary key too: SQLite allows NULL in one unless it is an
+            # INTEGER PRIMARY KEY, which still assigns an id with NOT NULL.
+            if not c.nullable:
                 col += " NOT NULL"
             if c.unique and not c.primary_key:
                 col += " UNIQUE"
