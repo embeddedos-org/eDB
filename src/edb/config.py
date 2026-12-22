@@ -42,7 +42,7 @@ class EDBConfig(BaseSettings):
 
     db_path: str = Field(default="edb_data.db", description="Path to the SQLite database file")
     api_host: str = Field(default="127.0.0.1", description="API server host")
-    api_port: int = Field(default=8000, description="API server port")
+    api_port: int = Field(default=8000, ge=0, le=65535, description="API server port")
     api_reload: bool = Field(default=False, description="Enable auto-reload for development")
 
     jwt_secret: str = Field(
@@ -50,9 +50,11 @@ class EDBConfig(BaseSettings):
         description="Secret key for JWT token signing (REQUIRED for production)",
     )
     jwt_access_expire_minutes: int = Field(
-        default=60, description="Access token expiration in minutes"
+        default=60, ge=1, description="Access token expiration in minutes"
     )
-    jwt_refresh_expire_days: int = Field(default=7, description="Refresh token expiration in days")
+    jwt_refresh_expire_days: int = Field(
+        default=7, ge=1, description="Refresh token expiration in days"
+    )
 
     encryption_key: str = Field(
         default="",
@@ -90,8 +92,10 @@ class EDBConfig(BaseSettings):
     )
 
     rate_limit_enabled: bool = Field(default=True, description="Enable API rate limiting")
-    rate_limit_requests: int = Field(default=100, description="Max requests per window")
-    rate_limit_window_seconds: int = Field(default=60, description="Rate limit window in seconds")
+    rate_limit_requests: int = Field(default=100, ge=1, description="Max requests per window")
+    rate_limit_window_seconds: int = Field(
+        default=60, ge=1, description="Rate limit window in seconds"
+    )
 
     ebot_enabled: bool = Field(default=True, description="Enable ebot AI query interface")
     ebot_provider: str = Field(
