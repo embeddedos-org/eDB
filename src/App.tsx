@@ -15,7 +15,9 @@ export default function App() {
 
   const handleNewTable = () => {
     const name = prompt('Table name:');
-    if (name?.trim()) db.createTable(name.trim());
+    if (name?.trim() && !db.createTable(name.trim())) {
+      alert(`Table "${name.trim()}" already exists.`);
+    }
   };
 
   return (

@@ -454,6 +454,8 @@
 - `edb shell` prints the column header and `(0 rows)` for a query that matches no rows, and
   `OK (affected: 0)` for statements such as `CREATE TABLE`. Both printed `OK (affected: -1)`, sqlite3's
   rowcount for statements it does not count.
+- The web UI refuses a new table whose name is taken, ignoring case, and says so. It created a second
+  one, which the query editor could not reach.
 - eBot's rule-based translator (`POST /ebot/query`) no longer lowercases names, keys and values.
   It matched its patterns against the lowercased text, so `find users where name=Ada` searched for
   `ada` and found nothing, and `get key Session-Token` looked up `session-token`. Keywords still

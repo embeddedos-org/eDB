@@ -32,7 +32,10 @@ export function useDatabase() {
 
   const selectedTable = tables.find((t) => t.id === selectedTableId) ?? null;
 
-  const createTable = useCallback((name: string) => {
+  /** Adds a table and returns true, or returns false if the name is taken. */
+  const createTable = useCallback((name: string): boolean => {
+    // Names ignore case, as in SQL.
+    if (tables.some((t) => t.name.toLowerCase() === name.toLowerCase())) return false;
     const id = uid();
     const newTable: TableDef = {
       id, name,
@@ -41,7 +44,8 @@ export function useDatabase() {
     };
     setTables((prev) => [...prev, newTable]);
     setSelectedTableId(id);
-  }, []);
+    return true;
+  }, [tables]);
 
   const dropTable = useCallback((id: string) => {
     setTables((prev) => prev.filter((t) => t.id !== id));
