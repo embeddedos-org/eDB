@@ -369,6 +369,8 @@
   bind variables raised inside the transaction, was rolled back by a handler that swallowed the
   error, and left every one of those rows in the database. The cleanup is now batched to the
   connection's reported limit.
+- `edb admin create` states the username rule in one line, before asking for a password. It printed a
+  pydantic validation report.
 - `KeyValueStore.get_many()` logs a warning, with the error, when its expired-key cleanup fails and
   is rolled back. The error was swallowed silently, so a failing cleanup looked like a working one
   while the expired rows stayed stored. The call still returns the values it read. The warning is
