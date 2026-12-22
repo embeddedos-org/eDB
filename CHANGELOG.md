@@ -149,6 +149,8 @@
   values; `where flag = true` (or `false`), unquoted and in lowercase, now filters for the boolean,
   so it no longer matches a stored string `"true"` or `"false"`: quote the value (`where flag =
   "true"`) to match the string.
+- `GraphStore.add_edge()` refuses a weight that is not a finite number. A string was stored as text,
+  infinity was stored, and NaN or `None` failed with SQLite's NOT NULL error.
 - `EDB_EBOT_PROVIDER=openai` now makes eBot translate with the LLM (`LLMTranslator`, with the `ebot`
   extra), using `EDB_EBOT_OPENAI_API_KEY` and `EDB_EBOT_OPENAI_MODEL`. Before, nothing built the LLM
   translator, the two settings were never read, and every `POST /ebot/query` answered "Provider
