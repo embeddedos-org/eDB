@@ -232,6 +232,8 @@
   0 (`AuditLogger(..., enabled=False)`), and the API logs a warning at startup; the entries already
   stored can still be read and verified. Auditing stays on by default. `edb serve` reloads with
   `--reload` or with `EDB_API_RELOAD=true`. `EDB_CREATE_ADMIN` still has no effect (#383).
+- `execute_raw()` and `POST /sql/execute` report `affected_rows: 0` for a statement that has no row
+  count, such as `SELECT` or `CREATE TABLE`. They passed on sqlite3's -1.
 - `DocumentStore.update()` reads and writes the document in one transaction, so two updates of the
   same document at the same time no longer lose one of them. Both merges reported success, but the
   second write was based on the version before the first, so `PUT /docs/{collection}/{doc_id}` with
