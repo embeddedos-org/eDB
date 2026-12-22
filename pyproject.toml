@@ -80,6 +80,11 @@ warn_unused_configs = true
 disallow_untyped_defs = true
 check_untyped_defs = true
 
+# In the optional "ebot" extra, so a development install may not have it.
+[[tool.mypy.overrides]]
+module = ["openai", "openai.*"]
+ignore_missing_imports = true
+
 # Tests, backup tests, and example/runner scripts are not shipped; they are
 # still body-checked (check_untyped_defs) but are not required to carry full
 # annotations (251 no-untyped-def errors on master). The shipped package in
