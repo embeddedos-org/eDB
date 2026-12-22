@@ -280,6 +280,8 @@
   was added carries a `jti`, so only tokens from before then are affected. The same check also
   rejects a token whose `jti` or `sub` is not a non-empty string, or whose `iat` is not a plain
   integer, rather than passing the claim to the blacklist query.
+- `edb shell` has `.help`, ignores the case of dot commands, and names an unknown one. They were sent
+  to SQLite and answered with a syntax error.
 - A JSON object or array in a SQL insert or update is stored as JSON text. `POST /sql/tables/{table}/insert`
   and `PUT /sql/tables/{table}/update` answered 400 with the driver's "Error binding parameter" for
   one, so a `JSON` column only took a value already serialized as a string (#318).
