@@ -427,6 +427,20 @@ class AuditLogger:
         )
         return row["entry_hash"] if row else "genesis"
 
+    @staticmethod
+    def _details(text: str | None) -> Any:
+        """An entry's details, or the stored text if it is not JSON.
+
+        Such an entry was edited or damaged outside eDB. verify_chain() reports
+        it; reading the log must not fail on it, for it and the entries around it.
+        """
+        if not text:
+            return None
+        try:
+            return json.loads(text)
+        except ValueError:
+            return text
+
     def _row_to_dict(self, row: Any) -> dict[str, Any]:
         return {
             "id": row["id"],
@@ -435,7 +449,7 @@ class AuditLogger:
             "user_id": row["user_id"],
             "username": row["username"],
             "action": row["action"],
-            "details": json.loads(row["details"]) if row["details"] else None,
+            "details": self._details(row["details"]),
             "ip_address": row["ip_address"],
             "entry_hash": row["entry_hash"],
             "hash_version": row["hash_version"],

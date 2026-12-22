@@ -274,6 +274,8 @@
   user): 20,000 markers took 0.014 s against 26.6 s for the previous query, and 100,000 took 0.088 s,
   so the cost grows linearly with the number of markers. The table grows with the
   number of users, not with every password change and reactivation.
+- `GET /admin/audit` and `AuditLogger.get_logs()` return an entry whose stored details are not JSON,
+  with the stored text. One such entry made every page holding it a 500.
 - `POST /auth/refresh` and every route that needs a login reject a token without a `jti` with 401.
   `POST /auth/logout` could not revoke such a token, although it answered `Logged out successfully`, and
   a refresh token without one was not single-use. Every token eDB has issued since logout revocation
