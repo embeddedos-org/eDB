@@ -196,6 +196,20 @@ class _CutShortValueError(ValueError):
         )
 
 
+class _ColumnNameError(ValueError):
+    """The text before an insert's "=" is not a name on its own.
+
+    Only the end of it is: "first-name=Ada" was read as name=Ada and stored in
+    the wrong column.
+    """
+
+    def __init__(self, key: str) -> None:
+        super().__init__(
+            f"The column name ending in '{key}' has a character that is not a letter, a digit "
+            "or _, so nothing was inserted"
+        )
+
+
 def _quote_before_next_pair(text: str, pos: int, quote: str, last_quote: dict[str, int]) -> bool:
     """Does *quote* appear at or after *pos*, before the next ``=``?
 
@@ -540,7 +554,7 @@ class NLQueryTranslator:
                 # data string falls through to the next rule, as it did before.
                 try:
                     data = self._parse_simple_data(data_str)
-                except _CutShortValueError as e:
+                except (_CutShortValueError, _ColumnNameError) as e:
                     return TranslationResult(original_text=text, error=str(e))
                 if data:
                     return TranslationResult(
@@ -620,6 +634,9 @@ class NLQueryTranslator:
                 # Not a pair: step over the whole word, never back into it.
                 pos = key.end()
                 continue
+            before = data_str[key.start() - 1] if key.start() else " "
+            if not (before.isspace() or before in ",([{"):
+                raise _ColumnNameError(key.group(0))
             value_start = _skip_spaces(data_str, after_key + 1)
             value, after_value = _read_value(data_str, value_start)
             if value is None:
