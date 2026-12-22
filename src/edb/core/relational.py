@@ -356,9 +356,11 @@ class RelationalStore:
         if offset is not None:
             sql += " OFFSET ?"
             params.append(offset)
-        rows = self._e.fetchall(sql, tuple(params))
-        result_rows = [dict(r) for r in rows]
-        cols_out = list(result_rows[0].keys()) if result_rows else []
+        cur = self._e.execute(sql, tuple(params))
+        result_rows = [dict(r) for r in cur.fetchall()]
+        # From the cursor, not the first row, so a result without rows still has
+        # its columns. A column selected twice is one key in each row's dict.
+        cols_out = list(dict.fromkeys(d[0] for d in cur.description))
         return QueryResult(rows=result_rows, affected_rows=len(result_rows), columns=cols_out)
 
     def count(self, table: str, where: dict[str, Any] | None = None) -> int:

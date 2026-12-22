@@ -355,7 +355,7 @@ class TestSelect:
         miss = users.select("users", where={"name": "user1", "age": 99})
         assert hit.row_count == 1
         assert miss.row_count == 0
-        assert miss.columns == []
+        assert miss.columns == hit.columns
 
     def test_select_order_by(self, users):
         seed_users(users, 3)
@@ -393,13 +393,13 @@ class TestSelect:
         # limit and offset reach SQLite as "?" parameters, never as SQL text.
         seed_users(users, 3)
         sent = []
-        real = users._e.fetchall
+        real = users._e.execute
 
         def spy(sql, params=()):
             sent.append((sql, params))
             return real(sql, params)
 
-        monkeypatch.setattr(users._e, "fetchall", spy)
+        monkeypatch.setattr(users._e, "execute", spy)
         result = users.select("users", order_by="id", limit=2, offset=1)
         assert [r["name"] for r in result.rows] == ["user1", "user2"]
         sql, params = sent[-1]
