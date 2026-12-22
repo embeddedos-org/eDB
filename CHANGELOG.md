@@ -180,6 +180,7 @@
   the user active and revokes nothing; a request that changes nothing (no such user, or already
   active) is answered without the lock. If SQLite rolls the transaction back while the tokens are
   revoked (a full disk, an I/O error), the user is not reactivated.
+- eBot reads `where a==5` as `where a=5`. It searched for the value `=5`.
 - `UserManager.ensure_admin_exists()` creates one first admin when several processes call it at
   once (#401). It checked for an active admin, then inserted one, with no lock between the two
   steps, so two `edb admin create` runs at once with different usernames could each see no admin
