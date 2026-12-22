@@ -353,6 +353,7 @@
   converted `"-1"` and `-1.0` to -1, which also returned everything. A caller that passed a negative
   `limit` to get every row breaks: pass `limit=None` (`select()`) instead. This is a breaking change
   to the Python API under Semantic Versioning.
+- `QueryParser.parse()` raises `QueryParseError`, not `AttributeError`, for a query that is not a dict.
 - `KeyValueStore.list_keys(prefix)` (and `GET /kv/keys?prefix=`, the `kv list` query) now matches the
   prefix literally. It used SQL `LIKE`, so `_` and `%` in the prefix acted as wildcards and ASCII
   letters matched case-insensitively: `user_` also returned `userX`, `users` and `User_2`. The scan is

@@ -49,6 +49,10 @@ class QueryParser:
         Expected format:
             {"type": "sql|document|kv", ...type-specific fields}
         """
+        if not isinstance(query_dict, dict):
+            raise QueryParseError(
+                f"A query must be an object, not {type(query_dict).__name__}"
+            )
         query_type = self._resolve_type(query_dict)
 
         # A field of the wrong type (e.g. "limit": "ten") fails the query model's
