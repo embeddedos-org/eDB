@@ -84,7 +84,8 @@ def find_documents(
     })
 
 
-@router.get("/{collection}/{doc_id}")
+# ":path", as for KV keys: an id may hold a "/", and "%2F" is decoded before routing.
+@router.get("/{collection}/{doc_id:path}")
 def get_document(
     collection: str,
     doc_id: str,
@@ -112,7 +113,7 @@ def get_document(
     return cast(dict[str, Any], doc.model_dump(mode="json"))
 
 
-@router.put("/{collection}/{doc_id}")
+@router.put("/{collection}/{doc_id:path}")
 def update_document(
     collection: str,
     doc_id: str,
@@ -133,7 +134,7 @@ def update_document(
     return cast(dict[str, Any], doc.model_dump(mode="json"))
 
 
-@router.delete("/{collection}/{doc_id}")
+@router.delete("/{collection}/{doc_id:path}")
 def delete_document(
     collection: str,
     doc_id: str,
