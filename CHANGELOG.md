@@ -514,6 +514,8 @@
   The status code and the checks are the same; a request that breaks both now gets the range error
   only (`?last_id=0` with no `head`: before, "must be given together"). The query parameters are now one pydantic model,
   which FastAPI supports from 0.115, so the minimum FastAPI version is raised from 0.110 to 0.115.
+- The web UI's table list can be used from the keyboard, and its buttons have names a screen reader can
+  tell apart. A table was a clickable `<div>`.
 - The API rate limiter: a 429 now carries the CORS headers, so a browser app on an allowed origin can
   read it instead of seeing a CORS error; browser preflight (`OPTIONS`) requests no longer count
   against the limit; and setting the system clock back no longer keeps clients locked out, since the
