@@ -458,6 +458,8 @@
   It matched its patterns against the lowercased text, so `find users where name=Ada` searched for
   `ada` and found nothing, and `get key Session-Token` looked up `session-token`. Keywords still
   match in any case.
+- A cell in the web UI's data grid can be focused and opened with Enter or F2. Only a double-click
+  opened one.
 - eBot's rule-based translator (`POST /ebot/query`) no longer degrades to quadratic matching on
   queries containing a long run of spaces (polynomial ReDoS). The `find`, `get key`, `insert` and
   `delete` patterns paired a lazy `(.+?)` with an adjacent `\s*`/`\s+`, so the engine retried every

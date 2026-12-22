@@ -57,10 +57,21 @@ export default function TableView({ table, onInsertRow, onUpdateRow, onDeleteRow
               <tr key={ri}>
                 <td className="row-actions" style={{ color: 'var(--text-tertiary)', fontSize: 11 }}>{ri + 1}</td>
                 {table.columns.map((c) => (
-                  <td key={c.name} onDoubleClick={() => startEdit(ri, c.name, row[c.name] || '')}>
+                  <td
+                    key={c.name}
+                    tabIndex={0}
+                    onDoubleClick={() => startEdit(ri, c.name, row[c.name] || '')}
+                    onKeyDown={(e) => {
+                      // Only on the cell itself, not on the field inside it.
+                      if (e.target !== e.currentTarget || (e.key !== 'Enter' && e.key !== 'F2')) return;
+                      e.preventDefault();
+                      startEdit(ri, c.name, row[c.name] || '');
+                    }}
+                  >
                     {editCell?.row === ri && editCell?.col === c.name ? (
                       <input
                         autoFocus
+                        aria-label={`${c.name}, row ${ri + 1}`}
                         value={editValue}
                         onChange={(e) => setEditValue(e.target.value)}
                         onBlur={commitEdit}
@@ -72,7 +83,7 @@ export default function TableView({ table, onInsertRow, onUpdateRow, onDeleteRow
                   </td>
                 ))}
                 <td className="row-actions">
-                  <button className="row-delete-btn" onClick={() => onDeleteRow(table.id, ri)} title="Delete row">✕</button>
+                  <button className="row-delete-btn" onClick={() => onDeleteRow(table.id, ri)} title="Delete row" aria-label={`Delete row ${ri + 1}`}>✕</button>
                 </td>
               </tr>
             ))}
