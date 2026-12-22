@@ -23,6 +23,10 @@ graph TB
     SQL --> Engine[Storage Engine - SQLite]
     Doc --> Engine
     KV --> Engine
+    API --> Graph[Graph Store]
+    Graph --> Engine
+    Embed --> FTS[Full-Text Search]
+    FTS --> Engine
 
     Engine --> DB[(SQLite Database File)]
 
@@ -49,10 +53,16 @@ SQL CRUD operations (CREATE TABLE, INSERT, SELECT, UPDATE, DELETE) with paramete
 MongoDB-like JSON document storage. Collections are SQLite tables with `id`, `data` (JSON), `created_at`, `updated_at`. Supports JSON path queries via SQLite's JSON1 extension.
 
 ### Key-Value Store (`edb.core.keyvalue`)
-Simple key-value operations with optional TTL expiration. Values are JSON-serialized. Expired entries are automatically purged.
+Simple key-value operations with optional TTL expiration. Values are JSON-serialized. An expired entry reads as missing. It is deleted when it is read or by `prune_expired()`; there is no background purge.
+
+### Graph Store (`edb.core.graph`)
+Nodes with a label and properties, and directed edges between them, with breadth-first traversal and shortest path. The API calls it directly: the query parser and planner have no graph queries.
+
+### Full-Text Search (`edb.core.fts`)
+Named indexes over chosen fields, on SQLite's FTS5. For library use; no API route reaches it.
 
 ### Unified Database (`edb.core.database`)
-Single entry point combining all three stores. Provides transaction support via context manager (`with db.transaction()`).
+Single entry point combining the five stores. Provides transaction support via context manager (`with db.transaction()`).
 
 ### Query Parser (`edb.query.parser`)
 Parses JSON-based query DSL into typed query objects. Validates actions, required fields, and type aliases.
@@ -75,7 +85,7 @@ Routes parsed queries to the correct store and executes them. Returns unified re
 - **Sanitizer**: Validates translations, enforces RBAC on AI-generated queries
 
 ### REST API (`edb.api`)
-FastAPI application with routes for SQL, Documents, KV, Auth, Admin, and ebot. All endpoints require JWT authentication and RBAC permission checks.
+FastAPI application with routes for SQL, Documents, KV, Graph, Auth, Admin, and ebot. All endpoints require JWT authentication and RBAC permission checks.
 
 ## Data Flow
 
