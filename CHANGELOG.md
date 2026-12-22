@@ -447,6 +447,8 @@
 - `edb backup` now refuses a `--db` path that does not exist: it prints `No database at <path>` and
   exits 1. It used to open the path with `Database()`, which created a new empty database there, back
   that up to `--dest` and report `Backup created` with exit status 0.
+- eBot refuses an insert whose column name has a character it cannot read, such as `first-name=Ada`.
+  It took the end of the name and stored the value in the column `name`.
 - `RelationalStore.select()`, `update()` and `delete()` (and the `/sql` table routes and `sql` queries
   that use them) now match a `None` value in `where` against `NULL`. They wrote `col = ?` with a
   `None` parameter, which is never true in SQL, so `where={"age": None}` matched no rows. A `None`
