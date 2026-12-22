@@ -308,6 +308,8 @@
 - An admin can no longer change their own role: `PUT /admin/users/{user_id}/role` on yourself is
   rejected with 400 `Cannot change your own role`, as deactivating yourself already was. Before, the
   only admin could demote themselves and leave nobody able to manage users through the API.
+- An empty database path is refused: `ValueError` from `Database("")`, a usage error from the CLI's
+  `--db`. SQLite opens a temporary database for it, so everything written was lost on close.
 - A role change or deactivation that would leave no active admin is rejected with 409
   `Cannot remove the last active admin` (`UserManager.update_role()` and `deactivate_user()` raise
   `LastAdminError`). The check is part of the database write, so two admins demoting or deactivating
