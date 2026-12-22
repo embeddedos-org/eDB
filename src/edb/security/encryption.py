@@ -18,6 +18,7 @@ class EncryptionManager:
     NONCE_SIZE = 12
     KEY_SIZE = 32  # 256 bits
     SALT_SIZE = 16
+    _MAX_CIPHERS = 32
 
     def __init__(self, encryption_key: str | bytes | None = None) -> None:
         if encryption_key is None:
@@ -28,6 +29,9 @@ class EncryptionManager:
         else:
             self._key = encryption_key
         self._aes = AESGCM(self._key)
+        # The cipher for each salt decrypt() has met: deriving a key takes tens of
+        # milliseconds, and every value one manager encrypted has the same salt.
+        self._ciphers: dict[bytes, AESGCM] = {}
 
     @property
     def key(self) -> bytes:
@@ -48,9 +52,7 @@ class EncryptionManager:
             salt = combined[: self.SALT_SIZE]
             nonce = combined[self.SALT_SIZE : self.SALT_SIZE + self.NONCE_SIZE]
             ciphertext = combined[self.SALT_SIZE + self.NONCE_SIZE :]
-            key = self._derive_key_with_salt(self._password, salt)
-            aes = AESGCM(key)
-            plaintext = aes.decrypt(nonce, ciphertext, None)
+            plaintext = self._cipher_for(salt).decrypt(nonce, ciphertext, None)
         else:
             nonce = combined[: self.NONCE_SIZE]
             ciphertext = combined[self.NONCE_SIZE :]
@@ -90,6 +92,18 @@ class EncryptionManager:
             iterations=480000,
         )
         return kdf.derive(password.encode("utf-8"))
+
+    def _cipher_for(self, salt: bytes) -> AESGCM:
+        """The cipher for a value stored with `salt`, derived once per salt."""
+        if salt == self._salt:
+            return self._aes
+        cipher = self._ciphers.get(salt)
+        if cipher is None:
+            cipher = AESGCM(self._derive_key_with_salt(self._password, salt))
+            if len(self._ciphers) >= self._MAX_CIPHERS:
+                self._ciphers.clear()
+            self._ciphers[salt] = cipher
+        return cipher
 
     def _derive_key_with_salt(self, password: str, salt: bytes) -> bytes:
         """Derive key using a specific salt (for decryption with stored salt)."""
