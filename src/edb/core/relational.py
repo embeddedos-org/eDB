@@ -419,6 +419,9 @@ class RelationalStore:
         return QueryResult(rows=[], affected_rows=cur.rowcount)
 
     def execute_raw(self, sql: str, params: tuple = ()) -> QueryResult:
+        if not sql.strip():
+            # SQLite compiles empty text to nothing and reports success.
+            raise ValueError("sql must not be empty")
         # A RETURNING write applies each row as the statement steps, so a read
         # that fails (eDB#416) must undo the statement, not commit it beside the
         # error. The rows are read before anything is committed, as in
