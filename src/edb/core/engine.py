@@ -19,6 +19,34 @@ logger = logging.getLogger("edb.core.engine")
 _BUSY_TIMEOUT = 5.0
 
 
+# SQLite's primary result codes for a database that failed, as opposed to a
+# statement it refused.
+_FAULT_CODES = frozenset(
+    {
+        sqlite3.SQLITE_BUSY,
+        sqlite3.SQLITE_LOCKED,
+        sqlite3.SQLITE_NOMEM,
+        sqlite3.SQLITE_READONLY,
+        sqlite3.SQLITE_IOERR,
+        sqlite3.SQLITE_CORRUPT,
+        sqlite3.SQLITE_FULL,
+        sqlite3.SQLITE_CANTOPEN,
+        sqlite3.SQLITE_PROTOCOL,
+        sqlite3.SQLITE_NOTADB,
+    }
+)
+
+
+def is_database_fault(error: BaseException) -> bool:
+    """Whether the database failed (locked, full, damaged), not the statement it was given.
+
+    Told by SQLite's result code, so an error raised without one is not a fault.
+    """
+    code = getattr(error, "sqlite_errorcode", None)
+    # The low byte is the primary code, as in _is_busy().
+    return isinstance(error, sqlite3.Error) and code is not None and code & 0xFF in _FAULT_CODES
+
+
 def _is_busy(error: sqlite3.Error) -> bool:
     """Whether SQLite refused because another connection holds the lock."""
     code = getattr(error, "sqlite_errorcode", None)
