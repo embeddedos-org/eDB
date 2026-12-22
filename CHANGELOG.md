@@ -495,6 +495,8 @@
 - `StorageEngine.close()` (and `Database.close()`) closes the connections of every thread, not only
   the calling thread's. A thread that uses the engine afterwards opens a new connection; for
   `:memory:` that is a new, empty database.
+- A `create_table` query refuses a `primary_key`, `nullable` or `unique` that is not `true` or
+  `false`. The string `"false"` counted as true.
 - An interrupt (`KeyboardInterrupt`, `SystemExit`) inside `Database.transaction()`,
   `KeyValueStore.set_many()` or the expired-key cleanup in `KeyValueStore.get_many()` rolls the work
   back and is re-raised (#359). They rolled back only on `Exception`, so an interrupt left the
