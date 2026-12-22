@@ -1717,7 +1717,7 @@ sqlite3.OperationalError: database is locked
 ### Table not found
 
 ```
-Table 'users' does not exist
+no such table: users
 ```
 
 **Solution**: Create the table first with `db.sql.create_table()` or `edb shell` + `CREATE TABLE`.
@@ -1738,17 +1738,20 @@ npm run build    # Check for TypeScript errors
 npm install      # Reinstall dependencies
 ```
 
-## 22.4 Common Error Codes
+## 22.4 Error Responses
 
-| Code | HTTP Status | Meaning |
+An error is an HTTP status and a JSON body `{"detail": ...}`. There are no error codes besides the status; `detail` is a text, except where noted.
+
+| Status | When | `detail` |
 |---|---|---|
-| `AUTH_INVALID` | 401 | Invalid credentials |
-| `AUTH_EXPIRED` | 401 | Token expired |
-| `AUTH_FORBIDDEN` | 403 | Insufficient permissions |
-| `TABLE_NOT_FOUND` | 404 | Table does not exist |
-| `VALIDATION_ERROR` | 422 | Invalid input data |
-| `INJECTION_DETECTED` | 400 | SQL/NoSQL injection attempt |
-| `DB_LOCKED` | 503 | Database is locked |
+| 400 | SQL the database refuses, for example a missing table | SQLite's message, such as `no such table: users` |
+| 400 | Text or SQL that looks like an injection attempt | a list of warnings; from eBot an object with `message` and `warnings` |
+| 401 | Wrong username or password; a missing, invalid, expired or revoked token | for example `Missing authentication token` |
+| 403 | The role lacks a permission, or an internal table is named | for example `Permission denied: db:write` |
+| 404 | No such document, key, node or user | for example `Document not found` |
+| 409 | The username is taken, or the change would leave no active admin | for example `Cannot remove the last active admin` |
+| 422 | The request does not match the endpoint's schema | a list with one entry per error |
+| 429 | More requests than the rate limit allows | `Rate limit exceeded. Try again later.` |
 
 ---
 
