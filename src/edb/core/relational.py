@@ -100,7 +100,8 @@ def _where(where: dict[str, Any]) -> tuple[str, list[Any]]:
     """Build the condition and parameters for a ``where`` dict.
 
     Keys are ANDed. A None value means SQL NULL; "col = NULL" is never true,
-    so it is written as "col IS NULL" with no parameter.
+    so it is written as "col IS NULL" with no parameter. A dict, list or tuple
+    is compared as the JSON text insert() stores for it, so key order matters.
     """
     clauses: list[str] = []
     params: list[Any] = []
@@ -109,7 +110,7 @@ def _where(where: dict[str, Any]) -> tuple[str, list[Any]]:
             clauses.append(f"{_ident(k)} IS NULL")
         else:
             clauses.append(f"{_ident(k)} = ?")
-            params.append(v)
+            params.append(_column_value(v))
     return " AND ".join(clauses), params
 
 
