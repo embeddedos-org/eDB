@@ -163,6 +163,7 @@
   package, instead of failing each request. Such a setting now stops the whole service from
   starting, not only eBot; with `EDB_EBOT_ENABLED=false` the openai settings are not checked.
   (eDB#382)
+- The web UI's demo query editor ignores the case of a table's name, as SQL does.
 - `GET /kv/{key}` and `GET /docs/{collection}/{doc_id}` no longer answer a stored value that JSON
   cannot carry (#241). A value stored outside the API with a NaN or Infinity answered `200` with
   `"value": null`, a different value with no sign of it. Now it answers `500` with `stored value
