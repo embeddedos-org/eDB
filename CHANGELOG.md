@@ -433,6 +433,8 @@
   `get_edges()` takes `direction` `"out"`, `"in"` or `"both"`: any other value, such as `"outgoing"`,
   was answered as `"both"`. Its annotation is now `Literal["out", "in", "both"]` instead of `str`, so
   code that passes a plain `str` variable no longer passes a type checker such as mypy.
+- `KeyValueStore.get_many()` reads a long list of keys in batches. A list longer than SQLite's limit
+  on variables in one statement failed with "too many SQL variables".
 - `RelationalStore.create_table()` (and `POST /sql/tables`, the `sql create_table` query) now writes
   `ColumnDefinition.default` into the table as a `DEFAULT` clause. It was ignored, so a row inserted
   without that column got `NULL` instead of the default. Text, numbers, booleans and bytes are

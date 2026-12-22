@@ -114,7 +114,7 @@ class KeyValueStore:
             raise
 
     def _delete_batch_size(self) -> int:
-        """Keys to name in one cleanup DELETE.
+        """Keys to name in one of get_many()'s SELECTs or cleanup DELETEs.
 
         The DELETE binds one variable per key plus one for `now`, so it has one
         less to spend than the SELECT that produced those keys. Ask the
@@ -245,11 +245,18 @@ class KeyValueStore:
         if not keys:
             return {}
 
-        placeholders = ",".join(["?"] * len(keys))
-        rows = self._e.execute(
-            f"SELECT key, value, expires_at FROM _kv WHERE key IN ({placeholders})",
-            tuple(keys)
-        ).fetchall()
+        # One variable per key, and SQLite limits the variables of a statement,
+        # so a long list is read in batches rather than failing with "too many
+        # SQL variables".
+        size = self._delete_batch_size()
+        rows = []
+        for i in range(0, len(keys), size):
+            batch = keys[i : i + size]
+            placeholders = ",".join(["?"] * len(batch))
+            rows += self._e.execute(
+                f"SELECT key, value, expires_at FROM _kv WHERE key IN ({placeholders})",
+                tuple(batch),
+            ).fetchall()
 
         result = {}
         keys_to_delete = []
@@ -276,7 +283,6 @@ class KeyValueStore:
                 # variable SQLite allows, and the extra one would push this
                 # statement one over the limit, so a get_many() of exactly that
                 # many expired keys would raise and leave them all stored.
-                size = self._delete_batch_size()
                 for i in range(0, len(keys_to_delete), size):
                     batch = keys_to_delete[i : i + size]
                     del_placeholders = ",".join(["?"] * len(batch))
