@@ -410,6 +410,8 @@
   `INSERT OR REPLACE`, which gave the document a new rowid and moved it to the end of `find()`, so a
   client paging through it could skip one document and see another twice. `find()` also orders by
   `rowid` now, so insertion order is stated by the query rather than left to the planner.
+- `DocumentStore.drop_collection()` is one transaction. An insert from another connection could land
+  between its two deletes and leave a document in a collection that is not listed.
 - `GraphStore.add_node()` for an existing `node_id` updates the node in place. It used
   `INSERT OR REPLACE`, which gave the node a new rowid and moved it to the end of `find_nodes()`, so a
   client paging through it could skip one node and see another twice.

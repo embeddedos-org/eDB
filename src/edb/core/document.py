@@ -370,7 +370,27 @@ class DocumentStore:
         return int(row[0]) if row is not None else 0
 
     def drop_collection(self, name: str) -> None:
+        """Delete a collection and every document in it, in one transaction.
+
+        So an insert() on another connection cannot land between the two
+        deletes and leave a document in a collection that is not listed. Inside
+        Database.transaction() they are part of the caller's transaction.
+        """
+        if self._e.conn.in_transaction:
+            self._drop_collection(name)
+            return
+        try:
+            # Inside the try, so an interrupt just after BEGIN still rolls back.
+            self._e.execute("BEGIN IMMEDIATE")
+            self._drop_collection(name)
+            self._e.execute("COMMIT")
+        except BaseException:
+            # BaseException, so an interrupt does not leave the connection in
+            # the transaction (eDB#267).
+            self._e.rollback()
+            raise
+
+    def _drop_collection(self, name: str) -> None:
         self._e.execute("DELETE FROM _documents WHERE collection = ?", (name,))
         self._e.execute("DELETE FROM _doc_collections WHERE name = ?", (name,))
-        self._e.commit()
 
