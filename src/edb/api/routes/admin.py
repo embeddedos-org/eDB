@@ -187,11 +187,14 @@ def get_audit_logs(
     state: Annotated[AppState, Depends(get_app_state)],
     user: Annotated[dict[str, Any], Depends(require_permission(Permission.ADMIN_AUDIT))],
     event_type: str | None = None,
+    user_id: str | None = None,
     limit: PageLimit = 100,
     offset: PageOffset = 0,
 ) -> dict[str, Any]:
     """Get audit log entries (admin only)."""
-    logs = state.audit.get_logs(event_type=event_type, limit=limit, offset=offset)
+    logs = state.audit.get_logs(
+        event_type=event_type, user_id=user_id, limit=limit, offset=offset
+    )
     return {"logs": logs, "count": len(logs)}
 
 

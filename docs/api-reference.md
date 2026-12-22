@@ -320,8 +320,8 @@ Deactivate a user.
 
 400 `Cannot deactivate yourself`; 409 `Cannot remove the last active admin`; 404 `User not found`.
 
-### `GET /admin/audit?event_type=auth&limit=100&offset=0`
-Get audit logs. `limit`: integer, 1 to 1000 (default 100); `offset`: integer, 0 to 9223372036854775807 (2**63 - 1), default 0. Out-of-range values return 422.
+### `GET /admin/audit?event_type=auth&user_id=...&limit=100&offset=0`
+Get audit logs, newest first. `event_type` and `user_id` (an id from `GET /admin/users`) are optional filters. `limit`: integer, 1 to 1000 (default 100); `offset`: integer, 0 to 9223372036854775807 (2**63 - 1), default 0. Out-of-range values return 422.
 
 ### `GET /admin/audit/verify`
 Verify audit log hash chain integrity.
