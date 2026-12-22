@@ -344,6 +344,8 @@
 - `GET /sql/tables/{table_name}` and `GET /admin/audit` reject a `limit` outside 1–1000, and an
   `offset` that is negative or past SQLite's 64-bit range, with 422. A negative `limit` returned every
   row, because SQLite reads it as "no limit", and a value past the 64-bit range failed with a 500 error.
+- A query-layer `kv` `set` without a `value` is a `QueryParseError`. It replaced the stored value with
+  null. An explicit `null` is still stored.
 - `RelationalStore.select()` and `AuditLogger.get_logs()` check `limit` and `offset` themselves, as
   the routes in front of them already did, so Python callers get an error instead of a wrong answer:
   `limit` takes an `int` from 1 and `offset` from 0, both up to 2^63 - 1, as on the routes
