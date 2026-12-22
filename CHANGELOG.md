@@ -444,6 +444,8 @@
   existing log gets the column when it is opened. `get_logs()` and `GET /admin/audit` return each
   entry's `hash_version`. An eDB older than this change reports a log as tampered once a version 2
   entry is in it, so upgrade every copy that verifies a shared log before one that writes to it.
+- `create_table()` refuses an integer default outside SQLite's 64-bit range. It was written into the
+  table definition and read back as a rounded float.
 - `edb backup` now refuses a `--db` path that does not exist: it prints `No database at <path>` and
   exits 1. It used to open the path with `Database()`, which created a new empty database there, back
   that up to `--dest` and report `Backup created` with exit status 0.
