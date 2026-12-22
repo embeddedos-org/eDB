@@ -1326,16 +1326,16 @@ function QueryPanel() {
 
 ## 16.1 Overview
 
-The browser standalone version is a self-contained single HTML file (`browser/edb.html`) that provides the complete eDB experience with localStorage persistence. No server, no installation, no dependencies.
+The browser standalone version is a self-contained single HTML file (`browser/edb.html`) that shows what a table browser for eDB can look like, with localStorage persistence. It is a demo: it does not contain the eDB engine and does not connect to an eDB server. No installation, no dependencies.
 
 ## 16.2 Features
 
-- Complete SQL, Document, and KV interfaces
+- A list of tables with search, and a view of the selected table
+- New tables, with the columns `id` and `name`; rows cannot be added or edited
 - localStorage persistence (data survives page refresh)
-- SQL query editor
-- Table management
-- Export/import data as JSON
-- Works offline
+- Light and dark theme
+
+The query box is a mock-up: Run reports the selected table's row count and does not read the query. The eBot panel needs a chat service at `http://localhost:3001`, which this repository does not provide.
 
 ## 16.3 Usage
 
@@ -1344,12 +1344,16 @@ Simply open `browser/edb.html` in any modern browser.
 ## 16.4 localStorage Schema
 
 ```javascript
-// Data is stored in localStorage with prefixed keys:
-// edb:sql:tables     → JSON array of table definitions
-// edb:sql:data:<tbl> → JSON array of table rows
-// edb:docs:<coll>    → JSON array of documents
-// edb:kv:<key>       → JSON value
-// edb:meta           → Database metadata
+// All tables are one JSON array under the key "edb_data":
+[
+    {
+        "id": "k3j9x2m1q",
+        "title": "users",
+        "meta": "3 rows · 4 cols",
+        "cols": ["id", "name", "email", "role"],
+        "rows": [["1", "Alice", "alice@ex.com", "admin"]]
+    }
+]
 ```
 
 ## 16.5 Limitations
@@ -1361,7 +1365,8 @@ Simply open `browser/edb.html` in any modern browser.
 | REST API | Yes | No |
 | Encryption | AES-256-GCM | No |
 | Audit logging | Hash chain | No |
-| Backup/restore | CLI commands | JSON export/import |
+| SQL, documents, key-value | Yes | No (a table browser) |
+| Backup/restore | CLI commands | None |
 
 ---
 
