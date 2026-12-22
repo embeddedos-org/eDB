@@ -69,8 +69,6 @@ The frontend is a React/TypeScript application with a SQL query editor, inline d
 
 eDB is a unified multi-model database that combines **SQL**, **Document/NoSQL**, and **Key-Value** storage in a single embedded engine. It includes a Python backend (FastAPI + SQLite), a React/TypeScript frontend with SQL editor and AI-powered query assistance, and a standalone browser version.
 
-![Figure: eDB Replication & Sync Architecture — primary with WAL-based replica streaming](images/replication.png)
-
 
 ## 1.2 Key Features
 
@@ -1557,10 +1555,10 @@ There is no restore call in the library: restoring replaces the database file, s
 
 | Strategy | Frequency | Retention | Use Case |
 |---|---|---|---|
-| Full backup | Daily | 30 days | Production databases |
-| Incremental | Hourly | 7 days | High-change databases |
+| Scheduled | Daily, or as often as you can afford to lose | 30 days | Production databases |
 | On-demand | Before migrations | Permanent | Schema changes |
-| Continuous | Real-time | 24 hours | Critical systems |
+
+Every backup is a full copy: eDB has no incremental or continuous backup and no replication, so what was written after the last backup is lost with the database.
 
 ---
 
