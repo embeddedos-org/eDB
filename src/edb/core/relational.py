@@ -14,7 +14,7 @@ from typing import Any
 from .engine import StorageEngine
 from .json_limits import check_json_value
 from .models import ColumnType, TableSchema
-from .paging import check_page_arg
+from .paging import MAX_SQLITE_INT, check_page_arg
 
 _TYPE_MAP = {
     ColumnType.INTEGER: "INTEGER",
@@ -64,6 +64,9 @@ def _default_literal(value: Any) -> str:
     if isinstance(value, bool):
         return "1" if value else "0"
     if isinstance(value, int):
+        if not -MAX_SQLITE_INT - 1 <= value <= MAX_SQLITE_INT:
+            # SQLite would read the literal as a REAL and round it.
+            raise ValueError(f"Column default out of range for a 64-bit integer: {value}")
         return str(value)
     if isinstance(value, float) and math.isfinite(value):
         return repr(value)
