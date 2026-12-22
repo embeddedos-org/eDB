@@ -312,6 +312,9 @@
   `Cannot remove the last active admin` (`UserManager.update_role()` and `deactivate_user()` raise
   `LastAdminError`). The check is part of the database write, so two admins demoting or deactivating
   each other at the same moment can no longer both succeed.
+- The port, the token lifetimes and the rate-limit numbers are range-checked when the settings load.
+  `EDB_RATE_LIMIT_REQUESTS=0` answered every request with 429, and a token lifetime of 0 issued
+  expired tokens.
 - `edb admin create` creates an admin when every remaining admin is deactivated, as a database could
   be left before this change. `UserManager.ensure_admin_exists()` counted deactivated admins, who
   cannot log in, so it refused and the only way to get an admin back was editing `_edb_users` by hand.
