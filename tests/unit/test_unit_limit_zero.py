@@ -50,3 +50,35 @@ def test_document_find_accepts_a_limit_past_sqlites_range(db):
     assert len(db.docs.find("docs_items", limit=10**19)) == 1
     with pytest.raises(ValueError, match="limit must be between"):
         db.kv.list_keys(limit=10**19)
+
+
+@pytest.mark.parametrize("name", ["limit", "offset"])
+def test_every_store_refuses_a_bool_a_float_and_a_negative_number(db, name):
+    # Each docstring names these errors.
+    logger = AuditLogger(db.engine, key="test-key")
+    calls = [
+        lambda **page: db.kv.list_keys(**page),
+        lambda **page: db.docs.find("docs_items", **page),
+        lambda **page: db.sql.select("rows", **page),
+        lambda **page: db.graph.find_nodes(**page),
+        lambda **page: logger.get_logs(**page),
+    ]
+    for call in calls:
+        for value in (True, 1.0):
+            with pytest.raises(TypeError, match=f"{name} must be an int"):
+                call(**{name: value})
+        with pytest.raises(ValueError, match=f"{name} must"):
+            call(**{name: -1})
+
+
+@pytest.mark.parametrize("name", ["limit", "offset"])
+def test_every_store_but_documents_refuses_a_value_past_sqlites_range(db, name):
+    logger = AuditLogger(db.engine, key="test-key")
+    for call in (
+        lambda **page: db.kv.list_keys(**page),
+        lambda **page: db.sql.select("rows", **page),
+        lambda **page: db.graph.find_nodes(**page),
+        lambda **page: logger.get_logs(**page),
+    ):
+        with pytest.raises(ValueError, match=f"{name} must be between"):
+            call(**{name: 2**63})

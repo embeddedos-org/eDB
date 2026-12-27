@@ -259,6 +259,9 @@ class DocumentStore:
         be negative; None means no limit or no offset. Neither has an upper bound:
         a value past SQLite's integer range is accepted here, where
         KeyValueStore.list_keys() refuses it (ValueError).
+
+        Raises ValueError if either is negative and TypeError if either is not an
+        int or is a bool.
         """
         # Whole numbers only: a fractional offset never reaches 0 below, so it
         # would skip every document, and a fractional limit is never reached.

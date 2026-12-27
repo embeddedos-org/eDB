@@ -181,11 +181,16 @@ class KeyValueStore:
         `limit` caps how many are returned (None returns all of them) and `offset`
         skips that many first, so a caller can page through a large store. A
         `limit` of 0 returns an empty list; the relational, graph and audit stores
-        refuse 0 instead (ValueError). Each
-        call reads the store as it is then: a key written, deleted or expired
+        refuse 0 instead (ValueError).
+
+        Each call reads the store as it is then: a key written, deleted or expired
         between two calls shifts the later pages, so a walk can skip or repeat a
         key. SQLite still reads the `offset` keys it skips, so a deep page costs
         more than the first one.
+
+        Raises ValueError unless `limit` and `offset` are at least 0 and at most
+        MAX_SQLITE_INT (edb.core.paging), and TypeError if either is not an int or
+        is a bool.
         """
         if limit is not None:
             check_page_arg("limit", limit)
