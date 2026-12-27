@@ -15,18 +15,22 @@ export function useEBot() {
   const callEBot = useCallback(async (message: string): Promise<string> => {
     setLoading(true);
     try {
-      const resp = await fetch(`${API_BASE}/chat`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message }),
-      });
+      let resp: Response;
+      try {
+        resp = await fetch(`${API_BASE}/chat`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ message }),
+        });
+      } catch (err) {
+        setConnected(false);
+        throw err instanceof Error ? err : new Error('eBot unavailable');
+      }
+      // The server answered, even if with an error, so it is not offline.
+      setConnected(true);
       if (!resp.ok) throw new Error(`eBot error (${resp.status})`);
       const data = await resp.json();
-      setConnected(true);
       return data.text || data.response || JSON.stringify(data);
-    } catch (err) {
-      setConnected(false);
-      throw err instanceof Error ? err : new Error('eBot unavailable');
     } finally {
       setLoading(false);
     }
