@@ -474,6 +474,11 @@ Traverse from a node.
 
 `depth`: integer, at least 1 (default 1); `0` and negative values return 422.
 
+### `GET /graph/path?source_id=a&target_id=b`
+Find a path with the fewest edges. Edges are followed from source to target, and weights are ignored.
+
+**Response:** `{"path": ["a", "c", "b"], "length": 2}`, where `length` is the number of edges. 404 `No path found` when there is none, or when either node does not exist.
+
 ### `GET /graph/stats`
 Get graph statistics (`node_count`, `edge_count`).
 
