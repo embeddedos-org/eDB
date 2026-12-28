@@ -9,7 +9,6 @@ from dataclasses import asdict
 from typing import Annotated, Any, cast
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel
 
 from edb.api.dependencies import (
     AppState,
@@ -22,6 +21,7 @@ from edb.api.validation import (
     FiniteJSONObject,
     PageLimit,
     PageOffset,
+    RequestBody,
 )
 from edb.auth.models import Permission
 from edb.core.engine import StoredTextError
@@ -169,30 +169,30 @@ def _table_route_error(
     return HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=guard.refused)
 
 
-class SQLExecuteRequest(BaseModel):
+class SQLExecuteRequest(RequestBody):
     sql: str
     params: list[Any] | None = None
 
 
-class CreateTableRequest(BaseModel):
+class CreateTableRequest(RequestBody):
     name: str
     columns: list[dict[str, Any]]
 
 
-class InsertRequest(BaseModel):
+class InsertRequest(RequestBody):
     data: FiniteJSONObject
 
 
-class UpdateRequest(BaseModel):
+class UpdateRequest(RequestBody):
     data: FiniteJSONObject
     where: dict[str, Any]
 
 
-class DeleteRequest(BaseModel):
+class DeleteRequest(RequestBody):
     where: dict[str, Any]
 
 
-class SelectRequest(BaseModel):
+class SelectRequest(RequestBody):
     columns: list[str] | None = None
     where: dict[str, Any] | None = None
     order_by: str | None = None

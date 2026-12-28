@@ -4,6 +4,8 @@ Base URL: `http://localhost:8000`
 
 All endpoints except `/auth/register`, `/auth/login`, and `/health` require a `Bearer` token in the `Authorization` header.
 
+Request bodies of the `/kv`, `/docs`, `/graph` and `/sql` routes may hold only the fields listed here; an unknown one returns 422.
+
 ---
 
 ## Health
