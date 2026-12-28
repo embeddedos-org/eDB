@@ -117,6 +117,25 @@ def get_edges(
     return {"edges": edges, "count": len(edges)}
 
 
+@router.delete("/edges/{edge_id}")
+def delete_edge(
+    edge_id: str,
+    state: Annotated[AppState, Depends(get_app_state)],
+    user: Annotated[dict[str, Any], Depends(require_permission(Permission.DB_DELETE))],
+) -> dict[str, bool]:
+    """Delete one edge, leaving its nodes."""
+    if not state.database.graph.delete_edge(edge_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Edge not found")
+    state.log_audit(
+        event_type="query",
+        action="graph_delete_edge",
+        user_id=user.get("sub"),
+        username=user.get("username"),
+        details={"edge_id": edge_id},
+    )
+    return {"deleted": True}
+
+
 @router.post("/traverse")
 def traverse(
     request: TraverseRequest,
