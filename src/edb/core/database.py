@@ -1,6 +1,7 @@
 """EoS eDB Database — unified facade over all storage subsystems."""
 from __future__ import annotations
 
+import os
 import sqlite3
 from collections.abc import Generator
 from contextlib import contextmanager
@@ -26,8 +27,8 @@ class Database:
         db.docs → DocumentStore
     """
 
-    def __init__(self, path: str = ":memory:") -> None:
-        self._path = path
+    def __init__(self, path: str | os.PathLike[str] = ":memory:") -> None:
+        self._path = os.fspath(path)
         self._engine = StorageEngine(path)
         self.kv = KeyValueStore(self._engine)
         self.fts = FullTextSearch(self._engine)
