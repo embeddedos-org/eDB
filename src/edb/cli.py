@@ -142,8 +142,13 @@ def _cmd_admin_create(args: argparse.Namespace) -> None:
 
     password = args.password
     if password is None:
-        password = getpass.getpass("Enter admin password: ")
-        password_confirm = getpass.getpass("Confirm admin password: ")
+        try:
+            password = getpass.getpass("Enter admin password: ")
+            password_confirm = getpass.getpass("Confirm admin password: ")
+        except (EOFError, KeyboardInterrupt):
+            # Ctrl-C, or no terminal to ask on and no input.
+            print("\n❌ No password given; no admin was created. Pass --password to run without a prompt.")
+            raise SystemExit(1) from None
         if password != password_confirm:
             print("❌ Passwords do not match.")
             return
