@@ -86,7 +86,9 @@ def create_app(config: EDBConfig | None = None) -> FastAPI:
             max_requests=config.rate_limit_requests,
             window_seconds=config.rate_limit_window_seconds,
         )
-    origins = [o.strip() for o in config.cors_origins.split(",") if o.strip()]
+    # A browser sends an origin without a path, so one written with a trailing
+    # slash, as copied from the address bar, would never match.
+    origins = [o.strip().rstrip("/") for o in config.cors_origins.split(",") if o.strip()]
     app.add_middleware(
         CORSMiddleware,
         allow_origins=origins,
