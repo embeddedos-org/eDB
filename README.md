@@ -63,7 +63,7 @@ Observed in the source tree (`src/edb/`):
 | `src/` (`.tsx`) | React/TypeScript UI: `components/`, `hooks/`, `App.tsx` |
 | `src/__tests__/` | Vitest smoke tests for the UI |
 | `browser/` | Standalone single-file `edb.html` browser view |
-| `examples/` | `quickstart.py` demonstrating the relational, document, and key-value models |
+| `examples/` | `quickstart.py` demonstrating each data model |
 | `docs/` | Getting started, architecture, API reference, wiki pages, product page (`docs/site/`) |
 | `tests/` | Python tests: `unit/`, `functional/`, `integration/`, `performance/`, `simulation/` |
 | `tests_backup/` | Older standalone test files (not in `testpaths`) |
@@ -111,8 +111,8 @@ db.kv.set("config:version", "3.0.1")
 print(db.sql.select("employees", where={"name": "Alice"}).rows)
 ```
 
-See `examples/quickstart.py` for relational, document, key-value, and
-cross-model transaction usage. The engine itself uses only the standard
+See `examples/quickstart.py` for relational, document, key-value, graph,
+full-text search and cross-model transaction usage. The engine itself uses only the standard
 library's `sqlite3`, so the example runs from a checkout without installing
 the API dependencies:
 
