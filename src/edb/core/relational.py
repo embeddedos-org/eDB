@@ -173,6 +173,19 @@ class RelationalStore:
             if c.default is not None:
                 col += f" DEFAULT {_default_literal(c.default)}"
             cols.append(col)
+        # IF NOT EXISTS keeps an existing table as it is, so without this a table
+        # with other columns was reported as created. Column names ignore case.
+        existing = [
+            row["name"]
+            for row in self._e.fetchall(
+                "SELECT name FROM pragma_table_info(?)", (_ident(schema.name),)
+            )
+        ]
+        if existing and {n.lower() for n in existing} != {c.name.lower() for c in schema.columns}:
+            raise ValueError(
+                f"Table '{schema.name}' already exists with columns {existing}; "
+                "drop it first to change its columns"
+            )
         ddl = f"CREATE TABLE IF NOT EXISTS {_ident(schema.name)} ({', '.join(cols)})"
         self._e.execute(ddl)
         self._e.commit()
