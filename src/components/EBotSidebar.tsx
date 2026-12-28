@@ -5,7 +5,7 @@ interface EBotSidebarProps {
   connected: boolean;
   loading: boolean;
   onClose: () => void;
-  onRetry: () => void;
+  onRetry?: () => void;
   onGenerateQuery: (desc: string) => Promise<string>;
   onExplainQuery: (query: string) => Promise<string>;
 }
