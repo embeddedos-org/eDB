@@ -1,0 +1,7 @@
+# Only what the Dockerfile copies. Everything else, .env and databases included,
+# stays out of the build context.
+*
+!pyproject.toml
+!src/edb/
+**/__pycache__/
+**/*.py[cod]
