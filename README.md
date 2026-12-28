@@ -165,7 +165,7 @@ npm run preview
 
 ```bash
 pytest                    # Python tests (testpaths = tests); needs the dev extra
-python run_all_tests.py   # unit, functional, performance, simulation (skips integration)
+python run_all_tests.py   # the same, for every directory under tests/
 npm test                  # UI smoke tests (vitest run)
 ```
 

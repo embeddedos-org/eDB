@@ -4,8 +4,9 @@ import sys
 
 
 def main():
-    print("=== Running all production-ready tests via pytest ===")
-    result = subprocess.run(["pytest", "tests/unit", "tests/functional", "tests/performance", "tests/simulation", "-v"], capture_output=False)
+    print("=== Running every test under tests/ with pytest ===")
+    # sys.executable -m pytest: a bare "pytest" can be another environment's.
+    result = subprocess.run([sys.executable, "-m", "pytest", "tests", "-v"], check=False)
     sys.exit(result.returncode)
 
 if __name__ == "__main__":
