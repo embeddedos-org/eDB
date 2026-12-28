@@ -406,6 +406,8 @@
 - `FullTextSearch.index_document()` indexes a field that holds `None` as empty text. It used `str()`,
   so the field was stored as the word `None`: a search for `none` matched the document and its result
   reported the field as `"None"` instead of `""`.
+- `AuditLogger.get_logs(event_type="")` and `GET /admin/audit?event_type=` return the entries with
+  that type, so none. An empty value was taken as no filter and returned the whole log.
 - `DocumentStore.insert()` for an existing `doc_id` updates the document in place. It used
   `INSERT OR REPLACE`, which gave the document a new rowid and moved it to the end of `find()`, so a
   client paging through it could skip one document and see another twice. `find()` also orders by
