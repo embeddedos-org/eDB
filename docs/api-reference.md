@@ -89,6 +89,8 @@ List all tables.
 ### `GET /sql/tables/{table_name}?limit=100&offset=0`
 Get table data. `limit`: integer, 1 to 1000 (default 100); `offset`: integer, 0 to 9223372036854775807 (2**63 - 1), default 0. Out-of-range values return 422.
 
+`truncated` is `true` when more rows follow this page.
+
 ### `POST /sql/tables/{table_name}/select`
 Query with filters.
 
@@ -202,6 +204,8 @@ Get a node by ID. 404 `Node not found` when there is no such node.
 
 ### `GET /graph/nodes?label=person&limit=100&offset=0`
 List nodes, optionally filtered by label. `limit`: integer, 1 to 1000 (default 100); `offset`: integer, 0 to 9223372036854775807 (2^63 - 1), default 0. Out-of-range values return 422.
+
+`truncated` is `true` when more nodes follow this page.
 
 ### `DELETE /graph/nodes/{node_id}`
 Delete a node. 404 `Node not found` when there is no such node.
@@ -322,6 +326,8 @@ Deactivate a user.
 
 ### `GET /admin/audit?event_type=auth&limit=100&offset=0`
 Get audit logs. `limit`: integer, 1 to 1000 (default 100); `offset`: integer, 0 to 9223372036854775807 (2**63 - 1), default 0. Out-of-range values return 422.
+
+`truncated` is `true` when more entries follow this page.
 
 ### `GET /admin/audit/verify`
 Verify audit log hash chain integrity.

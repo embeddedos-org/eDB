@@ -191,8 +191,10 @@ def get_audit_logs(
     offset: PageOffset = 0,
 ) -> dict[str, Any]:
     """Get audit log entries (admin only)."""
-    logs = state.audit.get_logs(event_type=event_type, limit=limit, offset=offset)
-    return {"logs": logs, "count": len(logs)}
+    # One entry more than the page, to tell whether the page is the last one.
+    found = state.audit.get_logs(event_type=event_type, limit=limit + 1, offset=offset)
+    logs = found[:limit]
+    return {"logs": logs, "count": len(logs), "truncated": len(found) > limit}
 
 
 class CheckpointQuery(BaseModel):

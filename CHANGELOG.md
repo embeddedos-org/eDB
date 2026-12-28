@@ -38,6 +38,9 @@
   another host; a later check that fails against it should be treated as an incident.
 - `GET /graph/nodes` and `GraphStore.find_nodes()` take an `offset`, so nodes past the 1000-node
   `limit` can be read. Nodes are returned in the order they were added.
+- `GET /sql/tables/{table_name}`, `GET /graph/nodes` and `GET /admin/audit` return `truncated`,
+  which says whether more rows follow the page. A full last page looked the same as one with more to
+  come.
 - `EDB_AUDIT_KEY` (`audit_key`): with it set, new audit entries are hashed with HMAC-SHA256 and the
   key (`hash_version` 3), so someone who can write the database but lacks the key can no longer edit an
   entry and recompute the chain unnoticed. On the first start with a key, eDB writes one keyed
