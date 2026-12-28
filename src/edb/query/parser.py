@@ -109,7 +109,7 @@ class QueryParser:
 
         sql_query = SQLQuery(
             action=action,
-            table=q.get("table", ""),
+            table="" if q.get("table") is None else q["table"],
             columns=q.get("columns"),
             data=q.get("data"),
             where=q.get("where"),
@@ -131,11 +131,11 @@ class QueryParser:
 
         doc_query = DocumentQuery(
             action=action,
-            collection=q.get("collection", ""),
+            collection="" if q.get("collection") is None else q["collection"],
             data=q.get("data"),
             filter=q.get("filter"),
             doc_id=q.get("doc_id"),
-            merge=q.get("merge", True),
+            merge=True if q.get("merge") is None else q["merge"],
             **self._paging(q),
         )
         return UnifiedQuery(type=QueryType.DOCUMENT, document=doc_query)
