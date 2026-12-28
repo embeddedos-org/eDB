@@ -308,6 +308,9 @@ never equal to numbers, so `id="25"` and `id=25` stay distinct.
 ### `GET /admin/users`
 List all users (admin only).
 
+### `GET /admin/users/{user_id}`
+Get one user, deactivated ones included (admin only): `id`, `username`, `role`, `is_active` and `created_at`. 404 `User not found`.
+
 ### `PUT /admin/users/{user_id}/role`
 Update user role.
 
