@@ -410,6 +410,7 @@
   `INSERT OR REPLACE`, which gave the document a new rowid and moved it to the end of `find()`, so a
   client paging through it could skip one document and see another twice. `find()` also orders by
   `rowid` now, so insertion order is stated by the query rather than left to the planner.
+- The web UI's query results line up when a value is longer than 15 characters.
 - `GraphStore.add_node()` for an existing `node_id` updates the node in place. It used
   `INSERT OR REPLACE`, which gave the node a new rowid and moved it to the end of `find_nodes()`, so a
   client paging through it could skip one node and see another twice.
