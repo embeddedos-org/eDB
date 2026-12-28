@@ -11,6 +11,7 @@ import sys
 from bisect import bisect_right
 from typing import Any
 
+from edb.core.paging import MAX_PAGE_LIMIT
 from edb.ebot.llm_translator import LLMTranslator
 from edb.ebot.models import TranslationResult
 
@@ -63,6 +64,7 @@ _INSERT_KEYWORDS = ("into", "to", "in")
 _FILLER_WORDS = frozenset({"me", "the", "all", "every", "my", "from", "of"})
 _SELECT_VERB = re.compile(r"(?:show|list|get|display|find)\s+", re.IGNORECASE)
 _COUNT_VERB = re.compile(r"(?:count|how\s+many)\s+", re.IGNORECASE)
+_LIMIT_TAIL = re.compile(r"\slimit\s+([0-9]+);?$", re.IGNORECASE)
 
 
 def _name_after_fillers(text: str, pos: int) -> str | None:
@@ -469,15 +471,23 @@ class NLQueryTranslator:
         verb = _SELECT_VERB.match(text)
         table = _name_after_fillers(text, verb.end()) if verb else None
         if table is not None:
+            query: dict[str, Any] = {"type": "sql", "action": "select", "table": table}
+            explanation = f"SELECT all from '{table}'"
+            limit = _LIMIT_TAIL.search(text)
+            if limit:
+                # Compared by length first: a long run of digits is not parsed.
+                digits = limit.group(1).lstrip("0")
+                if not digits or len(digits) > 4 or int(digits) > MAX_PAGE_LIMIT:
+                    return TranslationResult(
+                        original_text=text, error=f"The limit must be 1 to {MAX_PAGE_LIMIT}"
+                    )
+                query["limit"] = int(digits)
+                explanation = f"SELECT the first {digits} from '{table}'"
             return TranslationResult(
                 original_text=text,
-                translated_query={
-                    "type": "sql",
-                    "action": "select",
-                    "table": table,
-                },
+                translated_query=query,
                 confidence=0.7,
-                explanation=f"SELECT all from '{table}'",
+                explanation=explanation,
             )
 
         # "count <collection/table>" → COUNT

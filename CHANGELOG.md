@@ -29,6 +29,8 @@
   (a file eDB has not initialised) is reported as reaching it, and any other as unchecked. They are found by
   preparing, never running, a statement through each one under a SQLite authorizer, so quoted names
   and views over views are found too.
+- eBot understands a limit, as in "show users limit 5". It was ignored, and up to 100 rows were
+  returned.
 - `AuditLogger.checkpoint()` and `verify_checkpoint()`, and a `checkpoint` (`last_id`, `head`) in the
   `GET /admin/audit/verify` response. Recorded outside the database and passed back as
   `?last_id=...&head=...`, it shows whether entries up to it were deleted, which `verify_chain()` alone
