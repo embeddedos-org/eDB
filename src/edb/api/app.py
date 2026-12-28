@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import logging
 import math
+import sqlite3
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from typing import Any
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, Response
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
@@ -108,7 +109,15 @@ def create_app(config: EDBConfig | None = None) -> FastAPI:
         app.include_router(ebot.router, prefix="/ebot", tags=["ebot AI"])
 
     @app.get("/health", tags=["Health"])
-    def health_check() -> dict[str, str]:
+    def health_check(response: Response) -> dict[str, str]:
+        try:
+            # Reads the file's schema, so a missing disk or a damaged file shows.
+            app.state.edb.database.engine.fetchone("SELECT COUNT(*) FROM sqlite_master")
+        except sqlite3.Error as e:
+            # The reason goes to the log only: this route needs no login.
+            logger.error("Health check could not read the database: %s", e)
+            response.status_code = 503
+            return {"status": "unhealthy", "version": __version__}
         return {"status": "healthy", "version": __version__}
 
     return app
