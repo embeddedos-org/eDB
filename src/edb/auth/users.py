@@ -174,6 +174,11 @@ class UserManager:
         )
         return self._row_to_user(row) if row else None
 
+    def count(self) -> int:
+        """Return how many users there are, deactivated ones included."""
+        row = self._engine.fetchone(f'SELECT COUNT(*) AS n FROM "{USERS_TABLE}"')
+        return int(row["n"]) if row is not None else 0
+
     def list_users(self) -> list[UserResponse]:
         """List all users (without passwords)."""
         rows = self._engine.fetchall(f'SELECT * FROM "{USERS_TABLE}" ORDER BY created_at')
