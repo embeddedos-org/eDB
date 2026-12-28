@@ -9,10 +9,14 @@ graph TB
     Client --> Embed[Python Embedding - import edb]
 
     API --> Auth[Auth Layer - JWT + RBAC]
-    API --> Ebot[ebot AI - NL Translator]
+    Ebot[ebot AI - NL Translator]
 
-    Auth --> QP[Query Parser]
-    Ebot --> QP
+    Auth --> Ebot
+    Auth --> SQL
+    Auth --> Doc
+    Auth --> KV
+    Ebot --> QP[Query Parser]
+    Embed --> QP
 
     QP --> Planner[Query Planner]
 
@@ -75,13 +79,13 @@ Routes parsed queries to the correct store and executes them. Returns unified re
 - **Sanitizer**: Validates translations, enforces RBAC on AI-generated queries
 
 ### REST API (`edb.api`)
-FastAPI application with routes for SQL, Documents, KV, Auth, Admin, and ebot. All endpoints require JWT authentication and RBAC permission checks.
+FastAPI application with routes for SQL, Documents, KV, Graph, Auth, Admin, and ebot. `GET /health`, `POST /auth/register`, `POST /auth/login` and `POST /auth/refresh` need no login. Every other route needs a JWT access token, and all but `/auth/me`, `/auth/password` and `/auth/logout` also check a permission of the user's role.
 
 ## Data Flow
 
 1. **Request** → FastAPI endpoint
 2. **Auth** → JWT verification → RBAC check
-3. **Validation** → Input sanitization
-4. **Execution** → Query parser → Planner → Appropriate store
-5. **Audit** → Log the operation with hash chain
-6. **Response** → Unified result format
+3. **Validation** → The request model; for raw SQL and eBot also the input checks
+4. **Execution** → The SQL, document, key-value and graph routes call their store directly. `POST /ebot/query` translates the text and runs the query through the query parser and planner, which a Python caller can use as well
+5. **Audit** → A write, a raw SQL statement, a login or an eBot query is logged in the hash chain
+6. **Response** → The store's result as JSON; for eBot the planner's unified result
