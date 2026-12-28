@@ -14,7 +14,7 @@ export default function EBotSidebar({ open, connected, loading, onClose, onGener
   const [response, setResponse] = useState('');
 
   const handleAction = async (action: 'generate' | 'explain') => {
-    if (!input.trim()) return;
+    if (loading || !input.trim()) return;
     try {
       const result = action === 'generate'
         ? await onGenerateQuery(input)
