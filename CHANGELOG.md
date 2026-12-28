@@ -327,6 +327,7 @@
   undone even if the caller catches the error and commits. An empty batch, a bad table or column name
   and rows with different columns no longer wait for the write lock: they are answered before the
   transaction opens.
+- The tables in `browser/edb.html` can be reached with Tab and opened with Enter or Space.
 - A KV value or document nested more than 100 levels deep is rejected with 422 instead of being
   stored and then failing every response with 500. Past about 300 levels FastAPI/Pydantic could not
   serialize the response, so the write succeeded and the value could never be read back; the 422

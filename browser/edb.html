@@ -46,7 +46,9 @@ var fl=items.filter(function(x){return!q||JSON.stringify(x).toLowerCase().indexO
 if(!fl.length){el.innerHTML='<div style="padding:20px;text-align:center;color:var(--tx3);font-size:12px">No items</div>';return;}
 fl.forEach(function(item){var d=document.createElement('div');d.className='it'+(item.id===curId?' sel':'');
 d.innerHTML='<div class="it-t">'+esc(item.title||'Untitled')+'</div><div class="it-m">'+(item.meta||'')+'</div>';
-d.onclick=function(){curId=item.id;render();};el.appendChild(d);});}
+d.tabIndex=0;d.setAttribute('role','button');d.setAttribute('aria-pressed',String(item.id===curId));
+d.onclick=function(){curId=item.id;render();};
+d.onkeydown=function(e){if(e.key!=='Enter'&&e.key!==' ')return;e.preventDefault();d.click();var s=el.querySelector('.sel');if(s)s.focus();};el.appendChild(d);});}
 function rD(){var el=$('det');if(!curId){el.innerHTML='<div class="de">&#128452;<br>Select a table</div>';return;}
 var t=items.find(function(x){return x.id===curId;});if(!t||!t.cols)return;
 var th=t.cols.map(function(c){return'<th style="padding:8px 12px;background:var(--bg3);border:1px solid var(--bd);font-size:12px;text-align:left">'+esc(c)+'</th>';}).join('');
