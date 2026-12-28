@@ -73,6 +73,17 @@ def _json_equal(stored: Any, wanted: Any) -> bool:
     return True
 
 
+
+def _check_object(data: object) -> None:
+    """Raise TypeError unless `data` is a dict.
+
+    find() and count() read a filter's keys from every document, so one stored
+    list or string made them fail for the whole collection.
+    """
+    if not isinstance(data, dict):
+        raise TypeError(f"a document must be a dict, not {type(data).__name__}")
+
+
 @dataclass
 class Document:
     id: str
@@ -125,6 +136,7 @@ class DocumentStore:
 
     def insert(self, collection: str, data: dict[str, Any],
                doc_id: str | None = None) -> Document:
+        _check_object(data)
         did = doc_id or str(uuid.uuid4())
         now = _time.time()
         # Auto-create collection
@@ -172,6 +184,8 @@ class DocumentStore:
         """
         if not docs:
             return []
+        for doc in docs:
+            _check_object(doc)
         encoded = [(str(uuid.uuid4()), d, json.dumps(d)) for d in docs]
         if self._e.conn.in_transaction:
             # The savepoint name is a fixed prefix and a fresh UUID, never input.
@@ -318,6 +332,7 @@ class DocumentStore:
 
     def update(self, collection: str, doc_id: str, data: dict[str, Any],
                merge: bool = True) -> Document | None:
+        _check_object(data)
         # The read and the write must be one transaction: otherwise two merges
         # of the same document can both read it before either writes, and the
         # second write drops the first one's change (eDB#306). BEGIN IMMEDIATE
