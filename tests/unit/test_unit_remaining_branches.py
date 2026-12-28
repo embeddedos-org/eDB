@@ -15,7 +15,7 @@ from edb.core.document import DocumentStore
 from edb.core.engine import StorageEngine
 from edb.core.graph import GraphStore
 from edb.core.keyvalue import KeyValueStore
-from edb.core.models import QueryResult
+from edb.core.relational import QueryResult
 from edb.ebot.translator import NLQueryTranslator
 from edb.security.encryption import EncryptionManager
 from edb.security.input_validation import InputValidator

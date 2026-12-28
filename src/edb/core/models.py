@@ -29,13 +29,3 @@ class ColumnDefinition:
 class TableSchema:
     name: str
     columns: list[ColumnDefinition] = field(default_factory=list)
-
-
-@dataclass
-class QueryResult:
-    rows: list[dict[str, Any]] = field(default_factory=list)
-    affected: int = 0
-    columns: list[str] = field(default_factory=list)
-
-    def __len__(self) -> int:
-        return len(self.rows)
