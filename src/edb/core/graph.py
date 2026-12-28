@@ -65,6 +65,18 @@ class GraphStore:
     # ── Nodes ────────────────────────────────────────────────────────────────
     def add_node(self, label: str, properties: dict | None = None,
                  node_id: str | None = None) -> dict[str, Any]:
+        """Add a node, or replace the label and properties of an existing `node_id`.
+
+        Raises TypeError if `label` is not a str, `node_id` neither a str nor
+        None, or `properties` neither a dict nor None: SQLite would store the
+        first two as text, unlike what is returned here.
+        """
+        if not isinstance(label, str):
+            raise TypeError(f"label must be a str, not {type(label).__name__}")
+        if node_id is not None and not isinstance(node_id, str):
+            raise TypeError(f"node_id must be a str or None, not {type(node_id).__name__}")
+        if properties is not None and not isinstance(properties, dict):
+            raise TypeError(f"properties must be a dict or None, not {type(properties).__name__}")
         nid = node_id or str(uuid.uuid4())
         props = properties or {}
         self._e.execute(
