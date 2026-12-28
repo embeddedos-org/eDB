@@ -341,6 +341,8 @@
   directly could. A tuple is checked like a list, as `json.dumps()` stores it as an array. Raw-SQL
   `params` are bound as SQL values, not stored as JSON, and are not checked: a NaN there is still
   stored as SQL `NULL` (enforcing the limits in the stores themselves is #217).
+- `GraphStore.traverse()` and `POST /graph/traverse` read each node's neighbours in one query
+  instead of one query per neighbour.
 - `GET /sql/tables/{table_name}` and `GET /admin/audit` reject a `limit` outside 1–1000, and an
   `offset` that is negative or past SQLite's 64-bit range, with 422. A negative `limit` returned every
   row, because SQLite reads it as "no limit", and a value past the 64-bit range failed with a 500 error.
