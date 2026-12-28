@@ -18,6 +18,7 @@
   settings, which did nothing before, keeps starting while its database has an active admin; with
   none, it now fails to start: set them, or remove `EDB_CREATE_ADMIN`. `.env.example` set it to
   `true`, and now sets it to `false`, with the two new settings commented out.
+- `edb --version` prints the version, as `edb version` does.
 - `edb check` and a startup warning for views and triggers that reach eDB's internal tables (#334).
   `POST /sql/execute` refuses to create them (#328), but one made another way (the `edb shell`, an
   earlier release, any SQLite tool) stays in the file: a view over `_edb_users` shows password hashes
