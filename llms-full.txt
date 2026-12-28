@@ -66,6 +66,19 @@ db.kv.set("session:abc123", {"user_id": 1, "role": "admin"}, ttl=3600)
 session = db.kv.get("session:abc123")
 print(session)  # {"user_id": 1, "role": "admin"}
 
+# --- Graph Store ---
+db.graph.add_node("person", {"name": "Alice"}, node_id="alice")
+db.graph.add_node("person", {"name": "Bob"}, node_id="bob")
+db.graph.add_edge("alice", "bob", "knows")
+print([n["id"] for n in db.graph.traverse("alice")])  # ["alice", "bob"]
+print(db.graph.shortest_path("alice", "bob"))  # ["alice", "bob"]
+
+# --- Full-text Search ---
+db.fts.create_index("notes", ["title", "body"])
+db.fts.index_document("notes", "n1", {"title": "Backups", "body": "Run edb backup nightly"})
+hits = db.fts.search("notes", "backup")
+print([h.doc_id for h in hits])  # ["n1"]
+
 # --- Transactions ---
 with db.transaction():
     db.sql.insert("users", {"id": 2, "name": "Bob", "email": "bob@example.com"})
