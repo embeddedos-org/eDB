@@ -48,6 +48,7 @@ export default function App() {
           connected={ebot.connected}
           loading={ebot.loading}
           onClose={() => setEbotOpen(false)}
+          onRetry={ebot.checkStatus}
           onGenerateQuery={ebot.generateQuery}
           onExplainQuery={ebot.explainQuery}
         />
