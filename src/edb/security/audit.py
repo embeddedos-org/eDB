@@ -261,7 +261,7 @@ class AuditLogger:
         params: list[Any] = []
         conditions = []
 
-        if event_type:
+        if event_type is not None:
             conditions.append("event_type = ?")
             params.append(event_type)
         if user_id:
