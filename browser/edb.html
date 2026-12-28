@@ -38,7 +38,9 @@
 (function(){var SK='edb_data',items=[],curId=null,$=function(i){return document.getElementById(i);};
 function uid(){return Math.random().toString(36).substr(2,9);}
 function esc(s){var d=document.createElement('div');d.textContent=s;return d.innerHTML;}
-function save(){localStorage.setItem(SK,JSON.stringify(items));}
+// Storage can be blocked or full; the page then works without remembering.
+function put(k,v){try{localStorage.setItem(k,v);}catch(e){}}
+function save(){put(SK,JSON.stringify(items));}
 function load(){try{var d=JSON.parse(localStorage.getItem(SK));items=d&&d.length?d:[{id:uid(),title:'users',meta:'3 rows · 4 cols',cols:['id','name','email','role'],rows:[['1','Alice','alice@ex.com','admin'],['2','Bob','bob@ex.com','user'],['3','Carol','carol@ex.com','user']]},{id:uid(),title:'projects',meta:'3 rows · 3 cols',cols:['id','name','status'],rows:[['1','eOffice','active'],['2','eBot','planning'],['3','eDrive','active']]}];}catch(e){items=[{id:uid(),title:'users',meta:'3 rows · 4 cols',cols:['id','name','email','role'],rows:[['1','Alice','alice@ex.com','admin'],['2','Bob','bob@ex.com','user'],['3','Carol','carol@ex.com','user']]},{id:uid(),title:'projects',meta:'3 rows · 3 cols',cols:['id','name','status'],rows:[['1','eOffice','active'],['2','eBot','planning'],['3','eDrive','active']]}];}}
 function render(){rL();rD();}
 function rL(){var el=$('il'),q=$('sr').value.toLowerCase();el.innerHTML='';
@@ -65,8 +67,8 @@ var d=await r.json(),t=d.reply||d.message||d.response||JSON.stringify(d);
 rp.innerHTML='<div style="padding:10px;background:var(--acL);border:1px solid var(--bd);border-radius:6px;font-size:11px;line-height:1.6;white-space:pre-wrap">'+t.replace(/</g,'&lt;')+'</div>';
 }catch(e){rp.innerHTML='<div style="padding:10px;background:#fef2f2;border:1px solid #fecaca;border-radius:6px;font-size:11px;color:#991b1b">eBot offline. Start: npm run dev:server</div>';}}
 document.querySelectorAll('.esb').forEach(function(b){b.onclick=function(){eA(b.dataset.a);};});
-var t=localStorage.getItem('eo-theme')||'light';document.documentElement.setAttribute('data-theme',t);$('thm').textContent=t==='dark'?'\u2600\ufe0f':'\ud83c\udf19';
-$('thm').onclick=function(){var c=document.documentElement.getAttribute('data-theme'),n=c==='dark'?'light':'dark';document.documentElement.setAttribute('data-theme',n);localStorage.setItem('eo-theme',n);$('thm').textContent=n==='dark'?'\u2600\ufe0f':'\ud83c\udf19';};
+var t='light';try{t=localStorage.getItem('eo-theme')||t;}catch(e){}document.documentElement.setAttribute('data-theme',t);$('thm').textContent=t==='dark'?'\u2600\ufe0f':'\ud83c\udf19';
+$('thm').onclick=function(){var c=document.documentElement.getAttribute('data-theme'),n=c==='dark'?'light':'dark';document.documentElement.setAttribute('data-theme',n);put('eo-theme',n);$('thm').textContent=n==='dark'?'\u2600\ufe0f':'\ud83c\udf19';};
 load();render();
 })();
 </script></body></html>

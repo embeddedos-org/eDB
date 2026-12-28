@@ -135,6 +135,7 @@
   FTS5 syntax and now raises where it returned `[]`. `edb.core.fts.quote_query(text)` makes any text
   a literal phrase, so `search(index, quote_query(user_text))` finds what the user typed. A search
   on an index that does not exist still returns `[]`.
+- `browser/edb.html` works when the browser blocks storage. It stopped before showing any table.
 - `POST /ebot/query` no longer takes quadratic time over insert data. Reading `key=value` pairs
   re-tried a run of word characters from every offset when no `=` followed it, so a 16,000-character
   insert took 1.7s of CPU and a longer one proportionally more (CodeQL `py/polynomial-redos`). The
