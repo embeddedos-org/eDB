@@ -454,6 +454,8 @@
 - `edb shell` prints the column header and `(0 rows)` for a query that matches no rows, and
   `OK (affected: 0)` for statements such as `CREATE TABLE`. Both printed `OK (affected: -1)`, sqlite3's
   rowcount for statements it does not count.
+- `RelationalStore.select()` raises `TypeError` when `columns` is a string. `"id"` was read as the
+  two columns `i` and `d`.
 - eBot's rule-based translator (`POST /ebot/query`) no longer lowercases names, keys and values.
   It matched its patterns against the lowercased text, so `find users where name=Ada` searched for
   `ada` and found nothing, and `get key Session-Token` looked up `session-token`. Keywords still

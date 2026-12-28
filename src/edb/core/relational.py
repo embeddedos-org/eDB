@@ -335,6 +335,9 @@ class RelationalStore:
         # LIMIT as "no limit", ignores a negative OFFSET, and cannot bind a value
         # past its 64-bit range. None (the default) means no limit / no offset; a
         # limit must be at least 1, as on the routes (PageLimit).
+        if isinstance(columns, str):
+            # A str is a sequence too: "id" would select the columns i and d.
+            raise TypeError("columns must be a list of column names, not a str")
         if limit is not None:
             check_page_arg("limit", limit, 1)
         if offset is not None:
