@@ -89,6 +89,9 @@ List all tables.
 ### `GET /sql/tables/{table_name}?limit=100&offset=0`
 Get table data. `limit`: integer, 1 to 1000 (default 100); `offset`: integer, 0 to 9223372036854775807 (2**63 - 1), default 0. Out-of-range values return 422.
 
+### `DELETE /sql/tables/{table_name}`
+Drop a table and every row in it. Requires `db:drop_table`, which only admins have. 404 `Table not found` when there is no such table; 403 for an internal table or a view.
+
 ### `POST /sql/tables/{table_name}/select`
 Query with filters.
 
