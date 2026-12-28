@@ -39,13 +39,19 @@ export default function QueryEditor({ tables }: QueryEditorProps) {
     <div className="query-editor">
       <div className="query-editor-header">
         <span>📝 Query Editor</span>
-        <button onClick={runQuery}>▶ Run</button>
+        <button onClick={runQuery} title="Run (Ctrl+Enter or ⌘+Enter)">▶ Run</button>
       </div>
       <textarea
         value={query}
         onChange={(e) => setQuery(e.target.value)}
         placeholder="Enter SQL query..."
         spellCheck={false}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+            e.preventDefault();
+            runQuery();
+          }
+        }}
       />
       {results && (
         <div className={`query-results ${isError ? 'error' : ''}`}>{results}</div>
