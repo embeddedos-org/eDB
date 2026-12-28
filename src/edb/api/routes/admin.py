@@ -34,6 +34,26 @@ def list_users(
     return state.user_manager.list_users()
 
 
+@router.get("/users/{user_id}", response_model=UserResponse)
+def get_user(
+    user_id: str,
+    state: Annotated[AppState, Depends(get_app_state)],
+    user: Annotated[dict[str, Any], Depends(require_permission(Permission.ADMIN_USERS))],
+) -> UserResponse:
+    """Get one user, active or not (admin only)."""
+    found = state.user_manager.get_by_id(user_id)
+    if found is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    # Without the password hash, which UserResponse has no field for.
+    return UserResponse(
+        id=found.id,
+        username=found.username,
+        role=found.role,
+        is_active=found.is_active,
+        created_at=found.created_at,
+    )
+
+
 @router.put("/users/{user_id}/role")
 def update_user_role(
     user_id: str,
