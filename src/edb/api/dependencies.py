@@ -269,6 +269,7 @@ async def get_current_user(
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid token type",
+            headers={"WWW-Authenticate": "Bearer"},
         )
     # The token is signed proof of who logged in, not of what they may do now:
     # an admin can deactivate or re-role a user while their token is still

@@ -69,6 +69,7 @@ def login(
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid username or password",
+            headers={"WWW-Authenticate": "Bearer"},
         )
 
     tokens = state.jwt_handler.create_token_pair(user.id, user.username, user.role.value)
@@ -102,6 +103,7 @@ def refresh_token(
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid refresh token",
+            headers={"WWW-Authenticate": "Bearer"},
         )
 
     user = state.user_manager.get_by_id(payload.get("sub", ""))
@@ -109,6 +111,7 @@ def refresh_token(
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="User not found or inactive",
+            headers={"WWW-Authenticate": "Bearer"},
         )
     # After the account check, as in get_current_user(): reactivation writes the
     # revocation cutoff before it sets is_active again (eDB#272).
@@ -118,6 +121,7 @@ def refresh_token(
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid refresh token",
+            headers={"WWW-Authenticate": "Bearer"},
         )
 
     # Refresh tokens are single-use: retire this one so a stolen copy cannot
