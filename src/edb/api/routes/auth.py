@@ -12,6 +12,7 @@ from edb.auth.models import (
     LoginRequest,
     LogoutRequest,
     PasswordChangeRequest,
+    RefreshRequest,
     Role,
     TokenPair,
     UserCreate,
@@ -88,12 +89,11 @@ def login(
 
 @router.post("/refresh", response_model=TokenPair)
 def refresh_token(
-    refresh_token: dict[str, str],
+    body: RefreshRequest,
     state: Annotated[AppState, Depends(get_app_state)],
 ) -> TokenPair:
     """Refresh access token using a refresh token."""
-    token = refresh_token.get("refresh_token", "")
-    payload = state.jwt_handler.verify_token(token)
+    payload = state.jwt_handler.verify_token(body.refresh_token)
 
     # Without a usable jti the token could not be retired below, so it would
     # stay reusable; every token eDB issues now carries one.

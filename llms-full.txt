@@ -296,6 +296,8 @@ Refresh an access token.
 
 **Body:** `{"refresh_token": "eyJ..."}`
 
+A token that is missing, invalid, expired or already used returns 401.
+
 ### `GET /auth/me`
 Get current user profile. Requires auth.
 
