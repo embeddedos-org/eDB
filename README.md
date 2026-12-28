@@ -151,7 +151,8 @@ The UI is a prototype and does not call the eDB HTTP API yet:
 - The query editor only runs simple `SELECT * FROM <table>` lookups against
   that demo data.
 - The eBot sidebar expects a chat service at `http://localhost:3001/api/ebot`
-  (`src/hooks/useEBot.ts`), which this repo does not provide. It shows an
+  (`src/hooks/useEBot.ts`), or at the address in `VITE_EBOT_URL` when the UI is
+  built or started with it. This repo does not provide that service. It shows an
   offline notice when that service is not running.
 
 ```bash

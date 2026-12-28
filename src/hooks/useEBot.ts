@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 
-const API_BASE = 'http://localhost:3001/api/ebot';
+// Set at build time; ends up in the built files, so never a secret.
+export const API_BASE: string = import.meta.env.VITE_EBOT_URL || 'http://localhost:3001/api/ebot';
 
 export function useEBot() {
   const [connected, setConnected] = useState(false);
