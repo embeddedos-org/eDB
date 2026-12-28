@@ -243,6 +243,8 @@
   when `--db`, `--host` or `--port` is not given, and a flag that is given wins. Before, `--host` and
   `--port` always fell back to `127.0.0.1:8000`, a `.env` database path was replaced by `edb_data.db`,
   and an exported `EDB_DB_PATH` silently overrode `--db` while the startup banner showed the `--db` path.
+- `RelationalStore.insert()` and `POST /sql/tables/{table}/insert` report 0 affected rows for a row
+  that a trigger skipped with `RAISE(IGNORE)`. They always reported 1.
 - `POST /auth/register` answers `409 Username '...' already exists` when two requests register the
   same username at the same time; the second one ended in an unhandled `sqlite3.IntegrityError`, a
   500 (#311). `UserManager.create_user()` checks the name before hashing the password, which takes a
