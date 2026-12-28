@@ -44,6 +44,12 @@ _VALUE_QUOTES = "'\""
 # character of the input can be consumed in exactly one way.
 _FIND_HEAD = re.compile(r"find\s+(?:in\s+)?(\w+)\s+where\s+(\w+)\s*=", re.IGNORECASE)
 _GET_KEY_HEAD = re.compile(r"get\s+key\s", re.IGNORECASE)
+# To the end of the text, so that a condition after the name is not dropped.
+_DOCUMENTS_IN = re.compile(
+    r"(?:show|list|get|display|find)\s+(?:(?:me|the|all)\s+)*documents\s+(?:in|from)\s+"
+    r"(?:(?:the|collection)\s+)*(\w+)\s*;?$",
+    re.IGNORECASE,
+)
 _INSERT_HEAD = re.compile(r"(?:insert|add|create)\s+", re.IGNORECASE)
 
 # The insert separator, `\s+(?:into|to|in)\s+(\w+)`, is spelled out in
@@ -444,6 +450,20 @@ class NLQueryTranslator:
                     confidence=0.6,
                     explanation=f"Find in '{collection}' where {key}={value}",
                 )
+
+        # "list documents in <collection>" → DOCUMENT FIND, every document
+        match = _DOCUMENTS_IN.match(text)
+        if match:
+            return TranslationResult(
+                original_text=text,
+                translated_query={
+                    "type": "document",
+                    "action": "find",
+                    "collection": match.group(1),
+                },
+                confidence=0.7,
+                explanation=f"Find all in '{match.group(1)}'",
+            )
 
         # "get key <key>" → KV GET
         # (checked before the generic SELECT arm; the "key" keyword is
