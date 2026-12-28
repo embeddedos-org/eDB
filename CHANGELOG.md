@@ -149,6 +149,8 @@
   values; `where flag = true` (or `false`), unquoted and in lowercase, now filters for the boolean,
   so it no longer matches a stored string `"true"` or `"false"`: quote the value (`where flag =
   "true"`) to match the string.
+- `RelationalStore.execute_raw()`, `POST /sql/execute` and `edb shell` return every column of a join
+  whose tables share a column name. The second `id` was lost; it is now `id:1`, as SQLite names it.
 - `EDB_EBOT_PROVIDER=openai` now makes eBot translate with the LLM (`LLMTranslator`, with the `ebot`
   extra), using `EDB_EBOT_OPENAI_API_KEY` and `EDB_EBOT_OPENAI_MODEL`. Before, nothing built the LLM
   translator, the two settings were never read, and every `POST /ebot/query` answered "Provider
