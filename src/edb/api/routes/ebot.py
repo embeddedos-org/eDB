@@ -87,6 +87,7 @@ def ebot_query(
             event_type="security",
             action="ebot_injection_attempt",
             user_id=user.get("sub"),
+            username=user.get("username"),
             details={"text": request.text[:100], "warnings": warnings},
         )
         raise HTTPException(
@@ -163,6 +164,7 @@ def ebot_query(
                 event_type="ebot",
                 action="nl_query_failed",
                 user_id=user.get("sub"),
+                username=user.get("username"),
                 details={
                     "text": sanitized_text[:100],
                     "query_type": translation.translated_query.get("type"),
@@ -175,6 +177,7 @@ def ebot_query(
             event_type="ebot",
             action="nl_query_executed",
             user_id=user.get("sub"),
+            username=user.get("username"),
             details={
                 "text": sanitized_text[:100],
                 "query_type": translation.translated_query.get("type"),

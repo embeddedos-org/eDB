@@ -271,6 +271,7 @@ def create_table(
             event_type="schema",
             action="table_created",
             user_id=user.get("sub"),
+            username=user.get("username"),
             details={"table": request.name},
         )
         return {"message": f"Table '{request.name}' created"}
@@ -359,6 +360,7 @@ def insert_into_table(
             event_type="query",
             action="sql_insert",
             user_id=user.get("sub"),
+            username=user.get("username"),
             details={"table": table_name},
         )
         return {"last_row_id": result.last_row_id, "affected_rows": 1}
@@ -386,6 +388,7 @@ def update_table(
             event_type="query",
             action="sql_update",
             user_id=user.get("sub"),
+            username=user.get("username"),
             details={"table": table_name},
         )
         return {"affected_rows": result.affected_rows}
@@ -413,6 +416,7 @@ def delete_from_table(
             event_type="query",
             action="sql_delete",
             user_id=user.get("sub"),
+            username=user.get("username"),
             details={"table": table_name},
         )
         return {"affected_rows": result.affected_rows}

@@ -59,6 +59,7 @@ def insert_document(
         event_type="query",
         action="doc_insert",
         user_id=user.get("sub"),
+        username=user.get("username"),
         details={"collection": collection, "doc_id": doc.id},
     )
     return cast(dict[str, Any], doc.model_dump(mode="json"))
@@ -128,6 +129,7 @@ def update_document(
         event_type="query",
         action="doc_update",
         user_id=user.get("sub"),
+        username=user.get("username"),
         details={"collection": collection, "doc_id": doc_id},
     )
     return cast(dict[str, Any], doc.model_dump(mode="json"))
@@ -148,6 +150,7 @@ def delete_document(
         event_type="query",
         action="doc_delete",
         user_id=user.get("sub"),
+        username=user.get("username"),
         details={"collection": collection, "doc_id": doc_id},
     )
     return {"deleted": True}
