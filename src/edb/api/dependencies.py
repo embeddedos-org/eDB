@@ -72,6 +72,12 @@ class AppState:
             self.token_blacklist.cleanup_expired()
         except sqlite3.Error as e:
             logger.warning("Skipped removing expired revoked tokens at startup: %s", e)
+        # Likewise for keys whose TTL has passed: only a read of the same key
+        # deletes one otherwise.
+        try:
+            self.database.kv.prune_expired()
+        except sqlite3.Error as e:
+            logger.warning("Skipped removing expired keys at startup: %s", e)
         self.rbac = RBACManager()
         self.audit = AuditLogger(
             self.database.engine,
