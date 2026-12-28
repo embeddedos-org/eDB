@@ -401,7 +401,7 @@ class StorageEngine:
 
     def table_exists(self, name: str) -> bool:
         row = self.conn.execute(
-            "SELECT name FROM sqlite_master WHERE type='table' AND name=?", (name,)
+            "SELECT name FROM sqlite_master WHERE type='table' AND name=? COLLATE NOCASE", (name,)
         ).fetchone()
         return row is not None
 
