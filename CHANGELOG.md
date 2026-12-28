@@ -48,6 +48,8 @@
   entries, like deleting the newest ones, is detected only against a checkpoint recorded outside the
   database. eDB versions before this one report a keyed log as tampered, so enable the key only once
   rolling back to them is ruled out.
+- `GET /admin/stats` reports `graph_nodes`, `graph_edges` and `fts_indexes`. A database that held
+  only a graph or full-text indexes looked empty.
 - `PUT /admin/users/{user_id}/activate` and `UserManager.reactivate_user()` reactivate a deactivated
   user; before, nothing could, short of editing `_edb_users` by hand. Reactivation revokes the tokens
   the user was issued before it, so they log in again: deactivation does not revoke tokens (they stop
