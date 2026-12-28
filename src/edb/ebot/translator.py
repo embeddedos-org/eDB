@@ -62,6 +62,11 @@ _INSERT_KEYWORDS = ("into", "to", "in")
 # this way; the query format (Chapter 8 of the book) still reaches it.
 _FILLER_WORDS = frozenset({"me", "the", "all", "every", "my", "from", "of"})
 _SELECT_VERB = re.compile(r"(?:show|list|get|display|find)\s+", re.IGNORECASE)
+# "show table users": "table" announces the name. Only with a word after it, so a
+# table that is itself called "table" can still be named.
+_SELECT_TABLE = re.compile(
+    r"(?:show|list|get|display|find)\s+(?:(?:me|the)\s+)*table\s+(?=\w)", re.IGNORECASE
+)
 _COUNT_VERB = re.compile(r"(?:count|how\s+many)\s+", re.IGNORECASE)
 
 
@@ -466,7 +471,7 @@ class NLQueryTranslator:
                 )
 
         # "show all/list <table>" → SELECT
-        verb = _SELECT_VERB.match(text)
+        verb = _SELECT_TABLE.match(text) or _SELECT_VERB.match(text)
         table = _name_after_fillers(text, verb.end()) if verb else None
         if table is not None:
             return TranslationResult(
