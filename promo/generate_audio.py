@@ -12,10 +12,10 @@ RATE = "+0%"  # natural pace
 SEGMENTS = [
     {"id": "intro", "text": "Introducing eDB. A unified multi-model database ecosystem."},
     {"id": "f1", "text": "Feature one. Relational plus Document plus Graph. Single engine supports SQL tables, JSON documents, and graph traversals."},
-    {"id": "f2", "text": "Feature two. Real-Time Replication. Raft consensus protocol keeps replicas consistent with sub-millisecond lag."},
+    {"id": "f2", "text": "Feature two. Secure API. An HTTP server with logins, roles, and a hash-chained audit log."},
     {"id": "f3", "text": "Feature three. Embedded SQL Engine. Runs inside your application process with zero network overhead."},
-    {"id": "arch", "text": "Under the hood, eDB is built with Python, SQLAlchemy, and PostgreSQL. The architecture flows from Query Parser, to Optimizer, to Storage Engine, to Replication, to WAL."},
-    {"id": "cta", "text": "eDB. Open source and blazing fast. Visit github dot com slash embeddedos-org slash eDB."}
+    {"id": "arch", "text": "Under the hood, eDB is built with Python, FastAPI, and SQLite. A query flows from the Query Parser, to the Planner, to a Store, to the Storage Engine, to SQLite."},
+    {"id": "cta", "text": "eDB. Open source, and in alpha. Visit github dot com slash embeddedos-org slash eDB."}
 ]
 
 
