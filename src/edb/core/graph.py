@@ -198,9 +198,11 @@ class GraphStore:
             g.add_edge(a, b, "KNOWS")          # {"id": ..., "source_id": a, ...}
             g.add_edge(a, "nobody", "KNOWS")   # ValueError: target node 'nobody' does not exist
         """
-        for name, value in (("src", src), ("dst", dst)):
+        for name, value in (("src", src), ("dst", dst), ("relationship", relationship)):
             if not isinstance(value, str):
                 raise TypeError(f"{name} must be a str, not {type(value).__name__}")
+        if properties is not None and not isinstance(properties, dict):
+            raise TypeError(f"properties must be a dict or None, not {type(properties).__name__}")
         eid = str(uuid.uuid4())
         props = properties or {}
         cur = self._e.execute(

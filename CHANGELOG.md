@@ -332,6 +332,8 @@
   serialize the response, so the write succeeded and the value could never be read back; the 422
   error path itself is also guarded, so a rejected input nested ~500+ levels deep still returns 422
   rather than a 500.
+- `GraphStore.add_edge()` raises `TypeError` for a relationship that is not a string or properties
+  that are not a dict. It stored `5` as `"5"`, and `None` failed with an SQLite constraint error.
 - Values written through the query layer (`QueryParser` / `QueryPlanner`: `KVQuery.value`,
   `DocumentQuery.data`, `SQLQuery.data`) get the same checks as the API request bodies: a NaN or
   Infinity, or a value nested more than 100 levels deep, fails `QueryParser.parse()` with
