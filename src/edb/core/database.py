@@ -29,11 +29,16 @@ class Database:
     def __init__(self, path: str = ":memory:") -> None:
         self._path = path
         self._engine = StorageEngine(path)
-        self.kv = KeyValueStore(self._engine)
-        self.fts = FullTextSearch(self._engine)
-        self.graph = GraphStore(self._engine)
-        self.sql = RelationalStore(self._engine)
-        self.docs = DocumentStore(self._engine)
+        try:
+            self.kv = KeyValueStore(self._engine)
+            self.fts = FullTextSearch(self._engine)
+            self.graph = GraphStore(self._engine)
+            self.sql = RelationalStore(self._engine)
+            self.docs = DocumentStore(self._engine)
+        except BaseException:
+            # The caller gets no Database to close.
+            self._engine.close()
+            raise
 
     # ── Context manager ──────────────────────────────────────────────────────
     def __enter__(self) -> Database:
