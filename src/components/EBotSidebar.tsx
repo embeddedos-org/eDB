@@ -58,7 +58,7 @@ export default function EBotSidebar({ open, connected, loading, onClose, onGener
                 </button>
               </div>
             </div>
-            <div className="ebot-response-area">
+            <div className="ebot-response-area" role="status">
               {loading ? (
                 <div className="ebot-loading"><div className="ebot-spinner" /><span>eBot is thinking...</span></div>
               ) : response ? (

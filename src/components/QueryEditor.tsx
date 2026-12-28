@@ -47,9 +47,12 @@ export default function QueryEditor({ tables }: QueryEditorProps) {
         placeholder="Enter SQL query..."
         spellCheck={false}
       />
-      {results && (
-        <div className={`query-results ${isError ? 'error' : ''}`}>{results}</div>
-      )}
+      {/* Always in the page: a live region added together with its text is often not read. */}
+      <div role="status">
+        {results && (
+          <div className={`query-results ${isError ? 'error' : ''}`}>{results}</div>
+        )}
+      </div>
     </div>
   );
 }
