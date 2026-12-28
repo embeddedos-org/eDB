@@ -19,6 +19,8 @@ def expected(method, path):
         return {"/sql/tables": "db:create_table", "/sql/execute": "db:raw_sql"}[path]
     if method == "GET" or re.search(r"/(select|find|traverse)$", path):
         return "db:read"
+    if method == "DELETE" and re.fullmatch(r"/(sql/tables|docs)/{\w+}", path):
+        return "db:drop_table"  # a whole table or collection, once there is such a route
     return "db:delete" if method == "DELETE" else "db:write"
 
 
