@@ -91,13 +91,22 @@ def main() -> None:
 def _cmd_serve(args: argparse.Namespace) -> None:
     import os
 
+    from pydantic import ValidationError
+
     from edb.config import EDBConfig
 
     # A flag on the command line wins; otherwise use what the app itself would
     # read (EDB_* environment variables, then .env, then the defaults). The
     # secrets are passed in only so that this lookup does not generate and log
     # throwaway ones; the server loads its own configuration.
-    config = EDBConfig(jwt_secret="unused", encryption_key="unused")
+    try:
+        config = EDBConfig(jwt_secret="unused", encryption_key="unused")
+    except ValidationError as e:
+        for error in e.errors(include_url=False, include_input=False):
+            # A setting that conflicts with another has no single field.
+            name = "".join(f"EDB_{part}: ".upper() for part in error["loc"])
+            print(f"❌ {name}{error['msg'].removeprefix('Value error, ')}")
+        raise SystemExit(1) from None
     host = args.host if args.host is not None else config.api_host
     port = args.port if args.port is not None else config.api_port
     db_path = args.db if args.db is not None else config.db_path
