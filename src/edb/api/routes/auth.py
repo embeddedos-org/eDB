@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 
 from edb.api.dependencies import AppState, get_app_state, get_current_user, revocation_keys
 from edb.auth.models import (
@@ -23,8 +23,14 @@ from edb.auth.users import validate_password_strength
 router = APIRouter()
 
 
+def _client_address(request: Request) -> str | None:
+    """The address the request came from: the proxy's, behind one uvicorn does not trust."""
+    return request.client.host if request.client else None
+
+
 @router.post("/register", response_model=UserResponse, status_code=201)
 def register(
+    request: Request,
     user_data: UserRegister,
     state: Annotated[AppState, Depends(get_app_state)],
 ) -> UserResponse:
@@ -47,6 +53,7 @@ def register(
             action="user_registered",
             user_id=user.id,
             username=user.username,
+            ip_address=_client_address(request),
         )
         return user
     except ValueError as e:
@@ -55,6 +62,7 @@ def register(
 
 @router.post("/login", response_model=TokenPair)
 def login(
+    request: Request,
     credentials: LoginRequest,
     state: Annotated[AppState, Depends(get_app_state)],
 ) -> TokenPair:
@@ -65,6 +73,7 @@ def login(
             event_type="auth",
             action="login_failed",
             details={"username": credentials.username},
+            ip_address=_client_address(request),
         )
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -77,6 +86,7 @@ def login(
         action="login_success",
         user_id=user.id,
         username=user.username,
+        ip_address=_client_address(request),
     )
     return TokenPair(
         access_token=tokens["access_token"],

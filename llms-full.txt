@@ -544,6 +544,8 @@ Deactivate a user.
 ### `GET /admin/audit?event_type=auth&limit=100&offset=0`
 Get audit logs. `limit`: integer, 1 to 1000 (default 100); `offset`: integer, 0 to 9223372036854775807 (2**63 - 1), default 0. Out-of-range values return 422.
 
+`ip_address` is recorded for `login_success`, `login_failed` and `user_registered`, and is `null` for other events. It is the address of the connection, so behind a reverse proxy it is the proxy's, unless uvicorn is run with `--proxy-headers` and `--forwarded-allow-ips`.
+
 ### `GET /admin/audit/verify`
 Verify audit log hash chain integrity.
 
