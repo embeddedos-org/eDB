@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import importlib.util
 import logging
+import os
 import secrets
 
 from pydantic import Field, SecretStr, field_validator, model_validator
@@ -99,6 +100,12 @@ class EDBConfig(BaseSettings):
     )
     ebot_openai_api_key: str = Field(default="", description="OpenAI API key for ebot LLM mode")
     ebot_openai_model: str = Field(default="gpt-3.5-turbo", description="OpenAI model for ebot")
+
+    @field_validator("db_path")
+    @classmethod
+    def _expand_home(cls, value: str) -> str:
+        # Only a shell expands "~", not .env: a directory named "~" was created.
+        return os.path.expanduser(value)
 
     @field_validator("audit_key")
     @classmethod

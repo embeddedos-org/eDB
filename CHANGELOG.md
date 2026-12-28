@@ -332,6 +332,8 @@
   serialize the response, so the write succeeded and the value could never be read back; the 422
   error path itself is also guarded, so a rejected input nested ~500+ levels deep still returns 422
   rather than a 500.
+- A leading `~` in `EDB_DB_PATH` is the home directory. From `.env` it was used as it is, and eDB
+  created a directory named `~` with a new, empty database.
 - Values written through the query layer (`QueryParser` / `QueryPlanner`: `KVQuery.value`,
   `DocumentQuery.data`, `SQLQuery.data`) get the same checks as the API request bodies: a NaN or
   Infinity, or a value nested more than 100 levels deep, fails `QueryParser.parse()` with
