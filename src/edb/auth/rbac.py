@@ -32,17 +32,17 @@ class RBACManager:
             )
 
     def get_permissions(self, role: Role | str) -> set[Permission]:
-        """Get all permissions for a role."""
+        """Get all permissions for a role, as a set the caller may change."""
         # As in has_permission(): a Role is a str, so one lookup serves both.
         try:
             role = Role(role)
         except ValueError:
-            return self._custom_roles.get(role, set())
-        return self._role_permissions.get(role, set())
+            return set(self._custom_roles.get(role, set()))
+        return set(self._role_permissions.get(role, set()))
 
     def create_custom_role(self, name: str, permissions: set[Permission]) -> None:
         """Create a custom role with specific permissions."""
-        self._custom_roles[name] = permissions
+        self._custom_roles[name] = set(permissions)
 
     def can_read(self, role: Role | str) -> bool:
         return self.has_permission(role, Permission.DB_READ)

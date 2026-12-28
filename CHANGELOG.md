@@ -406,6 +406,8 @@
 - `FullTextSearch.index_document()` indexes a field that holds `None` as empty text. It used `str()`,
   so the field was stored as the word `None`: a search for `none` matched the document and its result
   reported the field as `"None"` instead of `""`.
+- `RBACManager.get_permissions()` returns a copy. Changing the returned set changed the role for the
+  whole process.
 - `DocumentStore.insert()` for an existing `doc_id` updates the document in place. It used
   `INSERT OR REPLACE`, which gave the document a new rowid and moved it to the end of `find()`, so a
   client paging through it could skip one document and see another twice. `find()` also orders by
