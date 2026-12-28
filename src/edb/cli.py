@@ -254,6 +254,9 @@ def _cmd_restore(args: argparse.Namespace) -> None:
     if os.path.exists(args.db) and os.path.samefile(args.source, args.db):
         print(f"❌ {args.source} is the database itself; nothing was restored.")
         raise SystemExit(1)
+    # The file a symlink points to, not the link: os.replace() would swap the link
+    # for a copy and leave the real database, and its -wal, as they were.
+    target = os.path.realpath(args.db)
     # Only the main file is copied, so writes in a -wal beside the source would be
     # lost. A copy taken while eDB had the database open with no -wal beside it
     # cannot be told apart from a complete backup; `edb backup` avoids both.
@@ -272,10 +275,10 @@ def _cmd_restore(args: argparse.Namespace) -> None:
     # checked before it replaces anything, so a file that is not an eDB database (a
     # wrong path, a truncated download) cannot destroy the current one (eDB#314).
     # Each run gets its own temporary file, so two restores cannot swap copies.
-    target_dir = os.path.dirname(os.path.abspath(args.db))
+    target_dir = os.path.dirname(target)
     try:
         fd, tmp_path = tempfile.mkstemp(
-            prefix=os.path.basename(args.db) + ".", suffix=".restore-tmp", dir=target_dir
+            prefix=os.path.basename(target) + ".", suffix=".restore-tmp", dir=target_dir
         )
     except OSError as e:
         print(f"❌ Could not write next to {args.db} ({e.strerror}); nothing was restored.")
@@ -291,15 +294,15 @@ def _cmd_restore(args: argparse.Namespace) -> None:
         if problem is not None:
             print(f"❌ {args.source} is not a usable eDB backup ({problem}); nothing was restored.")
             raise SystemExit(1)
-        os.replace(tmp_path, args.db)
+        os.replace(tmp_path, target)
     finally:
         if os.path.exists(tmp_path):
             os.remove(tmp_path)
     # A -wal/-shm left by the old database would be replayed on top of the restored
     # file the next time it is opened, so remove them only now that it is in place.
     for suffix in ("-wal", "-shm"):
-        if os.path.exists(args.db + suffix):
-            os.remove(args.db + suffix)
+        if os.path.exists(target + suffix):
+            os.remove(target + suffix)
     print(f"✅ Database restored from {args.source} to {args.db}")
 
 
