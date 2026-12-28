@@ -256,6 +256,8 @@
   `TokenBlacklist.revoke_all_for_user()` records was never checked. Token times are whole seconds, so
   a token issued in the same second as the change is kept for the rest of its lifetime: by default up
   to 60 minutes for an access token and 7 days for a refresh token.
+- A raw query that returns no rows has `data: []` in its result, as a `select` does, instead of
+  `null`. eBot's "list tables" on an empty database is one.
 - The per-user token revocation check that runs on every authenticated request (the cutoff a
   password change writes) no longer slows down as revocations accumulate: `_edb_token_blacklist`
   gains a partial index on `(user_id, revoked_at)` holding only the cutoff markers, created on the
