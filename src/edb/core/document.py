@@ -363,7 +363,17 @@ class DocumentStore:
 
     def count(self, collection: str, filter_dict: dict[str, Any] | None = None) -> int:
         if filter_dict:
-            return len(self.find(collection, filter_dict=filter_dict))
+            # Counted as they are read, so only one batch is held at a time: the
+            # filter_fn sees each match and keeps none of them.
+            matches = 0
+
+            def count_one(data: dict) -> bool:
+                nonlocal matches
+                matches += 1
+                return False
+
+            self.find(collection, filter_dict=filter_dict, filter_fn=count_one)
+            return matches
         row = self._e.fetchone(
             "SELECT COUNT(*) FROM _documents WHERE collection = ?", (collection,)
         )
