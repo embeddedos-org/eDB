@@ -169,6 +169,10 @@ class FullTextSearch:
 
     def index_document(self, index: str, doc_id: str, data: dict[str, Any]) -> None:
         tbl = self._table(index)
+        # The column has no type, so an int would stay an int that no text id
+        # matches, and None would never match itself and never be replaced.
+        if not isinstance(doc_id, str):
+            raise TypeError(f"doc_id must be a str, not {type(doc_id).__name__}")
 
         # The DELETE of the old entry and the INSERT of the new one are one
         # transaction: a failed INSERT used to leave the document gone (eDB#307).
