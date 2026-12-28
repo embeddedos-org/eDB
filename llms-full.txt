@@ -255,6 +255,22 @@ Base URL: `http://localhost:8000`
 
 All endpoints except `/auth/register`, `/auth/login`, and `/health` require a `Bearer` token in the `Authorization` header.
 
+### Permissions
+
+A new user has the role `read_only`; an admin can change it. A call without the permission its route needs returns 403 `Permission denied: <permission>`.
+
+| Routes | Permission | Roles that have it |
+|---|---|---|
+| `GET /health`, `POST /auth/register`, `/auth/login`, `/auth/refresh` | none, no login | everyone |
+| `GET /auth/me`, `POST /auth/password`, `/auth/logout` | a login | all |
+| Reading: every `GET` under `/sql`, `/docs`, `/kv` and `/graph`, `POST .../select`, `POST .../find`, `POST /graph/traverse` | `db:read` | all |
+| Writing: `POST .../insert`, `PUT .../update`, `POST /docs/{collection}`, `PUT /docs/...`, `PUT /kv/{key}`, `POST /graph/nodes`, `POST /graph/edges` | `db:write` | `read_write`, `admin` |
+| Deleting: every `DELETE` under `/sql`, `/docs`, `/kv` and `/graph` | `db:delete` | `read_write`, `admin` |
+| `POST /sql/tables` | `db:create_table` | `read_write`, `admin` |
+| `POST /sql/execute` | `db:raw_sql` | `admin` |
+| `POST /ebot/query` | `ebot:query`, and the permission of the query it runs | all |
+| Everything under `/admin` | `admin:users`, `admin:roles` or `admin:audit` | `admin` |
+
 ---
 
 ## Health
