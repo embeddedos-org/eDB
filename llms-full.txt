@@ -262,7 +262,9 @@ All endpoints except `/auth/register`, `/auth/login`, and `/health` require a `B
 ### `GET /health`
 Returns server health status.
 
-**Response:** `{"status": "healthy", "version": "0.1.0"}`
+**Response:** `{"status": "healthy", "version": "3.0.1"}`
+
+It reads the database once. If that fails, the answer is 503 with `"status": "unhealthy"`, and the reason is in the server log.
 
 ---
 
