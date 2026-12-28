@@ -393,6 +393,9 @@ Values must be valid JSON; `NaN` and infinities, at any depth, and values nested
 
 **Body:** `{"data": {"name": "Alice", "age": 30}, "doc_id": "optional-custom-id"}`
 
+### `DELETE /docs/{collection}`
+Delete a collection and every document in it. Requires `db:drop_table`, which only admins have. 404 `Collection not found` when there is no such collection.
+
 ### `POST /docs/{collection}/find`
 Find documents.
 
