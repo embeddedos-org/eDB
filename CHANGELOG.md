@@ -492,6 +492,8 @@
   it runs in a savepoint of the caller's transaction. If that savepoint cannot be rolled back (a
   disk error during the undo), the caller's whole transaction is rolled back rather than the
   savepoint released, so a caller that catches the error and commits can never store a failed batch.
+- `edb serve` prints a docs URL that can be opened: `localhost` when it listens on every interface,
+  and brackets around an IPv6 address.
 - `StorageEngine.close()` (and `Database.close()`) closes the connections of every thread, not only
   the calling thread's. A thread that uses the engine afterwards opens a new connection; for
   `:memory:` that is a new, empty database.

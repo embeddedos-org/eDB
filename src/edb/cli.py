@@ -112,7 +112,10 @@ def _cmd_serve(args: argparse.Namespace) -> None:
 
     print(f"🚀 Starting eDB API server on {host}:{port}")
     print(f"📁 Database: {db_path}")
-    print(f"📖 API docs: http://{host}:{port}/docs")
+    # Not the bind address as it is: 0.0.0.0 and :: are not addresses to connect to,
+    # and an IPv6 address needs brackets in a URL.
+    shown = "localhost" if host in ("0.0.0.0", "::", "") else f"[{host}]" if ":" in host else host
+    print(f"📖 API docs: http://{shown}:{port}/docs")
     uvicorn.run(
         "edb.api.app:create_app",
         host=host,
