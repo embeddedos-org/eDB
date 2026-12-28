@@ -42,6 +42,7 @@ export default function QueryEditor({ tables }: QueryEditorProps) {
         <button onClick={runQuery}>▶ Run</button>
       </div>
       <textarea
+        aria-label="SQL query"
         value={query}
         onChange={(e) => setQuery(e.target.value)}
         placeholder="Enter SQL query..."
