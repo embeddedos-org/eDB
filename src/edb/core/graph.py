@@ -294,22 +294,25 @@ class GraphStore:
                 current_depth = visited[nid]
                 if current_depth >= depth:
                     continue
+                # The neighbours come with their edges, not one query each. An edge
+                # whose node is missing (written before eDB#312) has a NULL label.
+                sql = (
+                    "SELECT e.dst, n.label, n.properties FROM _graph_edges e"
+                    " LEFT JOIN _graph_nodes n ON n.node_id = e.dst WHERE e.src = ?"
+                )
                 if relationship is not None:
                     rows = self._e.fetchall(
-                        "SELECT dst FROM _graph_edges WHERE src = ? AND relationship = ?",
-                        (nid, relationship),
+                        sql + " AND e.relationship = ? ORDER BY e.rowid", (nid, relationship)
                     )
                 else:
-                    rows = self._e.fetchall(
-                        "SELECT dst FROM _graph_edges WHERE src = ?", (nid,)
-                    )
+                    rows = self._e.fetchall(sql + " ORDER BY e.rowid", (nid,))
                 for row in rows:
                     nb = row["dst"]
                     if nb not in visited:
                         visited[nb] = current_depth + 1
-                        nb_node = self.get_node(nb)
-                        if nb_node:
-                            result.append(nb_node)
+                        if row["label"] is not None:
+                            result.append({"id": nb, "label": row["label"],
+                                           "properties": json.loads(row["properties"])})
                         next_q.append(nb)
             queue = next_q
         return result
