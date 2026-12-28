@@ -413,6 +413,8 @@
 - `GraphStore.add_node()` for an existing `node_id` updates the node in place. It used
   `INSERT OR REPLACE`, which gave the node a new rowid and moved it to the end of `find_nodes()`, so a
   client paging through it could skip one node and see another twice.
+- eBot counts the named table or collection in "count rows in users" and "how many documents in
+  logs". It counted a collection called `rows` or `documents` and answered 0.
 - `GET /graph/nodes?label=` no longer scans every node: `_graph_nodes` gains an index on `label`,
   named `idx_graph_nodes_label`. The index is created on the next open of an existing database and
   changes no results.

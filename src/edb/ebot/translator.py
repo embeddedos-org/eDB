@@ -63,6 +63,11 @@ _INSERT_KEYWORDS = ("into", "to", "in")
 _FILLER_WORDS = frozenset({"me", "the", "all", "every", "my", "from", "of"})
 _SELECT_VERB = re.compile(r"(?:show|list|get|display|find)\s+", re.IGNORECASE)
 _COUNT_VERB = re.compile(r"(?:count|how\s+many)\s+", re.IGNORECASE)
+_COUNT_ROWS_IN = re.compile(
+    r"(?:count|how\s+many)\s+(?:(?:the|all)\s+)?(?:rows|records|documents|entries)\s+"
+    r"(?:(?:are|there)\s+)*in\s+(?:(?:table|collection)\s+)?",
+    re.IGNORECASE,
+)
 
 
 def _name_after_fillers(text: str, pos: int) -> str | None:
@@ -481,7 +486,8 @@ class NLQueryTranslator:
             )
 
         # "count <collection/table>" → COUNT
-        verb = _COUNT_VERB.match(text)
+        # "count rows in <table>": the name is the word after "in".
+        verb = _COUNT_ROWS_IN.match(text) or _COUNT_VERB.match(text)
         target = _name_after_fillers(text, verb.end()) if verb else None
         if target is not None:
             # A SQL table is counted as a table: counting a document
