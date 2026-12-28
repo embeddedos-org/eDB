@@ -332,6 +332,8 @@
   serialize the response, so the write succeeded and the value could never be read back; the 422
   error path itself is also guarded, so a rejected input nested ~500+ levels deep still returns 422
   rather than a 500.
+- The API deletes expired keys when it starts. A key that was not read again after its TTL passed
+  stayed in the database for good, as nothing called `KeyValueStore.prune_expired()`.
 - Values written through the query layer (`QueryParser` / `QueryPlanner`: `KVQuery.value`,
   `DocumentQuery.data`, `SQLQuery.data`) get the same checks as the API request bodies: a NaN or
   Infinity, or a value nested more than 100 levels deep, fails `QueryParser.parse()` with
