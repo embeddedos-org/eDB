@@ -7,9 +7,24 @@ from __future__ import annotations
 
 import argparse
 import getpass
+import io
+import sys
+
+
+def _replace_unencodable_output() -> None:
+    """Let print() replace a character the output's encoding lacks, not raise.
+
+    The messages use emoji, and output redirected on Windows is in the ANSI
+    code page, where the first message ended the command with a traceback.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        # Not a TextIOWrapper when something else captures the output.
+        if isinstance(stream, io.TextIOWrapper):
+            stream.reconfigure(errors="replace")
 
 
 def main() -> None:
+    _replace_unencodable_output()
     parser = argparse.ArgumentParser(prog="edb", description="eDB: Unified Multi-Model Database")
     subparsers = parser.add_subparsers(dest="command", help="Available commands")
 
