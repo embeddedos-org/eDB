@@ -127,6 +127,20 @@ def traverse(
     return {"nodes": nodes, "count": len(nodes)}
 
 
+@router.get("/path")
+def shortest_path(
+    source_id: str,
+    target_id: str,
+    state: Annotated[AppState, Depends(get_app_state)],
+    user: Annotated[dict[str, Any], Depends(require_permission(Permission.DB_READ))],
+) -> dict[str, Any]:
+    """Find a path with the fewest edges, following each edge's direction."""
+    path = state.database.graph.shortest_path(source_id, target_id)
+    if path is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No path found")
+    return {"path": path, "length": len(path) - 1}
+
+
 @router.get("/stats")
 def graph_stats(
     state: Annotated[AppState, Depends(get_app_state)],
