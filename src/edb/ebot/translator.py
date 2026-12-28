@@ -498,6 +498,14 @@ class NLQueryTranslator:
                     confidence=0.6,
                     explanation=f"Count rows in table '{table}'",
                 )
+            if target.lower() == "keys":
+                # As "list keys" lists the key-value store, not a collection.
+                return TranslationResult(
+                    original_text=text,
+                    translated_query={"type": "kv", "action": "count"},
+                    confidence=0.6,
+                    explanation="Count all keys",
+                )
             return TranslationResult(
                 original_text=text,
                 translated_query={
