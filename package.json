@@ -3,6 +3,9 @@
   "private": true,
   "version": "3.0.1",
   "type": "module",
+  "engines": {
+    "node": "^18.0.0 || ^20.0.0 || >=22.0.0"
+  },
   "description": "Lightweight embedded database manager with SQL editor, AI-powered query assistance, and multi-model storage",
   "scripts": {
     "dev": "vite",
