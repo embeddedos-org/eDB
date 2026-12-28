@@ -45,17 +45,17 @@ export default function TableView({ table, onInsertRow, onUpdateRow, onDeleteRow
         <table className="table-grid">
           <thead>
             <tr>
-              <th className="row-actions">#</th>
+              <th className="row-actions" scope="col" aria-label="Row number">#</th>
               {table.columns.map((c) => (
-                <th key={c.name}>{c.name} <span style={{ fontWeight: 400, opacity: 0.6 }}>({c.type})</span></th>
+                <th key={c.name} scope="col">{c.name} <span style={{ fontWeight: 400, opacity: 0.6 }}>({c.type})</span></th>
               ))}
-              <th className="row-actions" />
+              <th className="row-actions" scope="col" aria-label="Actions" />
             </tr>
           </thead>
           <tbody>
             {table.rows.map((row, ri) => (
               <tr key={ri}>
-                <td className="row-actions" style={{ color: 'var(--text-tertiary)', fontSize: 11 }}>{ri + 1}</td>
+                <td className="row-actions" role="rowheader" style={{ color: 'var(--text-tertiary)', fontSize: 11 }}>{ri + 1}</td>
                 {table.columns.map((c) => (
                   <td key={c.name} onDoubleClick={() => startEdit(ri, c.name, row[c.name] || '')}>
                     {editCell?.row === ri && editCell?.col === c.name ? (
