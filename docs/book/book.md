@@ -365,15 +365,15 @@ The graph store holds nodes with a label and properties, and directed edges betw
 ```python
 from edb.core.database import Database
 
-with Database(":memory:") as db:
+with Database(":memory:") as mem:
     for name in ("alice", "bob", "carol"):
-        db.graph.add_node("person", {"name": name}, node_id=name)
-    db.graph.add_edge("alice", "bob", "knows")
-    db.graph.add_edge("bob", "carol", "knows")
+        mem.graph.add_node("person", {"name": name}, node_id=name)
+    mem.graph.add_edge("alice", "bob", "knows")
+    mem.graph.add_edge("bob", "carol", "knows")
 
-    reached = db.graph.traverse("alice", relationship="knows", depth=2)
+    reached = mem.graph.traverse("alice", relationship="knows", depth=2)
     [node["id"] for node in reached]  # ['alice', 'bob', 'carol']
-    db.graph.shortest_path("alice", "carol")  # ['alice', 'bob', 'carol']
+    mem.graph.shortest_path("alice", "carol")  # ['alice', 'bob', 'carol']
 ```
 
 Full-text search uses SQLite's FTS5. An index holds the fields you name, and you add each document to it yourself: it does not follow the document store.
@@ -382,14 +382,14 @@ Full-text search uses SQLite's FTS5. An index holds the fields you name, and you
 from edb.core.database import Database
 from edb.core.fts import quote_query
 
-with Database(":memory:") as db:
-    db.fts.create_index("notes", ["title", "body"])
-    db.fts.index_document("notes", "n1", {"title": "Pump", "body": "Replace the C++ driver"})
-    db.fts.index_document("notes", "n2", {"title": "Valve", "body": "Check the seal"})
+with Database(":memory:") as mem:
+    mem.fts.create_index("notes", ["title", "body"])
+    mem.fts.index_document("notes", "n1", {"title": "Pump", "body": "Replace the C++ driver"})
+    mem.fts.index_document("notes", "n2", {"title": "Valve", "body": "Check the seal"})
 
-    [hit.doc_id for hit in db.fts.search("notes", "driver")]  # ['n1']
+    [hit.doc_id for hit in mem.fts.search("notes", "driver")]  # ['n1']
     # quote_query() searches for text as it is; "C++" alone is a malformed query
-    [hit.doc_id for hit in db.fts.search("notes", quote_query("C++"))]  # ['n1']
+    [hit.doc_id for hit in mem.fts.search("notes", quote_query("C++"))]  # ['n1']
 ```
 
 ---
