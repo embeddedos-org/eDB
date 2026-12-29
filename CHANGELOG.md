@@ -65,6 +65,11 @@
 
 ### Fixed
 
+- `RBACManager.create_custom_role()` refuses the name of a built-in role (`admin`, `read_write`,
+  `read_only`) with `ValueError`. Such a role was stored and never used, because the built-in role
+  is looked up first, and the caller was not told. It also copies the permissions, so changing the
+  caller's set afterwards no longer changes the role.
+
 - Full-text search works on an index with a field named like an SQL keyword, such as `from`, `order`
   or `group`. `create_index()` accepted these names, but `search()` put them into its `SELECT`
   unquoted, so every search on such an index was a syntax error that `search()` reported as no

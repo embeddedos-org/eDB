@@ -41,8 +41,16 @@ class RBACManager:
         return self._role_permissions.get(role, set())
 
     def create_custom_role(self, name: str, permissions: set[Permission]) -> None:
-        """Create a custom role with specific permissions."""
-        self._custom_roles[name] = permissions
+        """Create a custom role with specific permissions.
+
+        Raises ValueError for the name of a built-in role: has_permission() and
+        get_permissions() look a built-in role up first, so a custom role of that
+        name would be stored and never used. The permissions are copied, so a
+        later change to the caller's set does not change the role.
+        """
+        if name in {role.value for role in Role}:
+            raise ValueError(f"'{name}' is a built-in role and cannot be redefined")
+        self._custom_roles[name] = set(permissions)
 
     def can_read(self, role: Role | str) -> bool:
         return self.has_permission(role, Permission.DB_READ)
