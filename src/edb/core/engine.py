@@ -94,6 +94,9 @@ class StorageEngine:
     """Thread-safe SQLite storage engine used by all eDB subsystems."""
 
     def __init__(self, path: str = ":memory:") -> None:
+        if not path:
+            # SQLite would open a private temporary database per connection.
+            raise ValueError('path must not be empty; use ":memory:" for a temporary database')
         self._path = path
         self._local = threading.local()
         # Every open connection, so close() can close the ones other threads opened.
