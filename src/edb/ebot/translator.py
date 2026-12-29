@@ -63,6 +63,9 @@ _INSERT_KEYWORDS = ("into", "to", "in")
 _FILLER_WORDS = frozenset({"me", "the", "all", "every", "my", "from", "of"})
 _SELECT_VERB = re.compile(r"(?:show|list|get|display|find)\s+", re.IGNORECASE)
 _COUNT_VERB = re.compile(r"(?:count|how\s+many)\s+", re.IGNORECASE)
+# A name that goes on after a hyphen, dot, colon, at-sign or slash
+# ("users-archive", "users.old") is not the word before it.
+_NAME_RUNS_ON = re.compile(r"[-.:@/]\w")
 
 
 def _name_after_fillers(text: str, pos: int) -> str | None:
@@ -78,6 +81,8 @@ def _name_after_fillers(text: str, pos: int) -> str | None:
         if word is None:
             return None
         if word.group(0).lower() not in _FILLER_WORDS:
+            if _NAME_RUNS_ON.match(text, word.end()):
+                return None
             return word.group(0)
         gap = _WS_RUN.match(text, word.end())
         if gap is None:

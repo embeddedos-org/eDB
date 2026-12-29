@@ -65,6 +65,10 @@
 
 ### Fixed
 
+- eBot no longer reads `show users-archive`, `count users-archive` or `how many users.old` as the
+  table `users`. The name was cut at the first character that is not a letter, digit or `_`; a
+  name that goes on after `-`, `.`, `:`, `@` or `/` is now not understood instead.
+
 - Full-text search works on an index with a field named like an SQL keyword, such as `from`, `order`
   or `group`. `create_index()` accepted these names, but `search()` put them into its `SELECT`
   unquoted, so every search on such an index was a syntax error that `search()` reported as no
