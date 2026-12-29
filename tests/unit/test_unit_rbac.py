@@ -75,10 +75,12 @@ class TestCustomRoles:
             Permission.ADMIN_AUDIT,
         }
 
-    def test_custom_role_named_like_a_builtin_is_shadowed(self, rbac):
-        # Role("admin") parses before the custom-role lookup, so a
-        # custom "admin" can never narrow the builtin admin.
-        rbac.create_custom_role("admin", set())
+    def test_custom_role_named_like_a_builtin_is_refused(self, rbac):
+        # Role("admin") parses before the custom-role lookup, so a custom
+        # "admin" could never narrow the builtin admin; it is refused rather
+        # than stored and ignored (see test_unit_rbac_custom_role_name.py).
+        with pytest.raises(ValueError):
+            rbac.create_custom_role("admin", set())
         assert rbac.has_permission("admin", Permission.ADMIN_USERS) is True
 
 
