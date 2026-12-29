@@ -1579,7 +1579,7 @@ There is no restore call in the library: restoring replaces the database file, s
 | `EDB_ENCRYPTION_KEY` | (random) | AES-256-GCM encryption key |
 | `EDB_AUDIT_KEY` | (unset) | Secret key for the audit log's keyed hash; at least 32 characters if set. Without it, entries are hashed without a secret. |
 | `EDB_CORS_ORIGINS` | `http://localhost:3000` | Allowed CORS origins |
-| `EDB_LOG_LEVEL` | `INFO` | Logging level |
+| `EDB_LOG_LEVEL` | `INFO` | Logging level: `DEBUG`, `INFO`, `WARNING`, `ERROR` or `CRITICAL`, in any case. Any other value stops startup |
 | `EDB_RATE_LIMIT_ENABLED` | `true` | Rate-limit API requests per client IP, counted in each server process's memory |
 | `EDB_RATE_LIMIT_REQUESTS` | `100` | Requests allowed per window |
 | `EDB_RATE_LIMIT_WINDOW_SECONDS` | `60` | Length of the rate-limit window |

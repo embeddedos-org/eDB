@@ -108,6 +108,17 @@ class EDBConfig(BaseSettings):
             raise ValueError("audit_key (EDB_AUDIT_KEY) must be at least 32 characters")
         return value
 
+    @field_validator("log_level")
+    @classmethod
+    def _known_log_level(cls, value: str) -> str:
+        level = value.strip().upper()
+        # Refused at startup: an unknown name was read as INFO without a word.
+        if level not in logging.getLevelNamesMapping():
+            raise ValueError(
+                "log_level (EDB_LOG_LEVEL) must be one of DEBUG, INFO, WARNING, ERROR, CRITICAL"
+            )
+        return level
+
     @field_validator("ebot_provider")
     @classmethod
     def _known_ebot_provider(cls, value: str) -> str:
