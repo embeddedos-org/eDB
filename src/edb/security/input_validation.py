@@ -23,7 +23,7 @@ class InputValidator:
         r"'\s*OR\s+1\s*=\s*1",
         r"--\s*$",
         r"/\*.*\*/",
-        r"UNION\s+SELECT",
+        r"UNION(\s+ALL)?\s+SELECT",
         r"EXEC(\s+|\()",
         r"xp_cmdshell",
     ]

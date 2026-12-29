@@ -65,6 +65,9 @@
 
 ### Fixed
 
+- The input validator flags `UNION ALL SELECT` as SQL injection, as it flags `UNION SELECT`.
+  `POST /sql/execute` refused `... UNION SELECT ...` but ran `... UNION ALL SELECT ...`.
+
 - Full-text search works on an index with a field named like an SQL keyword, such as `from`, `order`
   or `group`. `create_index()` accepted these names, but `search()` put them into its `SELECT`
   unquoted, so every search on such an index was a syntax error that `search()` reported as no
