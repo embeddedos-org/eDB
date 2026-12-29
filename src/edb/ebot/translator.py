@@ -284,6 +284,8 @@ def _coerce_literal(value: str) -> bool | int | float | str:
         return True
     if value == "false":
         return False
+    if value == "null":
+        return None
     return _coerce_numeric(value)
 
 

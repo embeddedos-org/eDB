@@ -65,6 +65,10 @@
 
 ### Fixed
 
+- eBot reads an unquoted `null` in a find condition as JSON null, as it reads `true` and `false` as
+  booleans: `find users where deleted_at=null` searched for the text `null` and found nothing.
+  `deleted_at='null'` still searches for the text.
+
 - Full-text search works on an index with a field named like an SQL keyword, such as `from`, `order`
   or `group`. `create_index()` accepted these names, but `search()` put them into its `SELECT`
   unquoted, so every search on such an index was a syntax error that `search()` reported as no
