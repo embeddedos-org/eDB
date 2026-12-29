@@ -153,7 +153,9 @@ class AuditLogger:
         """
         if not self._enabled:
             return 0
-        details_json = json.dumps(details) if details else None
+        # is not None, not truthiness: an empty dict is a value the caller gave
+        # and is stored as {}, not as "no details".
+        details_json = json.dumps(details) if details is not None else None
         with self._lock:
             # The thread lock covers this process only. Another process writing
             # to the same database (uvicorn --workers N, or an edb command) could
