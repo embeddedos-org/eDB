@@ -125,7 +125,10 @@ class DocumentStore:
 
     def insert(self, collection: str, data: dict[str, Any],
                doc_id: str | None = None) -> Document:
-        did = doc_id or str(uuid.uuid4())
+        if doc_id == "":
+            # Not "generate one": the caller would not know the id it got.
+            raise ValueError("doc_id must not be empty; leave it out to have one generated")
+        did = str(uuid.uuid4()) if doc_id is None else doc_id
         now = _time.time()
         # Auto-create collection
         self._e.execute(

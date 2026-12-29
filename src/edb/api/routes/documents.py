@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Annotated, Any, cast
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from edb.api.dependencies import (
     AppState,
@@ -21,7 +21,7 @@ router = APIRouter()
 
 class DocumentInsertRequest(BaseModel):
     data: FiniteJSONObject
-    doc_id: str | None = None
+    doc_id: str | None = Field(default=None, min_length=1)
 
 
 class DocumentUpdateRequest(BaseModel):
