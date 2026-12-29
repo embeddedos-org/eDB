@@ -166,9 +166,15 @@ class KeyValueStore:
         return self._decode(row["value"])
 
     def delete(self, key: str) -> bool:
-        cur = self._e.execute("DELETE FROM _kv WHERE key = ?", (key,))
+        # An expired key is gone for get(), exists(), list_keys() and count(),
+        # so deleting one reports False, as for a key that was never set. Its
+        # row is still removed. RETURNING reads the row that was deleted, in
+        # the same statement, so a concurrent write cannot change the answer.
+        rows = self._e.execute(
+            "DELETE FROM _kv WHERE key = ? RETURNING expires_at", (key,)
+        ).fetchall()
         self._e.commit()
-        return cur.rowcount > 0
+        return bool(rows) and not self._is_expired(rows[0]["expires_at"])
 
     def exists(self, key: str) -> bool:
         # Not get(key) is not None: a key can hold None (JSON null) and still exist.
