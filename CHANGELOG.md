@@ -65,6 +65,11 @@
 
 ### Fixed
 
+- `edb init`, `edb admin create`, `edb shell`, `edb backup`, `edb restore` and `edb check` use
+  `EDB_DB_PATH` (environment or `.env`) when `--db` is not given, as `edb serve` does. They used
+  `edb_data.db` in the working directory, so with `EDB_DB_PATH` set, `edb admin create` created the
+  admin in a database the server never opened, and `edb backup` copied the wrong file.
+
 - Full-text search works on an index with a field named like an SQL keyword, such as `from`, `order`
   or `group`. `create_index()` accepted these names, but `search()` put them into its `SELECT`
   unquoted, so every search on such an index was a syntax error that `search()` reported as no
