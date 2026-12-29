@@ -196,6 +196,16 @@ class _CutShortValueError(ValueError):
         )
 
 
+_PAIR_START = re.compile(r"\w+\s*=")
+
+
+class _MissingValueError(_CutShortValueError):
+    """An insert pair has nothing after its "=", refused as a cut-short value is."""
+
+    def __init__(self, key: str) -> None:
+        ValueError.__init__(self, f"'{key}=' has no value, so nothing was inserted")
+
+
 def _quote_before_next_pair(text: str, pos: int, quote: str, last_quote: dict[str, int]) -> bool:
     """Does *quote* appear at or after *pos*, before the next ``=``?
 
@@ -622,9 +632,13 @@ class NLQueryTranslator:
                 continue
             value_start = _skip_spaces(data_str, after_key + 1)
             value, after_value = _read_value(data_str, value_start)
-            if value is None:
-                pos = key.end()
-                continue
+            # "name=, age=36" has no value for name, and in "name= age=36" the
+            # next pair is not name's value: refuse both rather than drop name
+            # or store "age=36" in it.
+            if value is None or (
+                value_start > after_key + 1 and _PAIR_START.match(data_str, value_start)
+            ):
+                raise _MissingValueError(key.group(0))
             # A quoted value always ends where a value may end; an unquoted
             # one that does not was stopped by a quote mid-value. The run stops
             # only at a space, comma or quote, and takes one quote after it, so
