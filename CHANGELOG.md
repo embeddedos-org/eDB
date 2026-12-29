@@ -65,6 +65,10 @@
 
 ### Fixed
 
+- `JWTHandler.create_access_token()` drops `aud` and `nbf` from `extra_claims`, as it drops the
+  other reserved claims. A token given either one could not be verified: `verify_token()` checks no
+  audience, so PyJWT refused any `aud`, and a future `nbf` made the token unusable.
+
 - Full-text search works on an index with a field named like an SQL keyword, such as `from`, `order`
   or `group`. `create_index()` accepted these names, but `search()` put them into its `SELECT`
   unquoted, so every search on such an index was a syntax error that `search()` reported as no

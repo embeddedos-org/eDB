@@ -46,7 +46,10 @@ class JWTHandler:
             "exp": now + timedelta(minutes=self._access_expire),
         }
         if extra_claims:
-            reserved = {"sub", "exp", "iat", "type", "username", "role", "jti"}
+            # aud and nbf too: verify_token() passes no audience, so PyJWT
+            # refuses any token with an aud claim, and a future nbf makes the
+            # token unusable until then.
+            reserved = {"sub", "exp", "iat", "nbf", "aud", "type", "username", "role", "jti"}
             safe_claims = {k: v for k, v in extra_claims.items() if k not in reserved}
             payload.update(safe_claims)
         return jwt.encode(payload, self._secret, algorithm=self._algorithm)
