@@ -7,11 +7,15 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from typing import Any
 
 from edb.ebot.models import TranslationResult
 
 logger = logging.getLogger("edb.ebot.llm")
+
+# The language tag of a fenced reply: the letters straight after the fence.
+_FENCE_TAG = re.compile(r"[A-Za-z]*")
 
 SYSTEM_PROMPT = """You are ebot, a query translator for eDB — a multi-model database.
 Translate the user's natural language query into a JSON query object.
@@ -82,7 +86,10 @@ class LLMTranslator:
             content = response.choices[0].message.content or ""
             content = content.strip()
             if content.startswith("```"):
-                content = content.split("\n", 1)[-1].rsplit("```", 1)[0].strip()
+                # Drop the fences and the language tag after the opening one
+                # ("```json"), whether or not a newline follows it.
+                content = content[3:].rsplit("```", 1)[0]
+                content = content[_FENCE_TAG.match(content).end() :].strip()
 
             query = json.loads(content)
             if not isinstance(query, dict):
