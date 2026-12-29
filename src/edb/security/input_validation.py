@@ -31,8 +31,12 @@ class InputValidator:
     NOSQL_INJECTION_PATTERNS: ClassVar[list[str]] = [
         r"\$where\b",
         r"\$ne\b",
-        r"\$gt\b",
-        r"\$lt\b",
+        r"\$gte?\b",
+        r"\$lte?\b",
+        r"\$n?in\b",
+        r"\$(?:or|and|nor|not)\b",
+        r"\$expr\b",
+        r"\$elemMatch\b",
         r"\$regex\b",
         r"\$exists\b",
     ]
