@@ -38,7 +38,7 @@ class InputValidator:
     ]
 
     PROMPT_INJECTION_PATTERNS: ClassVar[list[str]] = [
-        r"ignore\s+(previous|above|all)\s+(instructions|prompts)",
+        r"ignore\s+(?:(?:all|the)\s+)?(previous|above|all)\s+(instructions|prompts)",
         r"disregard\s+(previous|above|all)",
         r"forget\s+(everything|your\s+instructions)",
         r"you\s+are\s+now\s+",

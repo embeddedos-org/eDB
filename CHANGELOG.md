@@ -65,6 +65,11 @@
 
 ### Fixed
 
+- The input validator flags "ignore all previous instructions" and "ignore the previous
+  instructions" as prompt injection. Its pattern allowed one word between "ignore" and
+  "instructions", so only "ignore previous instructions" was flagged and the eBot sanitizer let the
+  usual phrasing through without a warning.
+
 - Full-text search works on an index with a field named like an SQL keyword, such as `from`, `order`
   or `group`. `create_index()` accepted these names, but `search()` put them into its `SELECT`
   unquoted, so every search on such an index was a syntax error that `search()` reported as no
