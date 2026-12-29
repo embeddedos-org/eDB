@@ -70,13 +70,17 @@ class RequestLoggingMiddleware(BaseHTTPMiddleware):
 
     async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
         start = time.monotonic()
-        response = await call_next(request)
-        duration = time.monotonic() - start
-        logger.info(
-            "%s %s %s %.3fs",
-            request.method,
-            request.url.path,
-            response.status_code,
-            duration,
-        )
-        return response
+        # What the server answers if the request raises, which is logged too.
+        status_code = 500
+        try:
+            response = await call_next(request)
+            status_code = response.status_code
+            return response
+        finally:
+            logger.info(
+                "%s %s %s %.3fs",
+                request.method,
+                request.url.path,
+                status_code,
+                time.monotonic() - start,
+            )
