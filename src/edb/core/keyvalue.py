@@ -3,9 +3,11 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import sqlite3
 import time
 from dataclasses import dataclass
+from numbers import Real
 from typing import Any
 
 from .engine import StorageEngine
@@ -61,6 +63,21 @@ def _prefix_upper_bound(prefix: str) -> str | None:
             return "".join(chars)
         chars.pop()
     return None
+
+
+def _expiry(ttl: float | None) -> float | None:
+    """When a key written now with `ttl` expires; None without a ttl.
+
+    0 or less gives a time already past, so the key expires at once. NaN is
+    refused: SQLite stores it as NULL, which means "never expires".
+    """
+    if ttl is None:
+        return None
+    if isinstance(ttl, bool) or not isinstance(ttl, Real):
+        raise TypeError(f"ttl must be a number of seconds or None, not {type(ttl).__name__}")
+    if math.isnan(ttl):
+        raise ValueError("ttl must not be NaN")
+    return time.time() + ttl
 
 
 @dataclass
@@ -130,7 +147,7 @@ class KeyValueStore:
         return expires_at is not None and time.time() > expires_at
 
     def set(self, key: str, value: Any, ttl: float | None = None) -> KVEntry:
-        expires_at = time.time() + ttl if ttl is not None else None
+        expires_at = _expiry(ttl)
         self._e.execute(
             "INSERT OR REPLACE INTO _kv (key, value, expires_at) VALUES (?, ?, ?)",
             (key, self._encode(value), expires_at),
@@ -311,7 +328,7 @@ class KeyValueStore:
         if not mapping:
             return []
 
-        expires_at = time.time() + ttl if ttl is not None else None
+        expires_at = _expiry(ttl)
         batch = [(k, self._encode(v), expires_at) for k, v in mapping.items()]
 
         opened = False
