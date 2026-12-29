@@ -65,6 +65,10 @@
 
 ### Fixed
 
+- A unified document query with `action` `find` or `count` and a `doc_id` is refused with an error
+  that points to `find_by_id`. Both read only `filter`, so they answered with, or counted, every
+  document in the collection, even for an id no document has.
+
 - Full-text search works on an index with a field named like an SQL keyword, such as `from`, `order`
   or `group`. `create_index()` accepted these names, but `search()` put them into its `SELECT`
   unquoted, so every search on such an index was a syntax error that `search()` reported as no
