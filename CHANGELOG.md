@@ -65,6 +65,10 @@
 
 ### Fixed
 
+- A unified SQL query with `action` `insert` and a `where` is refused with an error that points to
+  `update`. The condition was ignored and a new row was added, so a request to change a row added a
+  half-empty one instead.
+
 - Full-text search works on an index with a field named like an SQL keyword, such as `from`, `order`
   or `group`. `create_index()` accepted these names, but `search()` put them into its `SELECT`
   unquoted, so every search on such an index was a syntax error that `search()` reported as no
