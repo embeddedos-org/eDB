@@ -65,6 +65,9 @@
 
 ### Fixed
 
+- `edb shell` exits on `exit;` and `quit;`. With the semicolon they were run as SQL, which failed
+  with a syntax error, and the shell kept prompting.
+
 - Full-text search works on an index with a field named like an SQL keyword, such as `from`, `order`
   or `group`. `create_index()` accepted these names, but `search()` put them into its `SELECT`
   unquoted, so every search on such an index was a syntax error that `search()` reported as no
