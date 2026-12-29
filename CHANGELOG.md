@@ -214,6 +214,8 @@
 - `EDB_EBOT_ENABLED=false` turns eBot off (part of #383). The setting was read by nothing, so
   `POST /ebot/query` was always served. With it false, the API leaves out the eBot routes: the route
   answers 404 and is not in the OpenAPI schema. eBot stays on by default.
+- The web UI's eBot sidebar shows the error when the chat service answers with one, and can be used
+  again. It said "eBot Offline" until the page was reloaded, although the service had answered.
 - eBot reads the name after filler words, and counts a SQL table as a table (#384). The translator
   took the first word after the verb as the name, so "Show me all users" queried a table called `me`,
   "list the users" one called `the`, and "count all users" counted a collection called `all`; words
