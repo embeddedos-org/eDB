@@ -323,11 +323,22 @@ class StorageEngine:
         """
         if self._path == ":memory:":
             raise ValueError("cannot back up an in-memory database to a file")
-        dest_conn = sqlite3.connect(dest)
+        # Read through a connection of its own, not self.conn: while this
+        # thread's connection is in a write transaction (Database.transaction()),
+        # SQLite answers every backup step from it with SQLITE_LOCKED, and
+        # Connection.backup() retries that without end, so the call never
+        # returned. A separate connection copies what is committed, as any
+        # other reader would see it, and waits for a writer up to the busy
+        # timeout.
+        src_conn = sqlite3.connect(self._path, timeout=_BUSY_TIMEOUT)
         try:
-            self.conn.backup(dest_conn)
+            dest_conn = sqlite3.connect(dest)
+            try:
+                src_conn.backup(dest_conn)
+            finally:
+                dest_conn.close()
         finally:
-            dest_conn.close()
+            src_conn.close()
 
     @staticmethod
     def backup_problem(path: str) -> str | None:

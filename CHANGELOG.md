@@ -65,6 +65,12 @@
 
 ### Fixed
 
+- `StorageEngine.backup()` returns when it is called inside an open write transaction
+  (`Database.transaction()`). It read through the same connection, which SQLite answers with
+  `SQLITE_LOCKED` on every backup step, and `Connection.backup()` retries that without end, so the
+  call never returned. It now reads through a connection of its own, and the backup holds what was
+  committed.
+
 - Full-text search works on an index with a field named like an SQL keyword, such as `from`, `order`
   or `group`. `create_index()` accepted these names, but `search()` put them into its `SELECT`
   unquoted, so every search on such an index was a syntax error that `search()` reported as no
