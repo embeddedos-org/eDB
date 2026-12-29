@@ -85,7 +85,13 @@ def _column_value(value: Any) -> Any:
     API and the query layer (check_json_value(): no NaN or infinities, at most
     MAX_JSON_DEPTH levels deep, no dict key that is not a string), and a nested
     value JSON has no type for raises ValueError too, not json.dumps' TypeError.
+
+    A float NaN on its own raises ValueError as well: SQLite binds NaN as NULL,
+    so the row was stored with NULL in that column and the write reported
+    success. An infinity is a REAL SQLite stores and returns, so it is kept.
     """
+    if isinstance(value, float) and math.isnan(value):
+        raise ValueError("NaN is not a valid column value: SQLite would store it as NULL")
     if isinstance(value, (dict, list, tuple)):
         check_json_value(value)
         try:
