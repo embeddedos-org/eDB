@@ -42,7 +42,7 @@ _VALUE_QUOTES = "'\""
 # quantifier below is separated from its neighbour by a character class it
 # cannot overlap (``\s`` against ``\w``, or ``\s`` against a literal), so each
 # character of the input can be consumed in exactly one way.
-_FIND_HEAD = re.compile(r"find\s+(?:in\s+)?(\w+)\s+where\s+(\w+)\s*=", re.IGNORECASE)
+_FIND_HEAD = re.compile(r"find\s+(?:in\s+)?(\w+)\s+where\s+(\w+)\s*==?", re.IGNORECASE)
 _GET_KEY_HEAD = re.compile(r"get\s+key\s", re.IGNORECASE)
 _INSERT_HEAD = re.compile(r"(?:insert|add|create)\s+", re.IGNORECASE)
 
@@ -229,7 +229,7 @@ def _read_value(text: str, pos: int) -> tuple[str | None, int]:
 
 
 _DELETE_HEAD = re.compile(
-    r"(?:delete|remove)\s+(?:from\s+)?(\w+)\s+where\s+(\w+)\s*=", re.IGNORECASE
+    r"(?:delete|remove)\s+(?:from\s+)?(\w+)\s+where\s+(\w+)\s*==?", re.IGNORECASE
 )
 
 
