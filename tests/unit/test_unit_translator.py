@@ -178,6 +178,17 @@ class TestNLQueryTranslator:
         r = self.t.translate("Delete from users where name='Ada'")
         assert r.translated_query["where"] == {"name": "Ada"}
 
+    def test_delete_where_coerces_numeric_value(self):
+        r = self.t.translate("delete from users where age=25")
+        assert r.translated_query["action"] == "delete"
+        assert r.translated_query["where"] == {"age": 25}
+        assert isinstance(r.translated_query["where"]["age"], int)
+
+    def test_delete_where_coerces_boolean_value(self):
+        r = self.t.translate("delete from users where active=true")
+        assert r.translated_query["action"] == "delete"
+        assert r.translated_query["where"]["active"] is True
+
     def test_count_keeps_case_of_collection(self):
         r = self.t.translate("How many Orders")
         assert r.translated_query["collection"] == "Orders"
