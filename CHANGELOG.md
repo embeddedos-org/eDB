@@ -65,6 +65,10 @@
 
 ### Fixed
 
+- `RelationalStore.insert()` reports no inserted id (`0`) for a `WITHOUT ROWID` table. An insert
+  into one leaves SQLite's `last_insert_rowid()` unchanged, so it reported the previous insert's
+  id, often a row of another table, and `POST /sql/tables/{table}/insert` returned that id.
+
 - Full-text search works on an index with a field named like an SQL keyword, such as `from`, `order`
   or `group`. `create_index()` accepted these names, but `search()` put them into its `SELECT`
   unquoted, so every search on such an index was a syntax error that `search()` reported as no
