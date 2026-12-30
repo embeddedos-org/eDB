@@ -241,6 +241,7 @@ def _cmd_backup(args: argparse.Namespace) -> None:
 def _cmd_restore(args: argparse.Namespace) -> None:
     import os
     import shutil
+    import stat
     import tempfile
 
     from edb.core.engine import StorageEngine
@@ -287,6 +288,15 @@ def _cmd_restore(args: argparse.Namespace) -> None:
         except OSError as e:
             print(f"❌ Could not read {args.source} ({e.strerror}); nothing was restored.")
             raise SystemExit(1) from None
+        # copy2() also copies the backup's mode, and a backup is often kept
+        # read-only: the restored database could then not be written to. Keep the
+        # mode of the database being replaced; a new one gets the backup's mode,
+        # with write access for its owner.
+        if os.path.exists(args.db):
+            mode = os.stat(args.db).st_mode
+        else:
+            mode = os.stat(args.source).st_mode | stat.S_IWUSR
+        os.chmod(tmp_path, stat.S_IMODE(mode))
         problem = StorageEngine.backup_problem(tmp_path)
         if problem is not None:
             print(f"❌ {args.source} is not a usable eDB backup ({problem}); nothing was restored.")
