@@ -489,6 +489,57 @@ class TestBackupRestore:
         # Only the restored database is changed, not the backup.
         assert stat.S_IMODE(os.stat(backup).st_mode) == backup_mode
 
+    @pytest.mark.skipif(not hasattr(os, "chown"), reason="Windows has no file groups")
+    @pytest.mark.parametrize(
+        ("group_can_be_set", "expected_mode"), [(True, 0o640), (False, 0o600)]
+    )
+    def test_restore_gives_access_only_to_the_group_of_the_database(
+        self, monkeypatch, tmp_path, group_can_be_set, expected_mode
+    ):
+        # The group's access must not go to whatever group the copy was made with.
+        from edb.core.database import Database
+
+        backup = self.make_backup(tmp_path / "backup.db", 0o600)
+        target = tmp_path / "live.db"
+        Database(str(target)).close()
+        target.chmod(0o640)
+        group = target.stat().st_gid
+        calls = []
+
+        def chown(path, uid, gid):
+            calls.append((uid, gid))
+            if not group_can_be_set:
+                raise PermissionError("not a member of that group")
+
+        monkeypatch.setattr("os.chown", chown)
+        run_cli(monkeypatch, ["restore", "--source", backup, "--db", str(target)])
+        assert calls == [(-1, group)]
+        assert stat.S_IMODE(target.stat().st_mode) == expected_mode
+
+    @pytest.mark.skipif(os.name == "nt", reason="Windows has no owner, group and other modes")
+    def test_restore_checks_the_copy_before_it_takes_the_mode_of_the_database(
+        self, monkeypatch, tmp_path
+    ):
+        # A database its owner cannot read must not make a good backup unusable.
+        from edb.core.database import Database
+        from edb.core.engine import StorageEngine
+
+        backup = self.make_backup(tmp_path / "backup.db", 0o600)
+        target = tmp_path / "live.db"
+        Database(str(target)).close()
+        target.chmod(0o200)
+        checked = []
+        check = StorageEngine.backup_problem
+
+        def backup_problem(path):
+            checked.append(stat.S_IMODE(os.stat(path).st_mode))
+            return check(path)
+
+        monkeypatch.setattr(StorageEngine, "backup_problem", staticmethod(backup_problem))
+        run_cli(monkeypatch, ["restore", "--source", backup, "--db", str(target)])
+        assert checked == [0o600]
+        assert stat.S_IMODE(target.stat().st_mode) == 0o200
+
     def test_restore_of_a_read_only_backup_to_a_new_path_can_be_written(
         self, monkeypatch, tmp_path
     ):

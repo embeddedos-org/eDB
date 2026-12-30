@@ -65,10 +65,10 @@
 
 ### Fixed
 
-- `edb restore` keeps the file mode of the database it replaces. It copied the backup's mode, so
-  restoring from a read-only backup left a database that could not be written to ("attempt to write
-  a readonly database"). A database restored to a new path gets the backup's mode, with write access
-  for its owner.
+- `edb restore` keeps the file mode and group of the database it replaces. It copied the backup's
+  mode, so restoring from a read-only backup left a database that could not be written to ("attempt
+  to write a readonly database"). If the group cannot be kept, the group gets no access. A database
+  restored to a new path gets the backup's mode, with write access for its owner.
 - Full-text search works on an index with a field named like an SQL keyword, such as `from`, `order`
   or `group`. `create_index()` accepted these names, but `search()` put them into its `SELECT`
   unquoted, so every search on such an index was a syntax error that `search()` reported as no

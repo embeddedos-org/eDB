@@ -288,19 +288,27 @@ def _cmd_restore(args: argparse.Namespace) -> None:
         except OSError as e:
             print(f"❌ Could not read {args.source} ({e.strerror}); nothing was restored.")
             raise SystemExit(1) from None
+        problem = StorageEngine.backup_problem(tmp_path)
+        if problem is not None:
+            print(f"❌ {args.source} is not a usable eDB backup ({problem}); nothing was restored.")
+            raise SystemExit(1)
         # copy2() also copies the backup's mode, and a backup is often kept
         # read-only: the restored database could then not be written to. Keep the
         # mode of the database being replaced; a new one gets the backup's mode,
         # with write access for its owner.
         if os.path.exists(args.db):
-            mode = os.stat(args.db).st_mode
+            replaced = os.stat(args.db)
+            mode = replaced.st_mode
+            if hasattr(os, "chown"):
+                # The group's access is meant for the database's group. If the
+                # copy cannot be given that group, its own group gets no access.
+                try:
+                    os.chown(tmp_path, -1, replaced.st_gid)
+                except OSError:
+                    mode &= ~stat.S_IRWXG
         else:
-            mode = os.stat(args.source).st_mode | stat.S_IWUSR
+            mode = os.stat(tmp_path).st_mode | stat.S_IWUSR
         os.chmod(tmp_path, stat.S_IMODE(mode))
-        problem = StorageEngine.backup_problem(tmp_path)
-        if problem is not None:
-            print(f"❌ {args.source} is not a usable eDB backup ({problem}); nothing was restored.")
-            raise SystemExit(1)
         os.replace(tmp_path, args.db)
     finally:
         if os.path.exists(tmp_path):
