@@ -5,11 +5,12 @@ interface EBotSidebarProps {
   connected: boolean;
   loading: boolean;
   onClose: () => void;
+  onRetry?: () => void;
   onGenerateQuery: (desc: string) => Promise<string>;
   onExplainQuery: (query: string) => Promise<string>;
 }
 
-export default function EBotSidebar({ open, connected, loading, onClose, onGenerateQuery, onExplainQuery }: EBotSidebarProps) {
+export default function EBotSidebar({ open, connected, loading, onClose, onRetry, onGenerateQuery, onExplainQuery }: EBotSidebarProps) {
   const [input, setInput] = useState('');
   const [response, setResponse] = useState('');
 
@@ -37,6 +38,7 @@ export default function EBotSidebar({ open, connected, loading, onClose, onGener
             <div className="ebot-offline-icon">🔌</div>
             <div className="ebot-offline-title">eBot Offline</div>
             <div className="ebot-offline-desc">Cannot connect to eBot server at localhost:3001.</div>
+            <button className="ebot-action-btn" onClick={onRetry}>Try again</button>
           </div>
         ) : (
           <>

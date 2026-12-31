@@ -6,11 +6,13 @@ export function useEBot() {
   const [connected, setConnected] = useState(false);
   const [loading, setLoading] = useState(false);
 
-  useEffect(() => {
+  const checkStatus = useCallback(() => {
     fetch(`${API_BASE}/status`)
       .then((r) => (r.ok ? setConnected(true) : setConnected(false)))
       .catch(() => setConnected(false));
   }, []);
+
+  useEffect(checkStatus, [checkStatus]);
 
   const callEBot = useCallback(async (message: string): Promise<string> => {
     setLoading(true);
@@ -48,5 +50,5 @@ export function useEBot() {
     [callEBot],
   );
 
-  return { connected, loading, generateQuery, explainQuery };
+  return { connected, loading, checkStatus, generateQuery, explainQuery };
 }
