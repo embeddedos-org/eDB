@@ -113,6 +113,25 @@ def _where(where: dict[str, Any]) -> tuple[str, list[Any]]:
     return " AND ".join(clauses), params
 
 
+def _distinct(names: list[str]) -> list[str]:
+    """`names`, with ":1", ":2", ... added to a repeated one.
+
+    A join of two tables that both have an "id" gives "id" and "id:1", the names
+    SQLite gives such columns itself in CREATE TABLE ... AS SELECT.
+    """
+    taken = set(names)
+    seen: set[str] = set()
+    result = []
+    for name in names:
+        unique, n = name, 0
+        while unique in seen or (n and unique in taken):
+            n += 1
+            unique = f"{name}:{n}"
+        seen.add(unique)
+        result.append(unique)
+    return result
+
+
 @dataclass
 class QueryResult:
     rows: list[dict[str, Any]] = field(default_factory=list)
@@ -500,6 +519,7 @@ class RelationalStore:
     @staticmethod
     def _rows_of(cur: sqlite3.Cursor) -> QueryResult:
         rows = cur.fetchall()
-        result_rows = [dict(r) for r in rows] if rows else []
-        cols = [d[0] for d in cur.description] if cur.description else []
+        cols = _distinct([d[0] for d in cur.description]) if cur.description else []
+        # By position: dict(row) keeps one value for two columns of one name.
+        result_rows = [dict(zip(cols, r, strict=True)) for r in rows]
         return QueryResult(rows=result_rows, affected_rows=cur.rowcount, columns=cols)
