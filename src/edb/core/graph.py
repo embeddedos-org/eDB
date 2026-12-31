@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import math
 import uuid
 from typing import Any, Literal
 
@@ -180,16 +181,16 @@ class GraphStore:
             dst: The id of the node the edge ends at.
             relationship: The edge's type, such as ``"KNOWS"``.
             properties: The edge's properties; ``{}`` if None.
-            weight: The edge's weight.
+            weight: The edge's weight, a finite number.
 
         Returns:
             The edge as a dict with ``id``, ``source_id``, ``target_id``,
             ``relationship``, ``properties`` and ``weight``.
 
         Raises:
-            TypeError: ``src`` or ``dst`` is not a str.
-            ValueError: ``src`` or ``dst`` is not an existing node. Nothing is
-                written.
+            TypeError: ``src`` or ``dst`` is not a str, or ``weight`` not a number.
+            ValueError: ``src`` or ``dst`` is not an existing node, or ``weight``
+                is NaN or infinite. Nothing is written.
 
         Example::
 
@@ -201,6 +202,11 @@ class GraphStore:
         for name, value in (("src", src), ("dst", dst)):
             if not isinstance(value, str):
                 raise TypeError(f"{name} must be a str, not {type(value).__name__}")
+        # SQLite's REAL column would keep a string as text, and store NaN as NULL.
+        if isinstance(weight, bool) or not isinstance(weight, (int, float)):
+            raise TypeError(f"weight must be a number, not {type(weight).__name__}")
+        if not math.isfinite(weight):
+            raise ValueError(f"weight must be finite, not {weight}")
         eid = str(uuid.uuid4())
         props = properties or {}
         cur = self._e.execute(
