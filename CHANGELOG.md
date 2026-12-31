@@ -230,6 +230,8 @@
   SQL `count` action (`{"type": "sql", "action": "count", "table": ..., "where": ...}`, answering
   `{"count": n}` like a document count) and `RelationalStore.count(table, where=None)`. Text that is
   only filler words ("show all") is no longer read as a table name.
+- `AuditLogger.verify_chain()` and `GET /admin/audit/verify` read the log row by row instead of
+  loading every entry into memory first.
 - `KeyValueStore.get_many()` raises instead of returning when it cannot undo its own expired-key
   cleanup. Deleting an expired key can abort the whole transaction -- a trigger running
   `RAISE(ROLLBACK, ...)` does -- which destroys the savepoint, so the caller's transaction ends and

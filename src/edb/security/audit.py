@@ -12,6 +12,8 @@ import json
 import logging
 import sqlite3
 import threading
+from collections.abc import Iterable
+from contextlib import closing
 from datetime import UTC, datetime
 from typing import Any
 
@@ -338,20 +340,20 @@ class AuditLogger:
         requirement does not apply (eDB#383); every entry's hash and chain
         link are still checked.
         """
-        rows = self._engine.fetchall(f'SELECT * FROM "{AUDIT_TABLE}" ORDER BY id ASC')
-        if not rows:
-            if self._key is not None and self._enabled:
-                # A logger given a key always writes a keyed entry, so with a key
-                # configured an empty log means its entries were deleted.
-                return False, (
-                    "No keyed entry (hash_version 3) although an audit key is configured: "
-                    "the audit log was emptied"
-                )
-            return True, "Audit log is empty"
+        # Row by row: the log only grows, and each entry is checked against the one
+        # before it alone. One statement, so the whole check still sees one state
+        # of the log. Closed on an early return too, so it holds no read open.
+        with closing(
+            self._engine.execute(f'SELECT * FROM "{AUDIT_TABLE}" ORDER BY id ASC')
+        ) as rows:
+            return self._verify_rows(rows)
 
+    def _verify_rows(self, rows: Iterable[Any]) -> tuple[bool, str]:
+        count = 0
         prev_hash = "genesis"
         keyed_seen = False
         for row in rows:
+            count += 1
             version = row["hash_version"]
             if version not in (1, HASH_VERSION, KEYED_HASH_VERSION) or (
                 keyed_seen and version != KEYED_HASH_VERSION
@@ -371,12 +373,21 @@ class AuditLogger:
 
             prev_hash = row["entry_hash"]
 
+        if count == 0:
+            if self._key is not None and self._enabled:
+                # A logger given a key always writes a keyed entry, so with a key
+                # configured an empty log means its entries were deleted.
+                return False, (
+                    "No keyed entry (hash_version 3) although an audit key is configured: "
+                    "the audit log was emptied"
+                )
+            return True, "Audit log is empty"
         if self._key is not None and self._enabled and not keyed_seen:
             return False, (
                 "No keyed entry (hash_version 3) although an audit key is configured: "
                 "the keyed entries were removed or rewritten"
             )
-        return True, f"Audit chain verified: {len(rows)} entries intact"
+        return True, f"Audit chain verified: {count} entries intact"
 
     def count(self) -> int:
         """Count total audit log entries."""
