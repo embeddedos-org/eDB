@@ -9,6 +9,7 @@ import importlib.util
 import logging
 import os
 import secrets
+from typing import Any
 
 from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings
@@ -141,6 +142,16 @@ class EDBConfig(BaseSettings):
                 "EDB_EBOT_PROVIDER=openai needs the openai package: pip install edb[ebot]"
             )
         return self
+
+    @model_validator(mode="before")
+    @classmethod
+    def _ignore_other_variables(cls, values: Any) -> Any:
+        # pydantic-settings passes on every key of .env it does not know, and one
+        # of another tool's stopped eDB from starting. A key with eDB's prefix is
+        # left in, so that a misspelt setting is still refused.
+        if not isinstance(values, dict):
+            return values
+        return {k: v for k, v in values.items() if k in cls.model_fields or k.startswith("edb_")}
 
     @model_validator(mode="after")
     def _ensure_secrets(self) -> EDBConfig:
