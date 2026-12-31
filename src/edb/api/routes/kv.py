@@ -99,6 +99,7 @@ def set_value(
         event_type="query",
         action="kv_set",
         user_id=user.get("sub"),
+        username=user.get("username"),
         details={"key": key},
     )
     return cast(dict[str, Any], entry.model_dump(mode="json"))
@@ -118,6 +119,7 @@ def delete_key(
         event_type="query",
         action="kv_delete",
         user_id=user.get("sub"),
+        username=user.get("username"),
         details={"key": key},
     )
     return {"deleted": True}

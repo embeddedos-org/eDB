@@ -58,6 +58,7 @@ def update_user_role(
         event_type="admin",
         action="role_updated",
         user_id=user.get("sub"),
+        username=user.get("username"),
         details={"target_user": user_id, "new_role": request.role.value},
     )
     return {"message": f"Role updated to {request.role.value}"}
@@ -84,6 +85,7 @@ def deactivate_user(
         event_type="admin",
         action="user_deactivated",
         user_id=user.get("sub"),
+        username=user.get("username"),
         details={"target_user": user_id},
     )
     return {"message": "User deactivated"}
@@ -146,6 +148,7 @@ def reactivate_user(
         event_type="admin",
         action="user_reactivated",
         user_id=user.get("sub"),
+        username=user.get("username"),
         details={"target_user": user_id},
     )
     return {"message": "User reactivated; they must log in again"}

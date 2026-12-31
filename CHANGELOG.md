@@ -437,6 +437,8 @@
   deletes the node and its edges in one transaction, so an edge added from another connection at the
   same moment cannot be left pointing at the deleted node, and `add_edge()` raises `TypeError` for a
   source or target id that is not a `str`.
+- The audit entries of the key-value, document, graph, SQL table, admin and eBot routes record the
+  `username` beside the `user_id`. It was `null`.
 - `GraphStore.find_nodes()` and `GraphStore.get_edges()` check their own arguments, as the
   `/graph/*` routes already did, so Python callers get an error instead of a wrong answer.
   `find_nodes()` takes an `int` `limit` from 1 to 2^63 - 1 and `offset` from 0 to 2^63 - 1, and
