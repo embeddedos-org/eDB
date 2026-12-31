@@ -4,8 +4,9 @@ from __future__ import annotations
 
 from datetime import datetime
 from enum import StrEnum
+from typing import Annotated
 
-from pydantic import BaseModel, Field
+from pydantic import AfterValidator, BaseModel, Field
 
 
 class Role(StrEnum):
@@ -45,6 +46,20 @@ USERNAME_MIN_LENGTH = 3
 USERNAME_MAX_LENGTH = 50
 
 
+def _check_username(value: str) -> str:
+    if value != value.strip():
+        # Refused, not stripped: the client could not log in with what it sent.
+        raise ValueError("must not start or end with a space")
+    return value
+
+
+Username = Annotated[
+    str,
+    Field(min_length=USERNAME_MIN_LENGTH, max_length=USERNAME_MAX_LENGTH),
+    AfterValidator(_check_username),
+]
+
+
 class User(BaseModel):
     id: str
     username: str
@@ -56,7 +71,7 @@ class User(BaseModel):
 
 
 class UserCreate(BaseModel):
-    username: str = Field(..., min_length=USERNAME_MIN_LENGTH, max_length=USERNAME_MAX_LENGTH)
+    username: Username
     password: str = Field(..., min_length=8, max_length=128)
     role: Role = Role.READ_ONLY
 
@@ -65,7 +80,7 @@ class UserRegister(BaseModel):
     """Public self-registration body. Carries no role: new accounts are always
     read-only, and only an admin can raise a role (PUT /admin/users/{id}/role)."""
 
-    username: str = Field(..., min_length=USERNAME_MIN_LENGTH, max_length=USERNAME_MAX_LENGTH)
+    username: Username
     password: str = Field(..., min_length=8, max_length=128)
 
 
