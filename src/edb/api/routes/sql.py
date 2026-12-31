@@ -260,11 +260,12 @@ def create_table(
     user: Annotated[dict[str, Any], Depends(require_permission(Permission.DB_CREATE_TABLE))],
 ) -> dict[str, str]:
     """Create a new SQL table."""
-    from edb.core.models import ColumnDefinition, TableSchema
+    from edb.core.models import TableSchema
+    from edb.query.planner import column_definitions
 
     _reject_internal_table(request.name)
     try:
-        columns = [ColumnDefinition(**col) for col in request.columns]
+        columns = column_definitions(request.columns)
         schema = TableSchema(name=request.name, columns=columns)
         state.database.sql.create_table(schema)
         state.log_audit(
