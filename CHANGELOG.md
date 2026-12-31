@@ -303,6 +303,8 @@
   stored before. The shared JSON check (`edb.core.json_limits.check_json_value()`) now refuses a
   non-string `dict` key everywhere it is used, so the query layer refuses one too (`QueryParseError`);
   over HTTP every JSON key is a string, so nothing changes there.
+- Enter in the web UI's eBot field sends nothing while an answer is on its way, as the buttons
+  already did.
 - `edb restore` refuses a `--source` that is not an eDB database before it replaces anything. It
   copied any file over the database and reported success, so a wrong `--source` (a text file, an empty
   or truncated download, another program's SQLite file) destroyed the database and its `-wal` (#314).
