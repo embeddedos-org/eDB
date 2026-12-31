@@ -23,10 +23,12 @@ export default function QueryEditor({ tables }: QueryEditorProps) {
         setResults(`Error: Table "${tableName || '?'}" not found.`);
         return;
       }
-      const header = table.columns.map((c) => c.name.padEnd(15)).join(' | ');
-      const sep = table.columns.map(() => '—'.repeat(15)).join('-+-');
+      const widths = table.columns.map((c) =>
+        Math.max(15, c.name.length, ...table.rows.map((r) => (r[c.name] || '').length)));
+      const header = table.columns.map((c, i) => c.name.padEnd(widths[i])).join(' | ');
+      const sep = widths.map((w) => '—'.repeat(w)).join('-+-');
       const rows = table.rows.map((r) =>
-        table.columns.map((c) => (r[c.name] || '').padEnd(15)).join(' | ')
+        table.columns.map((c, i) => (r[c.name] || '').padEnd(widths[i])).join(' | ')
       ).join('\n');
       setResults(`${header}\n${sep}\n${rows}\n\n${table.rows.length} row(s) returned.`);
     } else {
