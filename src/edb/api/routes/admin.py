@@ -255,5 +255,5 @@ def get_stats(
         "collections": state.database.docs.list_collections(),
         "kv_count": state.database.kv.count(),
         "audit_entries": state.audit.count(),
-        "users": len(state.user_manager.list_users()),
+        "users": state.user_manager.count(),
     }
