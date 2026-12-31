@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import math
 import time
 from collections import defaultdict
 from typing import Any
@@ -51,9 +52,12 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
 
         if len(self._requests[client_ip]) >= self._max_requests:
             logger.warning("Rate limit exceeded for %s", client_ip)
+            # A place is free once the oldest request leaves the window.
+            wait = self._window - (now - self._requests[client_ip][0])
             return JSONResponse(
                 status_code=429,
                 content={"detail": "Rate limit exceeded. Try again later."},
+                headers={"Retry-After": str(max(1, math.ceil(wait)))},
             )
 
         self._requests[client_ip].append(now)
