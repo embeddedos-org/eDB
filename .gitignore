@@ -11,11 +11,16 @@ __pycache__/
 .eggs/
 build/
 *.db
+*.db-wal
+*.db-shm
+*.db-journal
 .env
 .venv/
 venv/
 htmlcov/
 .coverage
+coverage.xml
+benchmark.json
 .mypy_cache/
 .ruff_cache/
 .pytest_cache/
