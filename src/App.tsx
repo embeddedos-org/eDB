@@ -18,6 +18,13 @@ export default function App() {
     if (name?.trim()) db.createTable(name.trim());
   };
 
+  const handleDropTable = (id: string) => {
+    const table = db.tables.find((t) => t.id === id);
+    if (table && confirm(`Drop table "${table.name}" and its ${table.rows.length} row(s)?`)) {
+      db.dropTable(id);
+    }
+  };
+
   return (
     <div className="edb-app">
       <TopBar
@@ -32,7 +39,7 @@ export default function App() {
           selectedTableId={db.selectedTableId}
           onSelect={db.setSelectedTableId}
           onCreate={handleNewTable}
-          onDrop={db.dropTable}
+          onDrop={handleDropTable}
         />
         <div className="edb-main">
           <TableView
