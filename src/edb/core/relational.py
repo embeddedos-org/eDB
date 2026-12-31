@@ -36,6 +36,10 @@ _UNWRAPPED = re.compile(
     r"\s*(BEGIN|SAVEPOINT|RELEASE|COMMIT|END|ROLLBACK|VACUUM|ATTACH|DETACH|PRAGMA)\b",
     re.IGNORECASE,
 )
+# A statement that inserts, after any leading spaces and comments.
+_INSERTS = re.compile(
+    r"(?:\s|--[^\n]*+|/\*(?:[^*]|\*(?!/))*+\*/)*+(?:INSERT|REPLACE)\b", re.IGNORECASE
+)
 
 def _ident(name: str) -> str:
     """Return ``name`` unchanged if it is a plain SQL identifier, else raise."""
@@ -432,6 +436,20 @@ class RelationalStore:
         return QueryResult(rows=[], affected_rows=cur.rowcount)
 
     def execute_raw(self, sql: str, params: tuple = ()) -> QueryResult:
+        """Run one SQL statement as given and return its rows.
+
+        last_insert_id is set if the statement inserted a row, and 0 otherwise.
+        """
+        # The driver reports a cursor's lastrowid only for INSERT and REPLACE, but
+        # also for one that inserted nothing, so the row count is checked too.
+        before = self._e.conn.total_changes
+        result = self._run_raw(sql, params)
+        if _INSERTS.match(sql) and self._e.conn.total_changes > before:
+            row = self._e.fetchone("SELECT last_insert_rowid()")
+            result.last_insert_id = int(row[0]) if row is not None else 0
+        return result
+
+    def _run_raw(self, sql: str, params: tuple) -> QueryResult:
         # A RETURNING write applies each row as the statement steps, so a read
         # that fails (eDB#416) must undo the statement, not commit it beside the
         # error. The rows are read before anything is committed, as in
