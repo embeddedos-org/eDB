@@ -5,29 +5,29 @@ from __future__ import annotations
 from typing import Annotated, Any, Literal, cast
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel, Field
+from pydantic import Field
 
 from edb.api.dependencies import AppState, get_app_state, require_permission
-from edb.api.validation import FiniteJSONObject, PageLimit, PageOffset
+from edb.api.validation import FiniteJSONObject, PageLimit, PageOffset, RequestBody
 from edb.auth.models import Permission
 
 router = APIRouter()
 
 
-class AddNodeRequest(BaseModel):
+class AddNodeRequest(RequestBody):
     label: str
     properties: FiniteJSONObject | None = None
     node_id: str | None = None
 
 
-class AddEdgeRequest(BaseModel):
+class AddEdgeRequest(RequestBody):
     source_id: str
     target_id: str
     relationship: str
     properties: FiniteJSONObject | None = None
 
 
-class TraverseRequest(BaseModel):
+class TraverseRequest(RequestBody):
     start_id: str
     relationship: str | None = None
     # Strict: a JSON integer only. Without it true, 3.0 and "3" were converted

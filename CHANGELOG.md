@@ -493,6 +493,9 @@
   run under the same check, so a trigger created that way that reaches an internal table (deleting
   audit entries, copying password hashes) makes the write fail with 403, audited as
   `sql_table_refused`, instead of running.
+- The key-value, document, graph and SQL routes refuse a request body with an unknown field (422).
+  It was ignored, so `{"value": 1, "tll": 60}` stored a key that never expired and `{"fliter": ...}`
+  returned every document.
 - `DocumentStore.insert_many()` writes every document or none (#360). Each document was inserted
   and committed on its own, so one that could not be stored (a `set` or `bytes` value) left the
   documents before it written, and inside `Database.transaction()` a caller that caught the error
