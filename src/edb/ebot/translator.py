@@ -62,6 +62,8 @@ _INSERT_KEYWORDS = ("into", "to", "in")
 # this way; the query format (Chapter 8 of the book) still reaches it.
 _FILLER_WORDS = frozenset({"me", "the", "all", "every", "my", "from", "of"})
 _SELECT_VERB = re.compile(r"(?:show|list|get|display|find)\s+", re.IGNORECASE)
+_METADATA_VERB = re.compile(r"(?:show|list|get|display)\s+", re.IGNORECASE)
+_METADATA_NAMES = ("tables", "collections", "keys")
 _COUNT_VERB = re.compile(r"(?:count|how\s+many)\s+", re.IGNORECASE)
 
 
@@ -83,6 +85,23 @@ def _name_after_fillers(text: str, pos: int) -> str | None:
         if gap is None:
             return None
         pos = gap.end()
+
+
+def _metadata_result(text: str, name: str) -> TranslationResult:
+    """The query that lists the *name* ("tables", "collections" or "keys")."""
+    query: dict[str, Any]
+    if name == "tables":
+        query = {"type": "sql", "action": "raw", "raw_sql": LIST_TABLES_SQL}
+        explanation = "List all tables"
+    elif name == "collections":
+        query = {"type": "document", "action": "list_collections", "collection": ""}
+        explanation = "List all document collections"
+    else:
+        query = {"type": "kv", "action": "list"}
+        explanation = "List all keys"
+    return TranslationResult(
+        original_text=text, translated_query=query, confidence=0.9, explanation=explanation
+    )
 
 
 def _insert_table(text: str, pos: int) -> str | None:
@@ -384,40 +403,13 @@ class NLQueryTranslator:
         taken from the original text: collection names, KV keys and stored
         values are case-sensitive, so lowercasing them changed the query.
         """
-        text_lower = text.lower().strip()
-
-        # "list tables/collections/keys" → metadata queries (must be checked before generic pattern)
-        if "list tables" in text_lower or "show tables" in text_lower:
-            return TranslationResult(
-                original_text=text,
-                translated_query={
-                    "type": "sql",
-                    "action": "raw",
-                    "raw_sql": LIST_TABLES_SQL,
-                },
-                confidence=0.9,
-                explanation="List all tables",
-            )
-
-        if "list collections" in text_lower:
-            return TranslationResult(
-                original_text=text,
-                translated_query={
-                    "type": "document",
-                    "action": "list_collections",
-                    "collection": "",
-                },
-                confidence=0.9,
-                explanation="List all document collections",
-            )
-
-        if "list keys" in text_lower:
-            return TranslationResult(
-                original_text=text,
-                translated_query={"type": "kv", "action": "list"},
-                confidence=0.9,
-                explanation="List all keys",
-            )
+        # "list tables/collections/keys" → metadata queries. Checked before the
+        # generic SELECT rule, which would look for a table called "tables",
+        # and only as the command itself: the words can also be part of a value.
+        verb = _METADATA_VERB.match(text)
+        name = _name_after_fillers(text, verb.end()) if verb else None
+        if name is not None and name.lower() in _METADATA_NAMES:
+            return _metadata_result(text, name.lower())
 
         # "find <collection> where <key>=<value>" → DOCUMENT FIND
         # (checked before the generic SELECT arm below, which would
@@ -576,8 +568,11 @@ class NLQueryTranslator:
                     explanation=f"DELETE from '{table}' where {key}={value}",
                 )
 
-        # "list tables/collections/keys" → metadata queries
-        # (already handled at the top of the method; this is unreachable)
+        # No rule reads the text from its start: "please list tables".
+        text_lower = text.lower()
+        for name in _METADATA_NAMES:
+            if f"list {name}" in text_lower or (name == "tables" and "show tables" in text_lower):
+                return _metadata_result(text, name)
 
         return TranslationResult(
             original_text=text,
