@@ -126,7 +126,9 @@ Delete rows.
 **Body:** `{"where": {"name": "Alice"}}`
 
 ### `POST /sql/execute`
-Execute raw SQL (requires `db:write` permission).
+Execute one raw SQL statement. Requires `db:raw_sql`, which only admins have.
+
+Refused with 403: reading or writing an internal table (a name starting with `_` or `sqlite_`), creating a view or trigger, `ATTACH`, `DETACH`, `VACUUM`, and setting a pragma. Refused with 400: transaction control such as `BEGIN`, and more than one statement.
 
 **Body:** `{"sql": "SELECT COUNT(*) FROM users", "params": []}`
 
