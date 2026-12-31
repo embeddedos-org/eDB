@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import getpass
+import sys
 
 
 def main() -> None:
@@ -81,11 +82,14 @@ def main() -> None:
         if args.admin_command == "create":
             _cmd_admin_create(args)
         else:
-            admin_p.print_help()
+            admin_p.print_help(sys.stderr)
+            raise SystemExit(2)
     elif args.command == "version":
         _cmd_version()
     else:
-        parser.print_help()
+        # As argparse exits for a command it does not know.
+        parser.print_help(sys.stderr)
+        raise SystemExit(2)
 
 
 def _cmd_serve(args: argparse.Namespace) -> None:

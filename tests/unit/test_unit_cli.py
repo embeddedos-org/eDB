@@ -28,14 +28,16 @@ class TestVersionAndHelp:
         assert f"eDB v{__version__}" in out
 
     def test_no_command_prints_help(self, monkeypatch, capsys):
-        run_cli(monkeypatch, [])
-        out = capsys.readouterr().out
-        assert "usage: edb" in out
+        with pytest.raises(SystemExit) as exc:
+            run_cli(monkeypatch, [])
+        assert exc.value.code == 2
+        assert "usage: edb" in capsys.readouterr().err
 
     def test_admin_without_subcommand_prints_help(self, monkeypatch, capsys):
-        run_cli(monkeypatch, ["admin"])
-        out = capsys.readouterr().out
-        assert "create" in out
+        with pytest.raises(SystemExit) as exc:
+            run_cli(monkeypatch, ["admin"])
+        assert exc.value.code == 2
+        assert "create" in capsys.readouterr().err
 
     def test_backup_requires_dest(self, monkeypatch):
         with pytest.raises(SystemExit) as exc:
