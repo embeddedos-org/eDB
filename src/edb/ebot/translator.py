@@ -44,6 +44,12 @@ _VALUE_QUOTES = "'\""
 # character of the input can be consumed in exactly one way.
 _FIND_HEAD = re.compile(r"find\s+(?:in\s+)?(\w+)\s+where\s+(\w+)\s*=", re.IGNORECASE)
 _GET_KEY_HEAD = re.compile(r"get\s+key\s", re.IGNORECASE)
+_KEY_HEADS = (
+    (re.compile(r"(?:delete|remove)\s+key\s", re.IGNORECASE), "delete"),
+    (re.compile(r"(?:does\s+key|exists\s+key)\s", re.IGNORECASE), "exists"),
+)
+# The end of "does key a exist?".
+_KEY_TAIL = re.compile(r"(?<=\s)exists?\??$", re.IGNORECASE)
 _INSERT_HEAD = re.compile(r"(?:insert|add|create)\s+", re.IGNORECASE)
 
 # The insert separator, `\s+(?:into|to|in)\s+(\w+)`, is spelled out in
@@ -463,6 +469,18 @@ class NLQueryTranslator:
                     },
                     confidence=0.5,
                     explanation=f"GET key '{key}'",
+                )
+
+        # "delete key <key>", "does key <key> exist" → KV DELETE, KV EXISTS
+        for head, action in _KEY_HEADS:
+            match = head.match(text)
+            key = _extract_value(_KEY_TAIL.sub("", text[match.end() :])) if match else None
+            if key is not None:
+                return TranslationResult(
+                    original_text=text,
+                    translated_query={"type": "kv", "action": action, "key": key},
+                    confidence=0.5,
+                    explanation=f"{action.upper()} key '{key}'",
                 )
 
         # "show all/list <table>" → SELECT
