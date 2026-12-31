@@ -436,6 +436,8 @@
 - `GraphStore.add_node()` for an existing `node_id` updates the node in place. It used
   `INSERT OR REPLACE`, which gave the node a new rowid and moved it to the end of `find_nodes()`, so a
   client paging through it could skip one node and see another twice.
+- `KeyValueStore.set()` and `set_many()` raise `TypeError` for a key that is not a string. A `None`
+  key added a new row on every call that nothing could read or delete, and `5` was stored as `"5"`.
 - `GET /graph/nodes?label=` no longer scans every node: `_graph_nodes` gains an index on `label`,
   named `idx_graph_nodes_label`. The index is created on the next open of an existing database and
   changes no results.

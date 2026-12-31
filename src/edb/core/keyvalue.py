@@ -63,6 +63,17 @@ def _prefix_upper_bound(prefix: str) -> str | None:
     return None
 
 
+
+def _check_key(key: object) -> None:
+    """Raise TypeError unless `key` is a str.
+
+    SQLite allows NULL in a TEXT PRIMARY KEY and never finds two NULLs equal, so
+    a None key added a row on every write that no read or delete could reach.
+    """
+    if not isinstance(key, str):
+        raise TypeError(f"key must be a str, not {type(key).__name__}")
+
+
 @dataclass
 class KVEntry:
     key: str
@@ -130,6 +141,7 @@ class KeyValueStore:
         return expires_at is not None and time.time() > expires_at
 
     def set(self, key: str, value: Any, ttl: float | None = None) -> KVEntry:
+        _check_key(key)
         expires_at = time.time() + ttl if ttl is not None else None
         self._e.execute(
             "INSERT OR REPLACE INTO _kv (key, value, expires_at) VALUES (?, ?, ?)",
@@ -327,6 +339,8 @@ class KeyValueStore:
     def set_many(self, mapping: dict[str, Any], ttl: float | None = None) -> list[KVEntry]:
         if not mapping:
             return []
+        for key in mapping:
+            _check_key(key)
 
         expires_at = time.time() + ttl if ttl is not None else None
         batch = [(k, self._encode(v), expires_at) for k, v in mapping.items()]
