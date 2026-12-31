@@ -28,15 +28,17 @@ pytest
 
 ### Code Style
 
-- We use **ruff** for linting and formatting
+- We use **ruff** for linting
 - We use **mypy** for type checking
 - Run both before submitting:
 
 ```bash
-ruff check src/ tests/
-ruff format src/ tests/
+ruff check .
 mypy src/edb/
 ```
+
+Do not run `ruff format` on whole files: many are not in its format, and the
+changes it makes to them would hide yours. Follow the style already in the file.
 
 ### Testing
 
