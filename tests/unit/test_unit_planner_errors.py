@@ -71,10 +71,8 @@ def test_an_interrupt_is_raised(run, monkeypatch):
         run({"type": "sql", "action": "select", "table": "t"})
 
 
-def test_an_outage_is_still_reported_in_the_result(run, monkeypatch):
-    # A locked database is not the query's fault, but SQLite raises it as the
-    # same sqlite3.Error; the planner cannot tell them apart without matching
-    # messages, so it stays a result, as before.
+def test_an_error_without_a_result_code_is_reported_in_the_result(run, monkeypatch):
+    # An outage is told apart by SQLite's result code, never by its message.
     def select(self, *args, **kwargs):
         raise sqlite3.OperationalError("database is locked")
 
