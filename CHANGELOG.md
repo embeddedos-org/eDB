@@ -261,6 +261,8 @@
   and `create_user()` raises the same `ValueError` either way, with the constraint error as its cause.
   This holds for `create_user()` called outside `Database.transaction()`, as the route calls it: inside
   one, the second writer gets `sqlite3.OperationalError: database is locked` instead.
+- `StorageEngine.table_exists()` ignores case, as SQLite does. It answered `False` for `Users` when
+  the table was created as `users`.
 - `POST /auth/password` signs out every session of the user: access and refresh tokens issued before
   the change are rejected, including the one used to make it, and the response says to log in again.
   Before, tokens issued with the old password stayed valid until they expired, because the marker
