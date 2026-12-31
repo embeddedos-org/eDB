@@ -125,6 +125,12 @@ class DocumentStore:
 
     def insert(self, collection: str, data: dict[str, Any],
                doc_id: str | None = None) -> Document:
+        # SQLite would convert either to text, so the returned Document would
+        # not equal the stored one.
+        if not isinstance(collection, str):
+            raise TypeError(f"collection must be a str, not {type(collection).__name__}")
+        if doc_id is not None and not isinstance(doc_id, str):
+            raise TypeError(f"doc_id must be a str or None, not {type(doc_id).__name__}")
         did = doc_id or str(uuid.uuid4())
         now = _time.time()
         # Auto-create collection

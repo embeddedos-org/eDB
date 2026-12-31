@@ -243,6 +243,8 @@
   0 (`AuditLogger(..., enabled=False)`), and the API logs a warning at startup; the entries already
   stored can still be read and verified. Auditing stays on by default. `edb serve` reloads with
   `--reload` or with `EDB_API_RELOAD=true`. `EDB_CREATE_ADMIN` still has no effect (#383).
+- `DocumentStore.insert()` raises `TypeError` for a `doc_id` or collection that is not a string.
+  SQLite stored `7` as `"7"`, so the returned document's id differed from the stored one.
 - `DocumentStore.update()` reads and writes the document in one transaction, so two updates of the
   same document at the same time no longer lose one of them. Both merges reported success, but the
   second write was based on the version before the first, so `PUT /docs/{collection}/{doc_id}` with
