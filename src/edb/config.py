@@ -19,6 +19,9 @@ logger = logging.getLogger("edb.config")
 # The values EDB_EBOT_PROVIDER accepts (eDB#382).
 EBOT_PROVIDERS = ("rule_based", "openai")
 
+# RFC 7518 (3.2): an HMAC key must be at least as long as the hash, 256 bits here.
+_HS256_KEY_BYTES = 32
+
 
 def _openai_installed() -> bool:
     """Return whether the ``openai`` package (the ``ebot`` extra) can be imported."""
@@ -146,6 +149,14 @@ class EDBConfig(BaseSettings):
     def _ensure_secrets(self) -> EDBConfig:
         if not self.jwt_secret:
             self.jwt_secret = _generate_random_secret("EDB_JWT_SECRET")
+        elif len(self.jwt_secret.encode("utf-8")) < _HS256_KEY_BYTES and self.jwt_secret != "unused":
+            # Not refused, so an existing deployment keeps starting. "unused" is
+            # what `edb serve` passes to look up its address.
+            logger.warning(
+                "EDB_JWT_SECRET is shorter than %d bytes, the least RFC 7518 allows for HS256: "
+                "a short secret can be guessed from one token. Set a long random value.",
+                _HS256_KEY_BYTES,
+            )
         if not self.encryption_key:
             self.encryption_key = _generate_random_secret("EDB_ENCRYPTION_KEY")
         return self
