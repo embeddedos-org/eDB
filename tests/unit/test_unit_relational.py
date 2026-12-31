@@ -94,7 +94,10 @@ class TestCreateTable:
         users.create_table(
             TableSchema(
                 name="users",
-                columns=[ColumnDefinition("id", ColumnType.INTEGER, primary_key=True)],
+                columns=[
+                    ColumnDefinition(name, ColumnType.TEXT)
+                    for name in ("id", "name", "email", "age")
+                ],
             )
         )
         assert "users" in users.list_tables()
