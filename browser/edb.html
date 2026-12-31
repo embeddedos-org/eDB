@@ -27,7 +27,7 @@
 </style></head><body>
 <div class="app">
 <div class="top"><span style="font-size:17px;font-weight:700;color:var(--ac)">&#128452; eDB</span>
-<div style="display:flex;gap:4px"><button class="btn" id="thm">&#127769;</button><button class="btn" id="ebt">&#9889; eBot</button><a href="index.html" class="btn">&#8592; Back</a></div></div>
+<div style="display:flex;gap:4px"><button class="btn" id="thm">&#127769;</button><button class="btn" id="ebt">&#9889; eBot</button></div></div>
 <div class="main"><div class="pn"><div class="ph"><button class="bp" id="aB">+ New Table</button><input class="sr" id="sr" placeholder="Search..."></div><div class="il" id="il"></div></div>
 <div class="det" id="det"><div class="de">&#128452;<br>Select or create a table</div></div></div>
 <div class="ov" id="oV"></div>
@@ -63,7 +63,7 @@ rp.innerHTML='<div style="padding:12px;color:var(--tx3)">\u23f3 Thinking...</div
 try{var r=await fetch('http://localhost:3001/api/ebot/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message:a+'\n'+ctx,context:'eDB'}),signal:AbortSignal.timeout(15000)});
 var d=await r.json(),t=d.reply||d.message||d.response||JSON.stringify(d);
 rp.innerHTML='<div style="padding:10px;background:var(--acL);border:1px solid var(--bd);border-radius:6px;font-size:11px;line-height:1.6;white-space:pre-wrap">'+t.replace(/</g,'&lt;')+'</div>';
-}catch(e){rp.innerHTML='<div style="padding:10px;background:#fef2f2;border:1px solid #fecaca;border-radius:6px;font-size:11px;color:#991b1b">eBot offline. Start: npm run dev:server</div>';}}
+}catch(e){rp.innerHTML='<div style="padding:10px;background:#fef2f2;border:1px solid #fecaca;border-radius:6px;font-size:11px;color:#991b1b">eBot offline. It needs a chat service at localhost:3001, which this repository does not include.</div>';}}
 document.querySelectorAll('.esb').forEach(function(b){b.onclick=function(){eA(b.dataset.a);};});
 var t=localStorage.getItem('eo-theme')||'light';document.documentElement.setAttribute('data-theme',t);$('thm').textContent=t==='dark'?'\u2600\ufe0f':'\ud83c\udf19';
 $('thm').onclick=function(){var c=document.documentElement.getAttribute('data-theme'),n=c==='dark'?'light':'dark';document.documentElement.setAttribute('data-theme',n);localStorage.setItem('eo-theme',n);$('thm').textContent=n==='dark'?'\u2600\ufe0f':'\ud83c\udf19';};
