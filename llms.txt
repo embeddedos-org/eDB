@@ -1,13 +1,15 @@
 # eDB
 
 > llms.txt for the eDB repository (embeddedos-org/eDB).
-> Status: the EmbeddedOS embedded database — a small
-> SQL/document store for constrained devices, with a service
-> API (FastAPI) and a natural-language query translator.
+> Status: alpha. A Python database library on SQLite, with
+> relational, document, key-value, graph and full-text stores,
+> an HTTP API (FastAPI), a CLI and a natural-language query
+> translator.
 
-eDB is the data layer of the EmbeddedOS ecosystem: an embedded
-database engine sized for MCU-class targets, exposed to apps
-through its API and CLI.
+eDB is the data service of the EmbeddedOS ecosystem for gateway
+and server hosts. "Embedded" means that it runs inside your
+Python process. It needs Python 3.11 or later and does not run on
+microcontrollers.
 
 
 ## Docs
