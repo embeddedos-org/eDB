@@ -958,7 +958,7 @@ Each role is a set of permissions (`edb.auth.models.ROLE_PERMISSIONS`), and ever
 | `db:write` | insert and update | Yes | Yes | No |
 | `db:delete` | delete rows, documents, keys, and graph nodes and edges | Yes | Yes | No |
 | `db:create_table` | create SQL tables | Yes | Yes | No |
-| `db:drop_table` | a `drop_table` query through eBot (there is no drop route) | Yes | No | No |
+| `db:drop_table` | `DELETE /sql/tables/{table_name}`, or a `drop_table` query through eBot | Yes | No | No |
 | `db:raw_sql` | `POST /sql/execute`, including `DROP TABLE` | Yes | No | No |
 | `ebot:query` | `POST /ebot/query` | Yes | Yes | Yes |
 | `admin:users`, `admin:roles` | manage users and roles | Yes | No | No |

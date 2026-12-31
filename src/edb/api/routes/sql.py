@@ -314,6 +314,37 @@ def get_table_data(
         raise _table_route_error(state, user, guard, table_name, e) from e
 
 
+@router.delete("/tables/{table_name}")
+def drop_table(
+    table_name: str,
+    state: Annotated[AppState, Depends(get_app_state)],
+    user: Annotated[dict[str, Any], Depends(require_permission(Permission.DB_DROP_TABLE))],
+) -> dict[str, str]:
+    """Drop a table and every row in it (admin only)."""
+    _reject_internal_table(table_name)
+    _reject_view(state, table_name)
+    # SQLite table names ignore case. The name must be one that is listed, so what
+    # is dropped below is a table that exists, spelled as a plain identifier.
+    if table_name.lower() not in {t.lower() for t in state.database.sql.list_tables()}:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Table not found")
+    guard = _RawSQLGuard()
+    try:
+        with _guarded(state, guard):
+            state.database.sql.drop_table(table_name)
+    except StoredTextError:
+        raise  # Damage to the database, not the request: a 500 (eDB#406).
+    except Exception as e:
+        raise _table_route_error(state, user, guard, table_name, e) from e
+    state.log_audit(
+        event_type="schema",
+        action="table_dropped",
+        user_id=user.get("sub"),
+        username=user.get("username"),
+        details={"table": table_name},
+    )
+    return {"message": f"Table '{table_name}' dropped"}
+
+
 @router.post("/tables/{table_name}/select")
 def select_from_table(
     table_name: str,
