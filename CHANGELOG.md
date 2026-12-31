@@ -37,6 +37,8 @@
   are covered only by a newer one. Record a checkpoint only from a verification that passed (a failed
   one returns `checkpoint: null`), and keep it where the database's writers cannot reach it, such as
   another host; a later check that fails against it should be treated as an incident.
+- `DELETE /docs/{collection}` deletes a collection and its documents, for admins. Through the API a
+  collection could be emptied one document at a time, but never removed.
 - `GET /graph/nodes` and `GraphStore.find_nodes()` take an `offset`, so nodes past the 1000-node
   `limit` can be read. Nodes are returned in the order they were added.
 - `EDB_AUDIT_KEY` (`audit_key`): with it set, new audit entries are hashed with HMAC-SHA256 and the

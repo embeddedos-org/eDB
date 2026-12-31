@@ -64,6 +64,27 @@ def insert_document(
     return cast(dict[str, Any], doc.model_dump(mode="json"))
 
 
+@router.delete("/{collection}")
+def drop_collection(
+    collection: str,
+    state: Annotated[AppState, Depends(get_app_state)],
+    # As for dropping a table: it deletes every document at once.
+    user: Annotated[dict[str, Any], Depends(require_permission(Permission.DB_DROP_TABLE))],
+) -> dict[str, bool]:
+    """Delete a collection and every document in it (admin only)."""
+    if collection not in state.database.docs.list_collections():
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Collection not found")
+    state.database.docs.drop_collection(collection)
+    state.log_audit(
+        event_type="schema",
+        action="collection_dropped",
+        user_id=user.get("sub"),
+        username=user.get("username"),
+        details={"collection": collection},
+    )
+    return {"deleted": True}
+
+
 @router.post("/{collection}/find")
 def find_documents(
     collection: str,
