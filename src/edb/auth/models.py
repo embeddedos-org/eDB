@@ -89,6 +89,11 @@ class LoginRequest(BaseModel):
     password: str
 
 
+class RefreshRequest(BaseModel):
+    # A body without one is answered like an invalid token, with 401.
+    refresh_token: str = Field(default="", description="From POST /auth/login or a refresh")
+
+
 class PasswordChangeRequest(BaseModel):
     current_password: str
     new_password: str = Field(..., min_length=8, max_length=128)
