@@ -18,7 +18,7 @@ export default function TopBar({ onNewTable, ebotOpen, onToggleEBot, connected }
           <span className="topbar-status-dot" />
           <span>eBot {connected ? 'Online' : 'Offline'}</span>
         </div>
-        <button className={`topbar-ebot-btn ${ebotOpen ? 'active' : ''}`} onClick={onToggleEBot}>
+        <button className={`topbar-ebot-btn ${ebotOpen ? 'active' : ''}`} onClick={onToggleEBot} aria-expanded={ebotOpen}>
           🤖 eBot
         </button>
       </div>
