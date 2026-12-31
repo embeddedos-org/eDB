@@ -32,6 +32,10 @@ _ACTION_PERMISSIONS: dict[str, Permission] = {
 }
 
 
+# The longest query eBot takes. POST /ebot/query refuses a longer one.
+MAX_QUERY_LENGTH = 2000
+
+
 class PromptSanitizer:
     """Sanitizes and validates ebot natural language queries and their translations."""
 
@@ -52,7 +56,7 @@ class PromptSanitizer:
         if self._validator.check_sql_injection(text):
             warnings.append("Potential SQL injection in natural language query")
 
-        sanitized = self._validator.sanitize_string(text, max_length=2000)
+        sanitized = self._validator.sanitize_string(text, max_length=MAX_QUERY_LENGTH)
         return sanitized, warnings
 
     def validate_translation(

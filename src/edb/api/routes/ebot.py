@@ -8,7 +8,7 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from edb.api.dependencies import (
     AppState,
@@ -16,7 +16,7 @@ from edb.api.dependencies import (
     require_permission,
 )
 from edb.auth.models import Permission
-from edb.ebot.sanitizer import PromptSanitizer
+from edb.ebot.sanitizer import MAX_QUERY_LENGTH, PromptSanitizer
 from edb.ebot.translator import NLQueryTranslator
 from edb.query.parser import QueryParseError, QueryParser
 from edb.query.planner import QueryPlanner
@@ -26,7 +26,8 @@ logger = logging.getLogger("edb.api")
 
 
 class EbotQueryRequest(BaseModel):
-    text: str
+    # Refused, not cut: a cut value names other rows than the user did.
+    text: str = Field(max_length=MAX_QUERY_LENGTH)
     execute: bool = True
 
 
