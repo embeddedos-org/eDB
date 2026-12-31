@@ -483,6 +483,8 @@
 - `edb shell` prints the column header and `(0 rows)` for a query that matches no rows, and
   `OK (affected: 0)` for statements such as `CREATE TABLE`. Both printed `OK (affected: -1)`, sqlite3's
   rowcount for statements it does not count.
+- `RelationalStore.list_tables()`, `DocumentStore.list_collections()` and
+  `FullTextSearch.list_indexes()` return names in name order. They had no `ORDER BY`.
 - eBot's rule-based translator (`POST /ebot/query`) no longer lowercases names, keys and values.
   It matched its patterns against the lowercased text, so `find users where name=Ada` searched for
   `ada` and found nothing, and `get key Session-Token` looked up `session-token`. Keywords still

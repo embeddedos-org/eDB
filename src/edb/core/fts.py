@@ -174,7 +174,7 @@ class FullTextSearch:
         return row is not None
 
     def list_indexes(self) -> list[str]:
-        rows = self._e.execute("SELECT index_name FROM _fts_meta").fetchall()
+        rows = self._e.execute("SELECT index_name FROM _fts_meta ORDER BY index_name").fetchall()
         return [r["index_name"] for r in rows]
 
     def index_document(self, index: str, doc_id: str, data: dict[str, Any]) -> None:
