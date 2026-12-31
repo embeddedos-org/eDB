@@ -142,7 +142,7 @@ docker compose up --build    # serves the API on port 8000, data in the edb_data
 
 ## Web UI
 
-Requires Node.js.
+Requires Node.js 18, 20, or 22 and later; CI uses 22.
 
 The UI is a prototype and does not call the eDB HTTP API yet:
 
