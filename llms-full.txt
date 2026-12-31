@@ -207,10 +207,10 @@ The lowest-level component. Manages the SQLite connection with WAL mode, thread 
 SQL CRUD operations (CREATE TABLE, INSERT, SELECT, UPDATE, DELETE) with parameterized queries to prevent injection.
 
 ### Document Store (`edb.core.document`)
-MongoDB-like JSON document storage. Collections are SQLite tables with `id`, `data` (JSON), `created_at`, `updated_at`. Supports JSON path queries via SQLite's JSON1 extension.
+JSON documents in named collections. All collections share one table, `_documents` (`doc_id`, `collection`, `data` as JSON text, `created_at`), and `_doc_collections` holds their names. `find()` matches top-level fields by equality, or with a Python `filter_fn`. SQLite does not search the JSON: a filtered `find()` reads the collection's documents in order until its page is full, and a filtered `count()` reads all of them.
 
 ### Key-Value Store (`edb.core.keyvalue`)
-Simple key-value operations with optional TTL expiration. Values are JSON-serialized. Expired entries are automatically purged.
+Simple key-value operations with optional TTL expiration. Values are JSON-serialized. Reads skip an expired entry. It is deleted when its key is next read, and otherwise stays in the table until `prune_expired()` is called.
 
 ### Unified Database (`edb.core.database`)
 Single entry point combining all three stores. Provides transaction support via context manager (`with db.transaction()`).
