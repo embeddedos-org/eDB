@@ -67,8 +67,13 @@ def find_nodes(
     # larger graph.
     offset: PageOffset = 0,
 ) -> dict[str, Any]:
-    nodes = state.database.graph.find_nodes(label, limit, offset)
-    return cast(dict[str, Any], {"nodes": nodes, "count": len(nodes)})
+    # One node more than the page, to tell whether the page is the last one.
+    found = state.database.graph.find_nodes(label, limit + 1, offset)
+    nodes = found[:limit]
+    return cast(
+        dict[str, Any],
+        {"nodes": nodes, "count": len(nodes), "truncated": len(found) > limit},
+    )
 
 
 @router.delete("/nodes/{node_id}")

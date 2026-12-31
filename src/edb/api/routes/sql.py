@@ -305,9 +305,17 @@ def get_table_data(
     guard = _RawSQLGuard()
     try:
         with _guarded(state, guard):
-            result = state.database.sql.select(table_name, limit=limit, offset=offset)
+            # One row more than the page, to tell whether the page is the last one.
+            result = state.database.sql.select(table_name, limit=limit + 1, offset=offset)
+        truncated = len(result.rows) > limit
+        result.rows = result.rows[:limit]
         # select() always returns QueryResult; no hasattr fallback needed.
-        return {"columns": result.columns, "rows": result.rows, "row_count": len(result.rows)}
+        return {
+            "columns": result.columns,
+            "rows": result.rows,
+            "row_count": len(result.rows),
+            "truncated": truncated,
+        }
     except StoredTextError:
         raise  # Damage to the database, not the request: a 500 (eDB#406).
     except Exception as e:
