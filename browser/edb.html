@@ -61,6 +61,7 @@ $('ebt').onclick=function(){$('eS').classList.contains('open')?cS():oS();};$('sC
 async function eA(a){var rp=$('eR'),it=curId?items.find(function(x){return x.id===curId;}):null,ctx=it?JSON.stringify(it):'';
 rp.innerHTML='<div style="padding:12px;color:var(--tx3)">\u23f3 Thinking...</div>';
 try{var r=await fetch('http://localhost:3001/api/ebot/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message:a+'\n'+ctx,context:'eDB'}),signal:AbortSignal.timeout(15000)});
+if(!r.ok){rp.innerHTML='<div style="padding:10px;background:#fef2f2;border:1px solid #fecaca;border-radius:6px;font-size:11px;color:#991b1b">eBot answered with an error ('+r.status+').</div>';return;}
 var d=await r.json(),t=d.reply||d.message||d.response||JSON.stringify(d);
 rp.innerHTML='<div style="padding:10px;background:var(--acL);border:1px solid var(--bd);border-radius:6px;font-size:11px;line-height:1.6;white-space:pre-wrap">'+t.replace(/</g,'&lt;')+'</div>';
 }catch(e){rp.innerHTML='<div style="padding:10px;background:#fef2f2;border:1px solid #fecaca;border-radius:6px;font-size:11px;color:#991b1b">eBot offline. Start: npm run dev:server</div>';}}

@@ -293,6 +293,8 @@
   was added carries a `jti`, so only tokens from before then are affected. The same check also
   rejects a token whose `jti` or `sub` is not a non-empty string, or whose `iat` is not a plain
   integer, rather than passing the claim to the blacklist query.
+- `browser/edb.html` shows an error from the eBot service as an error, with its status. It printed
+  the error's JSON as the answer.
 - A JSON object or array in a SQL insert or update is stored as JSON text. `POST /sql/tables/{table}/insert`
   and `PUT /sql/tables/{table}/update` answered 400 with the driver's "Error binding parameter" for
   one, so a `JSON` column only took a value already serialized as a string (#318).
