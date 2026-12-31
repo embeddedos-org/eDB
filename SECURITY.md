@@ -30,21 +30,21 @@ If you discover a security vulnerability in eDB, please report it responsibly.
 ## Security Best Practices for eDB Users
 
 ### Authentication
-- Always change default credentials before deploying
-- Use strong JWT secrets (minimum 256-bit)
-- Rotate API keys regularly
-- Enable refresh token rotation
+- There is no default account: create the first admin with `edb admin create` or `EDB_CREATE_ADMIN`, and choose its password yourself
+- Set `EDB_JWT_SECRET` to a random value of at least 256 bits (32 bytes)
+- Changing `EDB_JWT_SECRET` signs every user out; do it if the secret may have leaked
+- Refresh tokens are single-use, and changing a password ends every session of that user; neither needs to be enabled
 
 ### Encryption
 - Always enable TLS for production deployments
-- Use AES-256 encryption for sensitive data at rest
+- eDB does not encrypt the database file or what the stores write. Encrypt sensitive fields in your application with `EncryptionManager` (AES-256-GCM), or use an encrypted disk
 - Store encryption keys separately from the database
 - Use environment variables or a secrets manager for keys
 
 ### Network
 - Bind the API server to `127.0.0.1` unless external access is required
 - Use a reverse proxy (nginx, Caddy) for TLS termination in production
-- Enable rate limiting on all API endpoints
+- Leave rate limiting on (`EDB_RATE_LIMIT_ENABLED`, on by default). It counts requests in each worker process and by connection address, so behind a proxy limit requests there too
 
 ### Access Control
 - Follow the principle of least privilege for RBAC roles
@@ -60,7 +60,7 @@ If you discover a security vulnerability in eDB, please report it responsibly.
 
 - **JWT Authentication** with access and refresh tokens
 - **Role-Based Access Control (RBAC)** with granular permissions
-- **AES-256 Encryption** at rest for sensitive fields
+- **AES-256-GCM field encryption** as a helper (`EncryptionManager`) for the fields your application chooses; nothing is encrypted automatically
 - **Parameterized Queries** to prevent SQL injection
 - **Input Sanitization** for all API endpoints
 - **Audit Logs** with hash chain verification — the chain detects modification of a stored entry, not a chain recomputed by a writer with database access (set `EDB_AUDIT_KEY` for keyed hashes)
