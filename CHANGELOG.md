@@ -541,6 +541,8 @@
   `GET /kv/keys` lists keys, so an entry under the key `keys` could be written and deleted but not
   read back (#316). The key is reserved for writes over HTTP; `DELETE /kv/keys` still removes an
   entry stored before, and `keys/...` keys are unaffected. The store and eBot queries are unchanged.
+- `edb.core.models.QueryResult` is removed. Nothing used it, and its fields differed from the
+  `edb.core.relational.QueryResult` that the store returns.
 - `GET /admin/audit/verify` answers a bad `last_id` or `head` with the standard 422 body, a list of
   errors with `loc`, `type` and `msg`, like every other 422 from the API (#350). Its two own checks
   (both or neither of `last_id` and `head`; `last_id` from 1 to 2^63 - 1) raised 422 with a plain
