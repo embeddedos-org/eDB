@@ -130,6 +130,8 @@
   commits after the insert, so a second writer waits, up to the busy timeout, and chains to the
   first one's entry. Inside a caller's transaction the entry is still written in that transaction
   and committed by the caller. A log already broken this way still fails `verify_chain()`.
+- `EDB_CORS_ORIGINS` accepts an origin with a trailing slash. `http://localhost:3000/` never matched
+  the `Origin` a browser sends, so that origin was blocked without a message.
 - `FullTextSearch.search()` no longer returns no results for every error (#413). It caught any
   exception around its `MATCH` query and returned `[]`, the same as a search that matched nothing,
   so a malformed query, a failing or locked database, or a bug all looked like "no matches". A query
