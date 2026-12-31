@@ -172,7 +172,7 @@ def _cmd_shell(args: argparse.Namespace) -> None:
 
     db = Database(args.db)
     print(f"🔗 Connected to: {args.db}")
-    print("   Type SQL or 'exit'. Use '.tables', '.collections', '.graph'")
+    print("   Type SQL or 'exit'. Use '.tables', '.collections', '.graph', '.help'")
     print()
 
     try:
@@ -186,16 +186,29 @@ def _cmd_shell(args: argparse.Namespace) -> None:
                 continue
             if query.lower() in ("exit", "quit", "\\q"):
                 break
-            if query == ".tables":
+            command = query.lower()
+            if command == ".tables":
                 for t in db.sql.list_tables():
                     print(f"  {t}")
                 continue
-            if query == ".collections":
+            if command == ".collections":
                 for c in db.docs.list_collections():
                     print(f"  {c}")
                 continue
-            if query == ".graph":
+            if command == ".graph":
                 print(f"  Nodes: {db.graph.node_count()}, Edges: {db.graph.edge_count()}")
+                continue
+            if command == ".help":
+                print("  .tables       List the SQL tables")
+                print("  .collections  List the document collections")
+                print("  .graph        Count the graph's nodes and edges")
+                print("  .help         Show this list")
+                print("  exit          Leave the shell (also quit, \\q)")
+                print("  Anything else is run as SQL.")
+                continue
+            if query.startswith("."):
+                # No SQL statement starts with a dot.
+                print(f"  Unknown command: {query}. Type .help for the list.")
                 continue
 
             try:
