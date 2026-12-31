@@ -31,9 +31,14 @@ def _quote(field: str) -> str:
 
     _FIELD_NAME admits SQL keywords such as "from", "order" or "group", which
     are fine as FTS5 column names but are a syntax error where an unquoted
-    column is expected. _FIELD_NAME also rules out the double quote itself.
+    column is expected. Brackets quote the name without SQLite's
+    double-quoted-string fallback: a double-quoted name that matches no
+    column is read as a string literal, so "body" on an index whose body
+    column was dropped searched as if nothing were wrong instead of raising
+    SQLite's error for the damage (eDB#823). _FIELD_NAME rules out "]"
+    itself, so the name cannot break out of the brackets.
     """
-    return f'"{field}"'
+    return f"[{field}]"
 
 
 @dataclass
