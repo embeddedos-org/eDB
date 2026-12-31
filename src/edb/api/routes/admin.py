@@ -257,6 +257,9 @@ def get_stats(
         "tables": state.database.sql.list_tables(),
         "collections": state.database.docs.list_collections(),
         "kv_count": state.database.kv.count(),
+        "graph_nodes": state.database.graph.node_count(),
+        "graph_edges": state.database.graph.edge_count(),
+        "fts_indexes": state.database.fts.list_indexes(),
         "audit_entries": state.audit.count(),
         "users": state.user_manager.count(),
     }
