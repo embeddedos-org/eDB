@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from collections import deque
 from typing import Any, Literal
 
 from .engine import StorageEngine
@@ -325,10 +326,10 @@ class GraphStore:
         if src == dst:
             return [src]
         visited: dict[str, str | None] = {src: None}
-        queue = [src]
+        queue = deque([src])
         found = False
         while queue and not found:
-            node = queue.pop(0)
+            node = queue.popleft()
             rows = self._e.fetchall(
                 "SELECT dst FROM _graph_edges WHERE src = ?", (node,)
             )
