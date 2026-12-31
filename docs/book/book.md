@@ -1642,7 +1642,6 @@ pytest --cov=edb --cov-report=term-missing
 
 # Lint
 ruff check src/ tests/
-ruff format src/ tests/
 ```
 
 ## 21.2 Test Areas

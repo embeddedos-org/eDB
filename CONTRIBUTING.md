@@ -23,18 +23,17 @@ pytest
 
 ### Branching
 
-- Create a feature branch from `main`: `git checkout -b feature/your-feature`
+- Create a feature branch from `master`: `git checkout -b feature/your-feature`
 - Use descriptive branch names: `feature/`, `fix/`, `docs/`, `refactor/`
 
 ### Code Style
 
-- We use **ruff** for linting and formatting
+- We use **ruff** for linting
 - We use **mypy** for type checking
 - Run both before submitting:
 
 ```bash
 ruff check src/ tests/
-ruff format src/ tests/
 mypy src/edb/
 ```
 
@@ -43,7 +42,7 @@ mypy src/edb/
 - Write tests for all new functionality
 - Place unit tests in `tests/unit/`
 - Place integration tests in `tests/integration/`
-- Maintain test coverage above 80%
+- Keep coverage at or above the `fail_under` value in `.coveragerc`; CI fails below it
 
 ```bash
 pytest --cov=edb --cov-report=html
