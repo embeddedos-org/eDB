@@ -54,7 +54,7 @@ class ProductPromo(Scene):
         tagline = Text("Unified Multi-Model Database", font_size=28, color=GRAY_B)
         tagline.next_to(underline, DOWN, buff=0.4)
         # Tech badges
-        techs = ["Python", "SQLAlchemy", "PostgreSQL"]
+        techs = ["Python", "FastAPI", "SQLite"]
         badges = VGroup()
         for t in techs:
             badge = VGroup(
@@ -75,7 +75,7 @@ class ProductPromo(Scene):
         # ═══ FEATURES ═══
         features = [
             ("01", "Relational + Document + Graph", "Single engine supports SQL tables, JSON documents, and graph traversals", DUR["f1"]),
-            ("02", "Real-Time Replication", "Raft consensus protocol keeps replicas consistent with sub-millisecond lag", DUR["f2"]),
+            ("02", "Secure API", "An HTTP server with logins, roles, and a hash-chained audit log", DUR["f2"]),
             ("03", "Embedded SQL Engine", "Runs inside your application process with zero network overhead", DUR["f3"]),
         ]
         for num, feat_name, feat_desc, dur in features:
@@ -129,7 +129,7 @@ class ProductPromo(Scene):
         arch_label = Text("Architecture", font_size=20, color=GRAY_B)
         arch_label.to_edge(UP, buff=0.6)
 
-        components = ["Query Parser", "Optimizer", "Storage Engine", "Replication", "WAL"]
+        components = ["Query Parser", "Planner", "Store", "Storage Engine", "SQLite"]
         boxes = VGroup()
         for _i, comp in enumerate(components):
             box = VGroup(
@@ -182,7 +182,7 @@ class ProductPromo(Scene):
             font_size=22, color=ManimColor(ACCENT),
         )
         cta_url.next_to(cta_line, DOWN, buff=0.3)
-        cta_badge = Text("Open Source  ·  MIT License  ·  Production Ready",
+        cta_badge = Text("Open Source  ·  MIT License  ·  Alpha",
                          font_size=16, color=GRAY_B)
         cta_badge.next_to(cta_url, DOWN, buff=0.3)
         star = Text("★  Star us on GitHub", font_size=18, color=YELLOW).set_opacity(0.8)
