@@ -380,6 +380,8 @@
   only while it is still expired. `get()` also returns that newly written value instead of `None`:
   keeping the row but answering from the stale read made `GET /kv/{key}` report the key as holding
   `null` while `exists()` said it was there.
+- `QueryParser` refuses a field that the query type does not have. `filter` in a SQL query, or
+  `where` in a document query, was ignored, so the query returned every row.
 - `KeyValueStore.get_many()` removes every expired key it finds. Its cleanup `DELETE` named all of
   them in one statement plus a bind for the current time, one variable more than the `SELECT` that
   produced them is allowed to use, so a call holding exactly as many expired keys as SQLite permits
