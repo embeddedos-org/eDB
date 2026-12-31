@@ -315,7 +315,7 @@ class TestPlannerSQL(_PlannerCase):
         r = self.run_q({"type": "sql", "action": "raw",
                         "raw_sql": "SELECT id, name FROM users WHERE id = -1"})
         self.assertTrue(r.success, r.error)
-        self.assertIsNone(r.data)
+        self.assertEqual(r.data, [])
         self.assertEqual(r.metadata["columns"], ["id", "name"])
 
     def test_raw_without_rows_returns_none_data(self):

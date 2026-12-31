@@ -180,7 +180,8 @@ class QueryPlanner:
             result = store.execute_raw(q.raw_sql, params)
             return UnifiedQueryResult(
                 query_type=QueryType.SQL,
-                data=result.rows if result.rows else None,
+                # A statement with columns returns rows, even when there are none.
+                data=result.rows if result.columns else None,
                 # sqlite3 reports rowcount -1 for SELECT and DDL; that is "no rows", not a count.
                 row_count=result.row_count or max(result.affected_rows, 0),
                 metadata={"columns": result.columns},
