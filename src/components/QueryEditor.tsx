@@ -15,12 +15,19 @@ export default function QueryEditor({ tables }: QueryEditorProps) {
     setIsError(false);
 
     if (q.startsWith('SELECT')) {
-      const match = query.match(/FROM\s+(\w+)/i);
-      const tableName = match?.[1];
+      // Anything more (a column list, WHERE, LIMIT) would be ignored, and every
+      // row shown as if it were the answer.
+      const match = query.trim().match(/^SELECT\s+\*\s+FROM\s+(\w+)\s*;?$/i);
+      if (!match) {
+        setIsError(true);
+        setResults('Only SELECT * FROM <table> is supported in the demo query editor.');
+        return;
+      }
+      const tableName = match[1];
       const table = tables.find((t) => t.name === tableName);
       if (!table) {
         setIsError(true);
-        setResults(`Error: Table "${tableName || '?'}" not found.`);
+        setResults(`Error: Table "${tableName}" not found.`);
         return;
       }
       const header = table.columns.map((c) => c.name.padEnd(15)).join(' | ');
