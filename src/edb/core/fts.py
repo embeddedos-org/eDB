@@ -129,7 +129,7 @@ class FullTextSearch:
         meta = self._e.execute(
             "SELECT fields FROM _fts_meta WHERE index_name = ?", (name,)
         ).fetchone()
-        if meta is not None and json.loads(meta["fields"]) != fields:
+        if meta is not None and json.loads(meta["fields"]) != list(fields):
             raise ValueError(
                 f"Index '{name}' already exists with fields {json.loads(meta['fields'])}; "
                 "drop it first to change its fields"
