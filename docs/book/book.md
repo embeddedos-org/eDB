@@ -186,7 +186,7 @@ edb> SELECT * FROM users;
 edb> .tables
 edb> .collections
 edb> INSERT INTO users (id, name) VALUES (2, 'Bob');
-edb> .quit
+edb> exit
 ```
 
 ## 2.6 Browser Standalone
@@ -759,7 +759,7 @@ Start the interactive SQL shell.
 
 ```bash
 edb shell
-edb shell --db-path custom.db
+edb shell --db custom.db
 ```
 
 #### Shell Commands
@@ -768,18 +768,18 @@ edb shell --db-path custom.db
 |---|---|
 | `.tables` | List all SQL tables |
 | `.collections` | List all document collections |
-| `.schema <table>` | Show table schema |
-| `.keys [prefix]` | List key-value keys |
-| `.help` | Show help |
-| `.quit` | Exit shell |
+| `.graph` | Show how many nodes and edges the graph has |
+| `exit`, `quit` or `\q` | Exit shell |
+
+Anything else is run as SQL.
 
 ### `edb backup`
 
 Create a database backup.
 
 ```bash
-edb backup --output backup.db
-edb backup --output backup.db --compress
+edb backup --dest backup.db
+edb backup --db my_data.db --dest backup.db
 ```
 
 ### `edb restore`
@@ -787,8 +787,23 @@ edb backup --output backup.db --compress
 Restore from a backup.
 
 ```bash
-edb restore --input backup.db
+edb restore --source backup.db
+edb restore --source backup.db --db my_data.db
 ```
+
+Chapter 19 describes backup and restore in full.
+
+### `edb check`
+
+Report the views and triggers that reach eDB's internal tables. The database is opened read-only. Exits 0 if there are none, 1 if there are any (or one cannot be checked), and 2 if the file is missing or cannot be opened.
+
+```bash
+edb check --db my_data.db
+```
+
+### `edb version`
+
+Show the installed version.
 
 ---
 
