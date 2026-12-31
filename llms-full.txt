@@ -469,6 +469,9 @@ Add an edge.
 ### `GET /graph/nodes/{node_id}/edges?direction=both`
 List a node's edges. `direction`: one of `out`, `in`, `both` (default `both`); anything else returns 422. `relationship` optionally filters by relationship.
 
+### `DELETE /graph/edges/{edge_id}`
+Delete one edge; its nodes stay. Requires `db:delete`. 404 `Edge not found` when there is no such edge.
+
 ### `POST /graph/traverse`
 Traverse from a node.
 
