@@ -259,6 +259,9 @@ class KeyValueStore:
         that error is raised rather than swallowed, because the connection's
         transaction may have ended underneath the caller; see _rollback_batch().
         """
+        if isinstance(keys, str):
+            # A str is a sequence too, and would be looked up letter by letter.
+            raise TypeError("keys must be a list of keys, not a str")
         if not keys:
             return {}
 
