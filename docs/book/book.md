@@ -901,6 +901,26 @@ curl -X POST http://localhost:8000/ebot/query \
 
 The response carries the translated query and, with `"execute": true` (the default), its `result`. A select, find or key list holds at most one page of 100: `result.metadata.truncated` is `true` when more matches exist, and eBot cannot ask for the next page. Read further pages from the store's own routes with `limit` and `offset` (`GET /sql/tables/{table_name}`, `POST /docs/{collection}/find`, `GET /kv/keys`). These are offset pages over live data: a row, document or key written, deleted or expired between two requests shifts the later pages, so one can be repeated or missed. The full response and its status codes are in `docs/api-reference.md`.
 
+## 10.8 Graph Endpoints
+
+| Method | Endpoint | Description |
+|---|---|---|
+| POST | `/graph/nodes` | Add a node; an existing `node_id` is updated |
+| GET | `/graph/nodes` | List nodes (optional `?label=person`, `limit`, `offset`) |
+| GET | `/graph/nodes/{id}` | Get node by ID |
+| DELETE | `/graph/nodes/{id}` | Delete a node and its edges |
+| GET | `/graph/nodes/{id}/edges` | List a node's edges (optional `?direction=out`, `in` or `both`, and `relationship`) |
+| POST | `/graph/edges` | Add an edge; both nodes must exist |
+| POST | `/graph/traverse` | Nodes reachable from `start_id` within `depth` hops |
+| GET | `/graph/stats` | Node and edge counts |
+
+```bash
+curl -X POST http://localhost:8000/graph/edges \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"source_id": "alice", "target_id": "bob", "relationship": "knows"}'
+```
+
 ---
 
 # Chapter 11: Authentication & RBAC
