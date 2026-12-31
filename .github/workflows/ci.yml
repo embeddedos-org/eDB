@@ -111,6 +111,24 @@ jobs:
           files: coverage.xml
           flags: edb-integration-py${{ matrix.python-version }}
 
+  # ── Web UI ────────────────────────────────────────────────────────────────
+  frontend:
+    name: Web UI (test and build)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.x
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Run UI tests
+        run: npm test
+      # Type-checks first: the script is "tsc && vite build".
+      - name: Build
+        run: npm run build
+
   # ── Build Python Package ──────────────────────────────────────────────────
   build:
     name: Build Python Package
