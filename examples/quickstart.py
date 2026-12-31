@@ -1,6 +1,7 @@
-"""eDB Quickstart Example — demonstrates all three data models."""
+"""eDB Quickstart Example — demonstrates each data model and a transaction."""
 
 from edb.core.database import Database
+from edb.core.fts import quote_query
 from edb.core.models import ColumnDefinition, ColumnType, TableSchema
 
 
@@ -75,7 +76,27 @@ def main():
     print(f"Config keys: {db.kv.list_keys(prefix='config:')}")
     print(f"Cached user: {db.kv.get('cache:user:1')}")
 
-    # --- 4. Cross-model Transaction ---
+    # --- 4. Graph Store ---
+    print("\n--- Graph Store ---")
+    alice = db.graph.add_node("person", {"name": "Alice"}, node_id="alice")
+    db.graph.add_node("person", {"name": "Bob"}, node_id="bob")
+    db.graph.add_node("person", {"name": "Charlie"}, node_id="charlie")
+    db.graph.add_edge("alice", "bob", "manages")
+    db.graph.add_edge("bob", "charlie", "manages")
+
+    reports = db.graph.traverse(alice["id"], relationship="manages", depth=2)
+    print(f"Alice and her reports: {[n['properties']['name'] for n in reports]}")
+    print(f"Path to Charlie: {db.graph.shortest_path('alice', 'charlie')}")
+
+    # --- 5. Full-text Search ---
+    print("\n--- Full-text Search ---")
+    db.fts.create_index("notes", ["title", "body"])
+    db.fts.index_document("notes", "n1", {"title": "Backups", "body": "Run edb backup every night"})
+    db.fts.index_document("notes", "n2", {"title": "Logins", "body": "Create the first admin"})
+    # quote_query() searches for the text as it is; without it, FTS5 reads operators.
+    print(f"Notes about backup: {[r.doc_id for r in db.fts.search('notes', quote_query('backup'))]}")
+
+    # --- 6. Cross-model Transaction ---
     print("\n--- Transaction ---")
     try:
         with db.transaction():
