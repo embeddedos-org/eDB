@@ -424,6 +424,9 @@
   #223 step 2, not this change. These routes also inherit the 100-level nesting limit the KV and
   document routes gained in #220, validating each written object as one value so the object itself
   counts toward the limit.
+- `DocumentStore.insert()`, `insert_many()` and `update()` raise `TypeError` for a document that is
+  not a dict. One stored list made every `find()` and `count()` with a filter fail for its
+  collection.
 - `FullTextSearch.index_document()` indexes a field that holds `None` as empty text. It used `str()`,
   so the field was stored as the word `None`: a search for `none` matched the document and its result
   reported the field as `"None"` instead of `""`.
