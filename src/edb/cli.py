@@ -137,8 +137,14 @@ def _cmd_init(args: argparse.Namespace) -> None:
 
 
 def _cmd_admin_create(args: argparse.Namespace) -> None:
+    from edb.auth.models import USERNAME_MAX_LENGTH, USERNAME_MIN_LENGTH
     from edb.auth.users import UserManager, validate_password_strength
     from edb.core.database import Database
+
+    # Before the password prompt, so a name that cannot be used costs no typing.
+    if not USERNAME_MIN_LENGTH <= len(args.username) <= USERNAME_MAX_LENGTH:
+        print(f"❌ Username must be {USERNAME_MIN_LENGTH} to {USERNAME_MAX_LENGTH} characters.")
+        raise SystemExit(1)
 
     password = args.password
     if password is None:
