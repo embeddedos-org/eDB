@@ -11,6 +11,7 @@ import getpass
 
 def main() -> None:
     parser = argparse.ArgumentParser(prog="edb", description="eDB: Unified Multi-Model Database")
+    parser.add_argument("--version", action="store_true", help="Show eDB version")
     subparsers = parser.add_subparsers(dest="command", help="Available commands")
 
     serve_p = subparsers.add_parser("serve", help="Start the eDB API server")
@@ -65,7 +66,9 @@ def main() -> None:
 
     args = parser.parse_args()
 
-    if args.command == "serve":
+    if args.version:
+        _cmd_version()
+    elif args.command == "serve":
         _cmd_serve(args)
     elif args.command == "init":
         _cmd_init(args)
