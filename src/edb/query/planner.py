@@ -46,6 +46,10 @@ def _column_definitions(columns: Any) -> list[ColumnDefinition]:
             definition = ColumnDefinition(**col)
             if not isinstance(definition.name, str):
                 raise TypeError("name must be a string")
+            for flag in ("primary_key", "nullable", "unique"):
+                # Used for their truth value later, where "false" is true.
+                if not isinstance(getattr(definition, flag), bool):
+                    raise TypeError(f"{flag} must be true or false")
             definition.col_type = ColumnType(definition.col_type)
         except (TypeError, ValueError) as e:
             raise ValueError(f"Invalid column definition {col!r}: {e}") from e
