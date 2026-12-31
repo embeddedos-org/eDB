@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import os
 import sqlite3
 import threading
 import time
@@ -93,7 +94,9 @@ def _decode_text(data: bytes) -> str:
 class StorageEngine:
     """Thread-safe SQLite storage engine used by all eDB subsystems."""
 
-    def __init__(self, path: str = ":memory:") -> None:
+    def __init__(self, path: str | os.PathLike[str] = ":memory:") -> None:
+        # As text, so that Path(":memory:") is the in-memory database below too.
+        path = os.fspath(path)
         self._path = path
         self._local = threading.local()
         # Every open connection, so close() can close the ones other threads opened.
