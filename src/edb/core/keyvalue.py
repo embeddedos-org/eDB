@@ -175,6 +175,23 @@ class KeyValueStore:
         row = self._e.execute("SELECT expires_at FROM _kv WHERE key = ?", (key,)).fetchone()
         return row is not None and not self._is_expired(row["expires_at"])
 
+    def ttl(self, key: str) -> float | None:
+        """Return the seconds until `key` expires, or None if it never does.
+
+        Raises KeyError if the key does not exist or has expired.
+
+        Example::
+
+            kv.set("session", {"user": 1}, ttl=3600)
+            kv.ttl("session")   # 3599.99
+        """
+        row = self._e.execute("SELECT expires_at FROM _kv WHERE key = ?", (key,)).fetchone()
+        if row is None or self._is_expired(row["expires_at"]):
+            raise KeyError(key)
+        if row["expires_at"] is None:
+            return None
+        return max(0.0, float(row["expires_at"]) - time.time())
+
     def list_keys(self, prefix: str = "", limit: int | None = None, offset: int = 0) -> list[str]:
         """Return the live keys that start with `prefix`, in key order.
 
