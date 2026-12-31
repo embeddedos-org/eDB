@@ -19,4 +19,7 @@ ENV EDB_API_PORT=8000
 USER edb
 VOLUME /data
 
+# In Python: the slim image has no curl. urlopen() raises for a 4xx, a 5xx or no answer.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s CMD ["python", "-c", "import os, urllib.request as u; u.urlopen('http://127.0.0.1:' + os.environ['EDB_API_PORT'] + '/health', timeout=4)"]
+
 CMD ["edb", "serve"]
