@@ -1574,15 +1574,15 @@ There is no restore call in the library: restoring replaces the database file, s
 | `EDB_API_HOST` | `127.0.0.1` | API server host |
 | `EDB_API_PORT` | `8000` | API server port |
 | `EDB_JWT_SECRET` | (random) | JWT signing secret |
-| `EDB_JWT_ACCESS_EXPIRE_MINUTES` | `60` | Access token lifetime, in minutes |
-| `EDB_JWT_REFRESH_EXPIRE_DAYS` | `7` | Refresh token lifetime, in days |
+| `EDB_JWT_ACCESS_EXPIRE_MINUTES` | `60` | Access token lifetime, in minutes; at least 1 |
+| `EDB_JWT_REFRESH_EXPIRE_DAYS` | `7` | Refresh token lifetime, in days; at least 1 |
 | `EDB_ENCRYPTION_KEY` | (random) | AES-256-GCM encryption key |
 | `EDB_AUDIT_KEY` | (unset) | Secret key for the audit log's keyed hash; at least 32 characters if set. Without it, entries are hashed without a secret. |
 | `EDB_CORS_ORIGINS` | `http://localhost:3000` | Allowed CORS origins |
 | `EDB_LOG_LEVEL` | `INFO` | Logging level |
 | `EDB_RATE_LIMIT_ENABLED` | `true` | Rate-limit API requests per client IP, counted in each server process's memory |
-| `EDB_RATE_LIMIT_REQUESTS` | `100` | Requests allowed per window |
-| `EDB_RATE_LIMIT_WINDOW_SECONDS` | `60` | Length of the rate-limit window |
+| `EDB_RATE_LIMIT_REQUESTS` | `100` | Requests allowed per window; at least 1. To turn the limit off, set `EDB_RATE_LIMIT_ENABLED=false` |
+| `EDB_RATE_LIMIT_WINDOW_SECONDS` | `60` | Length of the rate-limit window; at least 1 |
 | `EDB_EBOT_PROVIDER` | `rule_based` | eBot translator: `rule_based`, or `openai` to translate with an OpenAI model (14.5). Any other value stops startup, even with `EDB_EBOT_ENABLED=false` |
 | `EDB_EBOT_OPENAI_API_KEY` | (unset) | OpenAI API key; required with `EDB_EBOT_PROVIDER=openai`: without a non-blank key, startup stops, unless `EDB_EBOT_ENABLED=false` |
 | `EDB_EBOT_OPENAI_MODEL` | `gpt-3.5-turbo` | OpenAI model for `EDB_EBOT_PROVIDER=openai`; must not be blank |
