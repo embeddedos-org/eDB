@@ -44,7 +44,7 @@ class GraphStore:
         get_edges(node_id, direction='both', relationship=None) -> list[dict]
         delete_edge(edge_id) -> bool
         traverse(start, relationship=None, depth=1) -> list[dict]
-        shortest_path(src, dst) -> list[str] | None
+        shortest_path(src, dst, relationship=None) -> list[str] | None
         node_count() -> int
         edge_count() -> int
 
@@ -314,8 +314,12 @@ class GraphStore:
             queue = next_q
         return result
 
-    def shortest_path(self, src: str, dst: str) -> list[str] | None:
+    def shortest_path(
+        self, src: str, dst: str, relationship: str | None = None
+    ) -> list[str] | None:
         """BFS shortest path. Returns None if no path exists.
+
+        With a `relationship`, only edges of that type are followed.
 
         Also None if ``src`` or ``dst`` is not an existing node, even when they
         are the same id (eDB#312).
@@ -329,9 +333,11 @@ class GraphStore:
         found = False
         while queue and not found:
             node = queue.pop(0)
-            rows = self._e.fetchall(
-                "SELECT dst FROM _graph_edges WHERE src = ?", (node,)
-            )
+            sql = "SELECT dst FROM _graph_edges WHERE src = ?"
+            if relationship is None:
+                rows = self._e.fetchall(sql, (node,))
+            else:
+                rows = self._e.fetchall(sql + " AND relationship = ?", (node, relationship))
             for row in rows:
                 nb = row["dst"]
                 if nb not in visited:
