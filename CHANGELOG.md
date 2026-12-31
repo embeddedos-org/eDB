@@ -402,6 +402,8 @@
   time of the read as `created_at`, a different value on every call. `update()` keeps the original
   value. An existing database gains the column on open; documents written before that report
   `created_at: null`.
+- `X-Process-Time` is sent whether or not the rate limiter is on. It was set by the rate limiter, so
+  `EDB_RATE_LIMIT_ENABLED=false` removed it.
 - `PUT /kv/{key}`, `POST /docs/{collection}` and `PUT /docs/{collection}/{doc_id}` reject `NaN`,
   `Infinity` and `-Infinity` anywhere in the value or document with 422. Python's JSON parser accepts
   them although they are not valid JSON, so they were stored as invalid JSON and read back as `null`.
