@@ -213,8 +213,9 @@ class RelationalStore:
         self._e.commit()
         return QueryResult(
             rows=[],
-            affected_rows=cur.rowcount or 1,
-            last_insert_id=cur.lastrowid or 0,
+            affected_rows=cur.rowcount,
+            # A skipped row leaves lastrowid at the previous insert's id.
+            last_insert_id=(cur.lastrowid or 0) if cur.rowcount else 0,
         )
 
     def insert_many(self, table: str, rows: list[dict[str, Any]]) -> QueryResult:

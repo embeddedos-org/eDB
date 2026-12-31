@@ -363,7 +363,7 @@ def insert_into_table(
             username=user.get("username"),
             details={"table": table_name},
         )
-        return {"last_row_id": result.last_row_id, "affected_rows": 1}
+        return {"last_row_id": result.last_row_id, "affected_rows": result.affected_rows}
     except StoredTextError:
         raise  # Damage to the database, not the request: a 500 (eDB#406).
     except Exception as e:
