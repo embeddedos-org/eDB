@@ -417,6 +417,8 @@
 - `PUT /kv/{key}`, `POST /docs/{collection}` and `PUT /docs/{collection}/{doc_id}` reject `NaN`,
   `Infinity` and `-Infinity` anywhere in the value or document with 422. Python's JSON parser accepts
   them although they are not valid JSON, so they were stored as invalid JSON and read back as `null`.
+- The `edb` commands no longer end in `UnicodeEncodeError` when the output cannot encode an emoji,
+  as when it is redirected to a file on Windows. The character is replaced with `?`.
 - `POST /sql/tables/{table}/insert`, `PUT /sql/tables/{table}/update`, `POST /graph/nodes` and
   `POST /graph/edges` reject `NaN`, `Infinity` and `-Infinity` anywhere in the written data or
   properties with 422, like the KV and document routes since #219. They were stored and read back as
