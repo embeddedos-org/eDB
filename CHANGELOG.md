@@ -388,6 +388,9 @@
   bind variables raised inside the transaction, was rolled back by a handler that swallowed the
   error, and left every one of those rows in the database. The cleanup is now batched to the
   connection's reported limit.
+- The prompt eBot sends to the LLM lists every action it may use, with the paging and ordering
+  fields. Without the SQL `count`, "how many users" could only become a document count, which
+  answers 0 for a table.
 - `KeyValueStore.get_many()` logs a warning, with the error, when its expired-key cleanup fails and
   is rolled back. The error was swallowed silently, so a failing cleanup looked like a working one
   while the expired rows stayed stored. The call still returns the values it read. The warning is
