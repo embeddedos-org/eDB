@@ -45,6 +45,11 @@ def _ident(name: str) -> str:
 
 
 def _order_by(clause: str) -> str:
+    """Allow one or more of ``column`` or ``column ASC|DESC``, separated by commas."""
+    return ", ".join(_order_term(term) for term in clause.split(","))
+
+
+def _order_term(clause: str) -> str:
     """Allow ``column`` or ``column ASC|DESC``; reject anything else."""
     parts = clause.split()
     if len(parts) == 1:
