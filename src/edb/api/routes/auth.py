@@ -124,6 +124,14 @@ def refresh_token(
     # keep minting access tokens after its owner has refreshed.
     _revoke(state, payload)
     tokens = state.jwt_handler.create_token_pair(user.id, user.username, user.role.value)
+    # log_audit(): the old token is already retired, so a failed audit write must
+    # not lose the new pair.
+    state.log_audit(
+        event_type="auth",
+        action="token_refreshed",
+        user_id=user.id,
+        username=user.username,
+    )
     return TokenPair(
         access_token=tokens["access_token"],
         refresh_token=tokens["refresh_token"],
