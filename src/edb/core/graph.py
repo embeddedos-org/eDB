@@ -65,7 +65,10 @@ class GraphStore:
     # ── Nodes ────────────────────────────────────────────────────────────────
     def add_node(self, label: str, properties: dict | None = None,
                  node_id: str | None = None) -> dict[str, Any]:
-        nid = node_id or str(uuid.uuid4())
+        if node_id == "":
+            # Not "generate one": the caller would not know the id it got.
+            raise ValueError("node_id must not be empty; leave it out to have one generated")
+        nid = str(uuid.uuid4()) if node_id is None else node_id
         props = properties or {}
         self._e.execute(
             # An upsert keeps the rowid; INSERT OR REPLACE gave an updated node a new
