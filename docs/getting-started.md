@@ -128,10 +128,25 @@ eDB is configured via environment variables (prefixed with `EDB_`):
 | `EDB_DB_PATH` | `edb_data.db` | Database file path |
 | `EDB_API_HOST` | `127.0.0.1` | API server host |
 | `EDB_API_PORT` | `8000` | API server port |
+| `EDB_API_RELOAD` | `false` | Restart when the source changes, for development |
+| `EDB_CORS_ORIGINS` | `http://localhost:3000` | Origins a browser may call the API from, separated by commas |
+| `EDB_LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARNING`, `ERROR` or `CRITICAL` |
 | `EDB_JWT_SECRET` | (default) | JWT signing secret — **change in production!** |
 | `EDB_ENCRYPTION_KEY` | (default) | AES-256 encryption key — **change in production!** |
-| `EDB_EBOT_ENABLED` | `true` | Enable ebot AI queries |
+| `EDB_JWT_ACCESS_EXPIRE_MINUTES` | `60` | Lifetime of an access token |
+| `EDB_JWT_REFRESH_EXPIRE_DAYS` | `7` | Lifetime of a refresh token |
+| `EDB_RATE_LIMIT_ENABLED` | `true` | Limit the requests of each client address |
+| `EDB_RATE_LIMIT_REQUESTS` | `100` | Requests allowed in each window |
+| `EDB_RATE_LIMIT_WINDOW_SECONDS` | `60` | Length of the window |
 | `EDB_AUDIT_ENABLED` | `true` | Enable audit logging |
+| `EDB_AUDIT_KEY` | none | Secret for the audit log's keyed hashes, at least 32 characters |
+| `EDB_CREATE_ADMIN` | `false` | Create the first admin at startup, from the two settings below |
+| `EDB_ADMIN_USERNAME` | none | Username of that admin |
+| `EDB_ADMIN_PASSWORD` | none | Password of that admin |
+| `EDB_EBOT_ENABLED` | `true` | Enable ebot AI queries |
+| `EDB_EBOT_PROVIDER` | `rule_based` | `rule_based`, or `openai` with the `ebot` extra and an API key |
+| `EDB_EBOT_OPENAI_API_KEY` | none | API key for `openai` |
+| `EDB_EBOT_OPENAI_MODEL` | `gpt-3.5-turbo` | Model for `openai` |
 
 You can also use a `.env` file in the project root. For `edb serve`, the `--db`, `--host` and `--port`
 flags take precedence over these variables.
