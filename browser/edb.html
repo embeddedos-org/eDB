@@ -52,7 +52,12 @@ var t=items.find(function(x){return x.id===curId;});if(!t||!t.cols)return;
 var th=t.cols.map(function(c){return'<th style="padding:8px 12px;background:var(--bg3);border:1px solid var(--bd);font-size:12px;text-align:left">'+esc(c)+'</th>';}).join('');
 var tr=(t.rows||[]).map(function(r){return'<tr>'+r.map(function(c){return'<td style="padding:6px 12px;border:1px solid var(--bd);font-size:12px">'+esc(c)+'</td>';}).join('')+'</tr>';}).join('');
 el.innerHTML='<h2 style="margin-bottom:16px">&#128452; '+esc(t.title)+'</h2><div style="overflow-x:auto"><table style="border-collapse:collapse;width:100%"><thead><tr>'+th+'</tr></thead><tbody>'+tr+'</tbody></table></div><div style="margin-top:16px;padding:12px;background:var(--bg2);border:1px solid var(--bd);border-radius:6px"><div style="font-size:11px;color:var(--tx3);margin-bottom:6px">SQL Query</div><textarea id="sq" style="width:100%;height:60px;border:1px solid var(--bd);border-radius:4px;padding:8px;font-family:var(--mo);font-size:12px;background:var(--bg);color:var(--tx);outline:0;resize:vertical" placeholder="SELECT * FROM '+t.title+'"></textarea><button class="bp" style="width:auto;margin-top:8px;padding:6px 16px" onclick="runQ()">&#9654; Run</button></div><div id="qR"></div>';}
-window.runQ=function(){document.getElementById('qR').innerHTML='<div style="margin-top:12px;padding:10px;background:var(--bgS);border-radius:6px;font-size:11px;font-family:var(--mo)">Query executed. '+(items.find(function(x){return x.id===curId;})||{}).rows.length+' rows returned</div>';};
+window.runQ=function(){var ta=$('det').querySelector('textarea'),q=ta?ta.value:'',m=/^\s*SELECT\s+\*\s+FROM\s+(\w+)\s*;?\s*$/i.exec(q),out;
+if(!m){out='Only SELECT * FROM &lt;table&gt; works in this demo. Nothing was run.';}
+else{var t=items.find(function(x){return(x.title||'').toLowerCase()===m[1].toLowerCase();});
+if(!t){out='No table named '+esc(m[1])+'.';}
+else{var rs=t.rows||[];out=rs.length+' row(s) returned<br>'+[t.cols||[]].concat(rs).map(function(r){return esc(r.join(' | '));}).join('<br>');}}
+$('qR').innerHTML='<div style="margin-top:12px;padding:10px;background:var(--bgS);border-radius:6px;font-size:11px;font-family:var(--mo)">'+out+'</div>';};
 $('aB').onclick=function(){var n=prompt('Table name:');if(!n)return;items.push({id:uid(),title:n,meta:'0 rows',cols:['id','name'],rows:[]});save();render();};
 $('sr').oninput=function(){rL();};
 function oS(){$('eS').classList.add('open');$('oV').style.display='block';}
