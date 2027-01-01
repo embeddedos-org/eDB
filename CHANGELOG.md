@@ -66,6 +66,11 @@
 
 ### Fixed
 
+- Full-text search on a damaged index raises SQLite's error again (#823). Field names were quoted
+  with double quotes, which SQLite reads as a string literal when no column matches, so a search
+  after a field's column was dropped returned no results, and a recorded field missing from the
+  table raised `IndexError`. Field names are now bracket-quoted, which keeps keyword fields such
+  as `from` working and lets SQLite report the missing column.
 - Full-text search works on an index with a field named like an SQL keyword, such as `from`, `order`
   or `group`. `create_index()` accepted these names, but `search()` put them into its `SELECT`
   unquoted, so every search on such an index was a syntax error that `search()` reported as no
