@@ -66,6 +66,11 @@
 
 ### Fixed
 
+- The input validator flags the NoSQL operators `$gte`, `$lte`, `$in`, `$nin`, `$or`, `$and`, `$nor`,
+  `$not`, `$expr` and `$elemMatch`. It flagged `$gt`, `$lt` and `$ne` only: `\$gt\b` cannot match
+  inside `$gte`, and the others were not listed, so a translated eBot query or a raw SQL text
+  carrying them passed as clean.
+
 - Full-text search works on an index with a field named like an SQL keyword, such as `from`, `order`
   or `group`. `create_index()` accepted these names, but `search()` put them into its `SELECT`
   unquoted, so every search on such an index was a syntax error that `search()` reported as no
