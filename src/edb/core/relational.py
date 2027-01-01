@@ -328,11 +328,19 @@ class RelationalStore:
         # executemany() leaves cursor.lastrowid unset, so ask SQLite for the id of
         # the last row this connection inserted (the batch's final row).
         last_id = self._e.fetchone("SELECT last_insert_rowid()")
+        # A WITHOUT ROWID table has no rowid, and inserting into one leaves
+        # last_insert_rowid() at the previous insert's id, maybe in another
+        # table, so that id is not reported for it. pragma_table_list (SQLite
+        # 3.37+) says which tables those are; without it, answer as before.
+        try:
+            wr = self._e.fetchone("SELECT MAX(wr) FROM pragma_table_list(?)", (table,))
+        except sqlite3.OperationalError:
+            wr = None
         self._e.commit()
         return QueryResult(
             rows=[],
             affected_rows=len(rows),
-            last_insert_id=last_id[0] if last_id else 0,
+            last_insert_id=last_id[0] if last_id and not (wr and wr[0]) else 0,
         )
 
     def select(
