@@ -29,6 +29,15 @@ class TestTableAndColumnNames:
         assert v.validate_table_name(name) is False
         assert v.validate_column_name(name) is False
 
+    @pytest.mark.parametrize(
+        "name",
+        ["users\n", "users\n\n", "_tmp\n", "users\r\n", "users\nDROP TABLE t"],
+    )
+    def test_trailing_newline_rejected(self, v, name):
+        """"$" matches before a trailing newline, so re.match let these through."""
+        assert v.validate_table_name(name) is False
+        assert v.validate_column_name(name) is False
+
 
 class TestSqlInjection:
     @pytest.mark.parametrize("payload", [

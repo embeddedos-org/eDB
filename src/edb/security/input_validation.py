@@ -52,7 +52,9 @@ class InputValidator:
         """Validate a table/collection name."""
         if not name or not isinstance(name, str):
             return False
-        return bool(re.match(r"^[a-zA-Z_][a-zA-Z0-9_]{0,63}$", name))
+        # fullmatch, not match: "$" also matches just before a trailing
+        # newline, so re.match accepted "users\n" as a valid identifier.
+        return bool(re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9_]{0,63}", name))
 
     def validate_column_name(self, name: str) -> bool:
         """Validate a column name."""
