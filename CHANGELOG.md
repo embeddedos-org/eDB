@@ -66,6 +66,9 @@
 
 ### Fixed
 
+- eBot refuses an insert with a `key=` that has no value. `insert name=, age=36 into users` dropped
+  `name` without a word, and `insert name= age=36 into users` stored the text `age=36` as `name`.
+
 - Full-text search works on an index with a field named like an SQL keyword, such as `from`, `order`
   or `group`. `create_index()` accepted these names, but `search()` put them into its `SELECT`
   unquoted, so every search on such an index was a syntax error that `search()` reported as no
