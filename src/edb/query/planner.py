@@ -136,6 +136,13 @@ class QueryPlanner:
                     query_type=QueryType.SQL,
                     error="Insert requires 'data'",
                 )
+            if q.where:
+                # A new row has no condition: 'where' asks for an update.
+                return UnifiedQueryResult(
+                    success=False,
+                    query_type=QueryType.SQL,
+                    error="Insert does not take 'where'; use update",
+                )
             insert_result = store.insert(q.table, q.data)
             return UnifiedQueryResult(
                 query_type=QueryType.SQL,
