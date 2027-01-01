@@ -52,6 +52,11 @@ class PromptSanitizer:
         if self._validator.check_sql_injection(text):
             warnings.append("Potential SQL injection in natural language query")
 
+        # sanitize_string() drops NUL characters, which would change a name,
+        # key or value in the query instead of refusing it.
+        if "\x00" in text:
+            warnings.append("NUL character in query")
+
         sanitized = self._validator.sanitize_string(text, max_length=2000)
         return sanitized, warnings
 
