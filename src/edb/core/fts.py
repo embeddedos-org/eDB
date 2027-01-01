@@ -104,8 +104,10 @@ class FullTextSearch:
         """
         if self._e.conn.in_transaction:
             return work()
-        self._e.execute("BEGIN IMMEDIATE")
         try:
+            # Inside the try, so an interrupt that lands just after BEGIN
+            # still rolls back; rollback() is harmless if BEGIN itself failed.
+            self._e.execute("BEGIN IMMEDIATE")
             result = work()
             self._e.execute("COMMIT")
         except BaseException:
