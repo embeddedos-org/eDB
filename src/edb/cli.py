@@ -22,13 +22,13 @@ def main() -> None:
     serve_p.add_argument("--db", default=None, help="Default: EDB_DB_PATH or edb_data.db")
 
     init_p = subparsers.add_parser("init", help="Initialize a new eDB database")
-    init_p.add_argument("--db", default="edb_data.db")
+    init_p.add_argument("--db", default=None, help="Default: EDB_DB_PATH or edb_data.db")
 
     shell_p = subparsers.add_parser("shell", help="Open interactive SQL shell")
-    shell_p.add_argument("--db", default="edb_data.db")
+    shell_p.add_argument("--db", default=None, help="Default: EDB_DB_PATH or edb_data.db")
 
     backup_p = subparsers.add_parser("backup", help="Backup the database")
-    backup_p.add_argument("--db", default="edb_data.db")
+    backup_p.add_argument("--db", default=None, help="Default: EDB_DB_PATH or edb_data.db")
     backup_p.add_argument("--dest", required=True, help="Backup destination path")
 
     restore_p = subparsers.add_parser("restore", help="Restore database from backup")
@@ -40,7 +40,9 @@ def main() -> None:
             "file taken while eDB had it open can miss writes still in its -wal."
         ),
     )
-    restore_p.add_argument("--db", default="edb_data.db", help="Target database path")
+    restore_p.add_argument(
+        "--db", default=None, help="Target database path. Default: EDB_DB_PATH or edb_data.db"
+    )
 
     check_p = subparsers.add_parser(
         "check",
@@ -52,18 +54,23 @@ def main() -> None:
             "The database is opened read-only and nothing is changed."
         ),
     )
-    check_p.add_argument("--db", default="edb_data.db")
+    check_p.add_argument("--db", default=None, help="Default: EDB_DB_PATH or edb_data.db")
 
     admin_p = subparsers.add_parser("admin", help="Admin user management")
     admin_sub = admin_p.add_subparsers(dest="admin_command", help="Admin commands")
     admin_create_p = admin_sub.add_parser("create", help="Create an admin user")
     admin_create_p.add_argument("--username", required=True, help="Admin username")
     admin_create_p.add_argument("--password", default=None, help="Admin password (prompted if omitted)")
-    admin_create_p.add_argument("--db", default="edb_data.db")
+    admin_create_p.add_argument("--db", default=None, help="Default: EDB_DB_PATH or edb_data.db")
 
     subparsers.add_parser("version", help="Show eDB version")
 
     args = parser.parse_args()
+    if args.command != "serve" and getattr(args, "db", "") is None:
+        # As for edb serve: an omitted --db falls back to EDB_DB_PATH
+        # (environment or .env), then to edb_data.db, so every command works on
+        # the database the server opens.
+        args.db = _default_db_path()
 
     if args.command == "serve":
         _cmd_serve(args)
@@ -86,6 +93,15 @@ def main() -> None:
         _cmd_version()
     else:
         parser.print_help()
+
+
+def _default_db_path() -> str:
+    """The database path the API would use: EDB_DB_PATH, then .env, then the default."""
+    from edb.config import EDBConfig
+
+    # The secrets are passed in only so that this lookup does not generate and
+    # log throwaway ones, as in _cmd_serve().
+    return EDBConfig(jwt_secret="unused", encryption_key="unused").db_path
 
 
 def _cmd_serve(args: argparse.Namespace) -> None:
