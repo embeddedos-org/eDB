@@ -327,8 +327,10 @@ class DocumentStore:
         # BEGIN there would fail, so the caller's transaction is used as it is.
         if self._e.conn.in_transaction:
             return self._update(collection, doc_id, data, merge)
-        self._e.execute("BEGIN IMMEDIATE")
         try:
+            # Inside the try, so an interrupt that lands just after BEGIN
+            # still rolls back (eDB#359).
+            self._e.execute("BEGIN IMMEDIATE")
             doc = self._update(collection, doc_id, data, merge)
             self._e.execute("COMMIT")
         except BaseException:

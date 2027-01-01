@@ -66,6 +66,10 @@
 
 ### Fixed
 
+- `DocumentStore.update()` rolls back when an interrupt lands just after its `BEGIN IMMEDIATE`.
+  `BEGIN` ran before the `try` that rolls back, so the connection was left inside the transaction
+  and every later write on it was lost, as eDB#267 described; eDB#359 had fixed the other writers.
+
 - Full-text search works on an index with a field named like an SQL keyword, such as `from`, `order`
   or `group`. `create_index()` accepted these names, but `search()` put them into its `SELECT`
   unquoted, so every search on such an index was a syntax error that `search()` reported as no
