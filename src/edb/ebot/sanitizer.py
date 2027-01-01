@@ -97,6 +97,9 @@ class PromptSanitizer:
                 original_text=result.original_text,
                 error=f"Invalid query action: {action!r}",
             )
+        # QueryParser lower-cases the action, so "SELECT" runs as "select":
+        # check it as the parser will read it.
+        action = action.lower()
         if action == "raw" and query.get("raw_sql") != LIST_TABLES_SQL:
             return TranslationResult(
                 original_text=result.original_text,
