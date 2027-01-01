@@ -66,6 +66,11 @@
 
 ### Fixed
 
+- `RelationalStore.insert()`, `insert_many()` and `update()` refuse a NaN column value with
+  `ValueError`. SQLite binds NaN as NULL, so the row was stored with NULL in that column and the write
+  reported success; a NaN inside a dict or list was already refused. The API and the query layer
+  refused NaN before; this covers the store's own callers.
+
 - Full-text search works on an index with a field named like an SQL keyword, such as `from`, `order`
   or `group`. `create_index()` accepted these names, but `search()` put them into its `SELECT`
   unquoted, so every search on such an index was a syntax error that `search()` reported as no
