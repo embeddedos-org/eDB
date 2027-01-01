@@ -66,6 +66,11 @@
 
 ### Fixed
 
+- `KeyValueStore.delete()` returns `False` for an expired key, as for a key that was never set, and
+  `DELETE /kv/{key}` answers 404 for one. It returned `True`, so the route answered 200 and wrote a
+  `kv_delete` audit entry for a key `GET /kv/{key}` answered 404 for. The expired row is still
+  removed.
+
 - Full-text search works on an index with a field named like an SQL keyword, such as `from`, `order`
   or `group`. `create_index()` accepted these names, but `search()` put them into its `SELECT`
   unquoted, so every search on such an index was a syntax error that `search()` reported as no
