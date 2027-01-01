@@ -184,7 +184,9 @@ def _cmd_shell(args: argparse.Namespace) -> None:
 
             if not query:
                 continue
-            if query.lower() in ("exit", "quit", "\\q"):
+            # A trailing ";" is allowed: SQL users end every line with one, and
+            # "exit;" would otherwise be sent to SQLite as a statement.
+            if query.lower().rstrip(";").rstrip() in ("exit", "quit", "\\q"):
                 break
             if query == ".tables":
                 for t in db.sql.list_tables():
