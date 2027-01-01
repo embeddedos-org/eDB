@@ -211,11 +211,26 @@ class RelationalStore:
             tuple(_column_value(v) for v in data.values()),
         )
         self._e.commit()
+        last_id = cur.lastrowid or 0
+        # A WITHOUT ROWID table has no rowid, and an insert into one leaves
+        # last_insert_rowid() at the previous insert's id, maybe in another
+        # table, so that id is not reported for it.
+        if last_id and self._without_rowid(table):
+            last_id = 0
         return QueryResult(
             rows=[],
             affected_rows=cur.rowcount or 1,
-            last_insert_id=cur.lastrowid or 0,
+            last_insert_id=last_id,
         )
+
+    def _without_rowid(self, table: str) -> bool:
+        """Whether ``table`` was created WITHOUT ROWID (SQLite 3.37+ reports it)."""
+        try:
+            row = self._e.fetchone("SELECT MAX(wr) FROM pragma_table_list(?)", (table,))
+        except sqlite3.OperationalError:
+            # pragma_table_list is missing before SQLite 3.37: answer as before.
+            return False
+        return bool(row and row[0])
 
     def insert_many(self, table: str, rows: list[dict[str, Any]]) -> QueryResult:
         """Insert every row, or none of them.
