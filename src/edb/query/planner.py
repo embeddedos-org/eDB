@@ -219,6 +219,15 @@ class QueryPlanner:
     def _execute_document(self, q: DocumentQuery) -> UnifiedQueryResult:
         store = self._db.docs
 
+        # find and count read only 'filter': with a doc_id they answered with
+        # every document in the collection.
+        if q.action in ("find", "count") and q.doc_id:
+            return UnifiedQueryResult(
+                success=False,
+                query_type=QueryType.DOCUMENT,
+                error=f"{q.action} does not take 'doc_id'; use find_by_id",
+            )
+
         if q.action == "find":
             # One more document than the page, as for "select" (eDB#298).
             found = store.find(
