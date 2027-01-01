@@ -66,6 +66,10 @@
 
 ### Fixed
 
+- eBot refuses an insert with more text after the table name. `insert name=Ada into users-archive`
+  inserted into `users`, `insert name=Ada into users, age=36` dropped `age`, and
+  `add age=37 to users where name=Ada` inserted a new row; the table name now has to end the query.
+
 - Full-text search works on an index with a field named like an SQL keyword, such as `from`, `order`
   or `group`. `create_index()` accepted these names, but `search()` put them into its `SELECT`
   unquoted, so every search on such an index was a syntax error that `search()` reported as no

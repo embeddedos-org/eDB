@@ -108,7 +108,10 @@ def _insert_table(text: str, pos: int) -> str | None:
         if spacing is None:
             continue
         table = _WORD_RUN.match(text, spacing.end())
-        if table is not None:
+        # The table name must be the end of the query: "into users-archive" is
+        # not the table users, and "into users, age=36" or "into users where
+        # id=1" is not an insert of the pairs before "into" alone.
+        if table is not None and text[table.end() :].strip() in ("", ".", ";"):
             return table.group(0)
     return None
 
