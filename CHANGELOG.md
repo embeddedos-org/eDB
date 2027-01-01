@@ -66,6 +66,13 @@
 
 ### Fixed
 
+- `InputValidator.validate_table_name()` and `validate_column_name()` reject a name that ends in a
+  newline. The pattern was applied with `re.match()`, and `$` also matches just before a trailing
+  newline, so `"users\n"` and `"_tmp\n"` were accepted as valid identifiers while every other
+  non-identifier character was rejected. The pattern is now applied with `re.fullmatch()`, which
+  anchors both ends with no newline exemption. Names that were already rejected are unaffected, and
+  no valid identifier changes classification; a caller that relied on a trailing newline being
+  accepted will now get `False`.
 - Full-text search on a damaged index raises SQLite's error again (#823). Field names were quoted
   with double quotes, which SQLite reads as a string literal when no column matches, so a search
   after a field's column was dropped returned no results, and a recorded field missing from the
