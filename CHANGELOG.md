@@ -66,6 +66,10 @@
 
 ### Fixed
 
+- `edb restore` keeps the file mode and group of the database it replaces. It copied the backup's
+  mode, so restoring from a read-only backup left a database that could not be written to ("attempt
+  to write a readonly database"). If the group cannot be kept, the group gets no access. A database
+  restored to a new path gets the backup's mode, with write access for its owner.
 - Full-text search on a damaged index raises SQLite's error again (#823). Field names were quoted
   with double quotes, which SQLite reads as a string literal when no column matches, so a search
   after a field's column was dropped returned no results, and a recorded field missing from the

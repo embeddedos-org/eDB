@@ -8,6 +8,7 @@ missing required args).
 
 import os
 import sqlite3
+import stat
 import sys
 
 import pytest
@@ -462,6 +463,97 @@ class TestBackupRestore:
         assert restored.kv.get("k") == "backup value"
         restored.close()
 
+    @staticmethod
+    def make_backup(path, mode):
+        from edb.core.database import Database
+
+        db = Database(str(path))
+        db.kv.set("k", "backup value")
+        db.close()
+        path.chmod(mode)
+        return str(path)
+
+    @pytest.mark.skipif(os.name == "nt", reason="Windows has no owner, group and other modes")
+    @pytest.mark.parametrize("backup_mode", [0o444, 0o644])
+    def test_restore_keeps_the_mode_of_the_database(self, monkeypatch, tmp_path, backup_mode):
+        # The copy took the backup's mode, so a read-only backup left a
+        # database that eDB could not write to.
+        from edb.core.database import Database
+
+        backup = self.make_backup(tmp_path / "backup.db", backup_mode)
+        target = tmp_path / "live.db"
+        Database(str(target)).close()
+        target.chmod(0o600)
+        run_cli(monkeypatch, ["restore", "--source", backup, "--db", str(target)])
+        assert stat.S_IMODE(target.stat().st_mode) == 0o600
+        # Only the restored database is changed, not the backup.
+        assert stat.S_IMODE(os.stat(backup).st_mode) == backup_mode
+
+    @pytest.mark.skipif(not hasattr(os, "chown"), reason="Windows has no file groups")
+    @pytest.mark.parametrize(
+        ("group_can_be_set", "expected_mode"), [(True, 0o640), (False, 0o600)]
+    )
+    def test_restore_gives_access_only_to_the_group_of_the_database(
+        self, monkeypatch, tmp_path, group_can_be_set, expected_mode
+    ):
+        # The group's access must not go to whatever group the copy was made with.
+        from edb.core.database import Database
+
+        backup = self.make_backup(tmp_path / "backup.db", 0o600)
+        target = tmp_path / "live.db"
+        Database(str(target)).close()
+        target.chmod(0o640)
+        group = target.stat().st_gid
+        calls = []
+
+        def chown(path, uid, gid):
+            calls.append((uid, gid))
+            if not group_can_be_set:
+                raise PermissionError("not a member of that group")
+
+        monkeypatch.setattr("os.chown", chown)
+        run_cli(monkeypatch, ["restore", "--source", backup, "--db", str(target)])
+        assert calls == [(-1, group)]
+        assert stat.S_IMODE(target.stat().st_mode) == expected_mode
+
+    @pytest.mark.skipif(os.name == "nt", reason="Windows has no owner, group and other modes")
+    def test_restore_checks_the_copy_before_it_takes_the_mode_of_the_database(
+        self, monkeypatch, tmp_path
+    ):
+        # A database its owner cannot read must not make a good backup unusable.
+        from edb.core.database import Database
+        from edb.core.engine import StorageEngine
+
+        backup = self.make_backup(tmp_path / "backup.db", 0o600)
+        target = tmp_path / "live.db"
+        Database(str(target)).close()
+        target.chmod(0o200)
+        checked = []
+        check = StorageEngine.backup_problem
+
+        def backup_problem(path):
+            checked.append(stat.S_IMODE(os.stat(path).st_mode))
+            return check(path)
+
+        monkeypatch.setattr(StorageEngine, "backup_problem", staticmethod(backup_problem))
+        run_cli(monkeypatch, ["restore", "--source", backup, "--db", str(target)])
+        assert checked == [0o600]
+        assert stat.S_IMODE(target.stat().st_mode) == 0o200
+
+    def test_restore_of_a_read_only_backup_to_a_new_path_can_be_written(
+        self, monkeypatch, tmp_path
+    ):
+        # The mode is checked, not a write: root can write to a read-only file.
+        from edb.core.database import Database
+
+        backup = self.make_backup(tmp_path / "backup.db", 0o444)
+        target = tmp_path / "new.db"
+        run_cli(monkeypatch, ["restore", "--source", backup, "--db", str(target)])
+        assert target.stat().st_mode & stat.S_IWUSR
+        restored = Database(str(target))
+        restored.kv.set("k2", "written after the restore")
+        assert restored.kv.get("k") == "backup value"
+        restored.close()
 
     def test_a_source_with_writes_in_its_wal_fails_and_changes_nothing(
         self, monkeypatch, tmp_path, capsys
