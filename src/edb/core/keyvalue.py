@@ -63,6 +63,17 @@ def _prefix_upper_bound(prefix: str) -> str | None:
     return None
 
 
+
+def _check_key(key: object) -> None:
+    """Raise TypeError unless `key` is a str.
+
+    SQLite allows NULL in a TEXT PRIMARY KEY and never finds two NULLs equal, so
+    a None key added a row on every write that no read or delete could reach.
+    """
+    if not isinstance(key, str):
+        raise TypeError(f"key must be a str, not {type(key).__name__}")
+
+
 @dataclass
 class KVEntry:
     key: str
@@ -130,6 +141,7 @@ class KeyValueStore:
         return expires_at is not None and time.time() > expires_at
 
     def set(self, key: str, value: Any, ttl: float | None = None) -> KVEntry:
+        _check_key(key)
         expires_at = time.time() + ttl if ttl is not None else None
         self._e.execute(
             "INSERT OR REPLACE INTO _kv (key, value, expires_at) VALUES (?, ?, ?)",
@@ -174,6 +186,23 @@ class KeyValueStore:
         # Not get(key) is not None: a key can hold None (JSON null) and still exist.
         row = self._e.execute("SELECT expires_at FROM _kv WHERE key = ?", (key,)).fetchone()
         return row is not None and not self._is_expired(row["expires_at"])
+
+    def ttl(self, key: str) -> float | None:
+        """Return the seconds until `key` expires, or None if it never does.
+
+        Raises KeyError if the key does not exist or has expired.
+
+        Example::
+
+            kv.set("session", {"user": 1}, ttl=3600)
+            kv.ttl("session")   # 3599.99
+        """
+        row = self._e.execute("SELECT expires_at FROM _kv WHERE key = ?", (key,)).fetchone()
+        if row is None or self._is_expired(row["expires_at"]):
+            raise KeyError(key)
+        if row["expires_at"] is None:
+            return None
+        return max(0.0, float(row["expires_at"]) - time.time())
 
     def list_keys(self, prefix: str = "", limit: int | None = None, offset: int = 0) -> list[str]:
         """Return the live keys that start with `prefix`, in key order.
@@ -310,6 +339,8 @@ class KeyValueStore:
     def set_many(self, mapping: dict[str, Any], ttl: float | None = None) -> list[KVEntry]:
         if not mapping:
             return []
+        for key in mapping:
+            _check_key(key)
 
         expires_at = time.time() + ttl if ttl is not None else None
         batch = [(k, self._encode(v), expires_at) for k, v in mapping.items()]

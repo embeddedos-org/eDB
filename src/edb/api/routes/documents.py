@@ -5,31 +5,30 @@ from __future__ import annotations
 from typing import Annotated, Any, cast
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel
 
 from edb.api.dependencies import (
     AppState,
     get_app_state,
     require_permission,
 )
-from edb.api.validation import BodyPageLimit, BodyPageOffset, FiniteJSONObject
+from edb.api.validation import BodyPageLimit, BodyPageOffset, FiniteJSONObject, RequestBody
 from edb.auth.models import Permission
 from edb.core.json_limits import check_json_value
 
 router = APIRouter()
 
 
-class DocumentInsertRequest(BaseModel):
+class DocumentInsertRequest(RequestBody):
     data: FiniteJSONObject
     doc_id: str | None = None
 
 
-class DocumentUpdateRequest(BaseModel):
+class DocumentUpdateRequest(RequestBody):
     data: FiniteJSONObject
     merge: bool = True
 
 
-class DocumentFilterRequest(BaseModel):
+class DocumentFilterRequest(RequestBody):
     filter: dict[str, Any] | None = None
     # Strict, as in SelectRequest (eDB#299).
     limit: BodyPageLimit | None = None
@@ -59,6 +58,7 @@ def insert_document(
         event_type="query",
         action="doc_insert",
         user_id=user.get("sub"),
+        username=user.get("username"),
         details={"collection": collection, "doc_id": doc.id},
     )
     return cast(dict[str, Any], doc.model_dump(mode="json"))
@@ -128,6 +128,7 @@ def update_document(
         event_type="query",
         action="doc_update",
         user_id=user.get("sub"),
+        username=user.get("username"),
         details={"collection": collection, "doc_id": doc_id},
     )
     return cast(dict[str, Any], doc.model_dump(mode="json"))
@@ -148,6 +149,7 @@ def delete_document(
         event_type="query",
         action="doc_delete",
         user_id=user.get("sub"),
+        username=user.get("username"),
         details={"collection": collection, "doc_id": doc_id},
     )
     return {"deleted": True}

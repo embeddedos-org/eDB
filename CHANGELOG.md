@@ -29,6 +29,7 @@
   (a file eDB has not initialised) is reported as reaching it, and any other as unchecked. They are found by
   preparing, never running, a statement through each one under a SQLite authorizer, so quoted names
   and views over views are found too.
+- `KeyValueStore.ttl(key)` returns the seconds until a key expires, or `None` if it never does.
 - `AuditLogger.checkpoint()` and `verify_checkpoint()`, and a `checkpoint` (`last_id`, `head`) in the
   `GET /admin/audit/verify` response. Recorded outside the database and passed back as
   `?last_id=...&head=...`, it shows whether entries up to it were deleted, which `verify_chain()` alone
@@ -69,6 +70,11 @@
   mode, so restoring from a read-only backup left a database that could not be written to ("attempt
   to write a readonly database"). If the group cannot be kept, the group gets no access. A database
   restored to a new path gets the backup's mode, with write access for its owner.
+- Full-text search on a damaged index raises SQLite's error again (#823). Field names were quoted
+  with double quotes, which SQLite reads as a string literal when no column matches, so a search
+  after a field's column was dropped returned no results, and a recorded field missing from the
+  table raised `IndexError`. Field names are now bracket-quoted, which keeps keyword fields such
+  as `from` working and lets SQLite report the missing column.
 - Full-text search works on an index with a field named like an SQL keyword, such as `from`, `order`
   or `group`. `create_index()` accepted these names, but `search()` put them into its `SELECT`
   unquoted, so every search on such an index was a syntax error that `search()` reported as no
@@ -133,6 +139,8 @@
   commits after the insert, so a second writer waits, up to the busy timeout, and chains to the
   first one's entry. Inside a caller's transaction the entry is still written in that transaction
   and committed by the caller. A log already broken this way still fails `verify_chain()`.
+- `EDB_CORS_ORIGINS` accepts an origin with a trailing slash. `http://localhost:3000/` never matched
+  the `Origin` a browser sends, so that origin was blocked without a message.
 - `FullTextSearch.search()` no longer returns no results for every error (#413). It caught any
   exception around its `MATCH` query and returned `[]`, the same as a search that matched nothing,
   so a malformed query, a failing or locked database, or a bug all looked like "no matches". A query
@@ -188,6 +196,8 @@
   the user active and revokes nothing; a request that changes nothing (no such user, or already
   active) is answered without the lock. If SQLite rolls the transaction back while the tokens are
   revoked (a full disk, an I/O error), the user is not reactivated.
+- `GET /admin/stats` counts users with `SELECT COUNT(*)` (`UserManager.count()`). It read every
+  user, password hash included, to take the length of the list.
 - `UserManager.ensure_admin_exists()` creates one first admin when several processes call it at
   once (#401). It checked for an active admin, then inserted one, with no lock between the two
   steps, so two `edb admin create` runs at once with different usernames could each see no admin
@@ -266,6 +276,8 @@
   `TokenBlacklist.revoke_all_for_user()` records was never checked. Token times are whole seconds, so
   a token issued in the same second as the change is kept for the rest of its lifetime: by default up
   to 60 minutes for an access token and 7 days for a refresh token.
+- A raw query that returns no rows has `data: []` in its result, as a `select` does, instead of
+  `null`. eBot's "list tables" on an empty database is one.
 - The per-user token revocation check that runs on every authenticated request (the cutoff a
   password change writes) no longer slows down as revocations accumulate: `_edb_token_blacklist`
   gains a partial index on `(user_id, revoked_at)` holding only the cutoff markers, created on the
@@ -342,6 +354,8 @@
   serialize the response, so the write succeeded and the value could never be read back; the 422
   error path itself is also guarded, so a rejected input nested ~500+ levels deep still returns 422
   rather than a 500.
+- A leading `~` in `EDB_DB_PATH` is the home directory. From `.env` it was used as it is, and eDB
+  created a directory named `~` with a new, empty database.
 - Values written through the query layer (`QueryParser` / `QueryPlanner`: `KVQuery.value`,
   `DocumentQuery.data`, `SQLQuery.data`) get the same checks as the API request bodies: a NaN or
   Infinity, or a value nested more than 100 levels deep, fails `QueryParser.parse()` with
@@ -351,6 +365,8 @@
   directly could. A tuple is checked like a list, as `json.dumps()` stores it as an array. Raw-SQL
   `params` are bound as SQL values, not stored as JSON, and are not checked: a NaN there is still
   stored as SQL `NULL` (enforcing the limits in the stores themselves is #217).
+- `Database` and `StorageEngine` accept a `pathlib.Path`. `Path(":memory:")` gave each thread a
+  database of its own, and type checkers refused any `Path`.
 - `GET /sql/tables/{table_name}` and `GET /admin/audit` reject a `limit` outside 1–1000, and an
   `offset` that is negative or past SQLite's 64-bit range, with 422. A negative `limit` returned every
   row, because SQLite reads it as "no limit", and a value past the 64-bit range failed with a 500 error.
@@ -373,6 +389,8 @@
   only while it is still expired. `get()` also returns that newly written value instead of `None`:
   keeping the row but answering from the stale read made `GET /kv/{key}` report the key as holding
   `null` while `exists()` said it was there.
+- `QueryParser` refuses a field that the query type does not have. `filter` in a SQL query, or
+  `where` in a document query, was ignored, so the query returned every row.
 - `KeyValueStore.get_many()` removes every expired key it finds. Its cleanup `DELETE` named all of
   them in one statement plus a bind for the current time, one variable more than the `SELECT` that
   produced them is allowed to use, so a call holding exactly as many expired keys as SQLite permits
@@ -403,6 +421,8 @@
   time of the read as `created_at`, a different value on every call. `update()` keeps the original
   value. An existing database gains the column on open; documents written before that report
   `created_at: null`.
+- `X-Process-Time` is sent whether or not the rate limiter is on. It was set by the rate limiter, so
+  `EDB_RATE_LIMIT_ENABLED=false` removed it.
 - `PUT /kv/{key}`, `POST /docs/{collection}` and `PUT /docs/{collection}/{doc_id}` reject `NaN`,
   `Infinity` and `-Infinity` anywhere in the value or document with 422. Python's JSON parser accepts
   them although they are not valid JSON, so they were stored as invalid JSON and read back as `null`.
@@ -416,6 +436,8 @@
 - `FullTextSearch.index_document()` indexes a field that holds `None` as empty text. It used `str()`,
   so the field was stored as the word `None`: a search for `none` matched the document and its result
   reported the field as `"None"` instead of `""`.
+- `RBACManager.get_permissions()` returns a copy. Changing the returned set changed the role for the
+  whole process.
 - `DocumentStore.insert()` for an existing `doc_id` updates the document in place. It used
   `INSERT OR REPLACE`, which gave the document a new rowid and moved it to the end of `find()`, so a
   client paging through it could skip one document and see another twice. `find()` also orders by
@@ -423,9 +445,13 @@
 - `GraphStore.add_node()` for an existing `node_id` updates the node in place. It used
   `INSERT OR REPLACE`, which gave the node a new rowid and moved it to the end of `find_nodes()`, so a
   client paging through it could skip one node and see another twice.
+- `KeyValueStore.set()` and `set_many()` raise `TypeError` for a key that is not a string. A `None`
+  key added a new row on every call that nothing could read or delete, and `5` was stored as `"5"`.
 - `GET /graph/nodes?label=` no longer scans every node: `_graph_nodes` gains an index on `label`,
   named `idx_graph_nodes_label`. The index is created on the next open of an existing database and
   changes no results.
+- `RelationalStore.create_table()` raises `ValueError` (`POST /sql/tables` answers 400) when the
+  table exists with other columns. It kept the old table and reported it as created.
 - `GraphStore.add_edge()` and `POST /graph/edges` refuse an edge whose source or target node does
   not exist (#312): `add_edge()` raises `ValueError` naming the missing node and the route returns
   404 with that message. Before, the edge was stored with no node owning it, and a node created
@@ -434,6 +460,8 @@
   deletes the node and its edges in one transaction, so an edge added from another connection at the
   same moment cannot be left pointing at the deleted node, and `add_edge()` raises `TypeError` for a
   source or target id that is not a `str`.
+- The audit entries of the key-value, document, graph, SQL table, admin and eBot routes record the
+  `username` beside the `user_id`. It was `null`.
 - `GraphStore.find_nodes()` and `GraphStore.get_edges()` check their own arguments, as the
   `/graph/*` routes already did, so Python callers get an error instead of a wrong answer.
   `find_nodes()` takes an `int` `limit` from 1 to 2^63 - 1 and `offset` from 0 to 2^63 - 1, and
@@ -464,6 +492,8 @@
 - `edb shell` prints the column header and `(0 rows)` for a query that matches no rows, and
   `OK (affected: 0)` for statements such as `CREATE TABLE`. Both printed `OK (affected: -1)`, sqlite3's
   rowcount for statements it does not count.
+- `RelationalStore.list_tables()`, `DocumentStore.list_collections()` and
+  `FullTextSearch.list_indexes()` return names in name order. They had no `ORDER BY`.
 - eBot's rule-based translator (`POST /ebot/query`) no longer lowercases names, keys and values.
   It matched its patterns against the lowercased text, so `find users where name=Ada` searched for
   `ada` and found nothing, and `get key Session-Token` looked up `session-token`. Keywords still
@@ -494,6 +524,9 @@
   run under the same check, so a trigger created that way that reaches an internal table (deleting
   audit entries, copying password hashes) makes the write fail with 403, audited as
   `sql_table_refused`, instead of running.
+- The key-value, document, graph and SQL routes refuse a request body with an unknown field (422).
+  It was ignored, so `{"value": 1, "tll": 60}` stored a key that never expired and `{"fliter": ...}`
+  returned every document.
 - `DocumentStore.insert_many()` writes every document or none (#360). Each document was inserted
   and committed on its own, so one that could not be stored (a `set` or `bytes` value) left the
   documents before it written, and inside `Database.transaction()` a caller that caught the error

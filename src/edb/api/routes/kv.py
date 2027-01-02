@@ -5,14 +5,14 @@ from __future__ import annotations
 from typing import Annotated, Any, cast
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel, Field
+from pydantic import Field
 
 from edb.api.dependencies import (
     AppState,
     get_app_state,
     require_permission,
 )
-from edb.api.validation import FiniteJSON, PageLimit, PageOffset
+from edb.api.validation import FiniteJSON, PageLimit, PageOffset, RequestBody
 from edb.auth.models import Permission
 from edb.core.json_limits import check_json_value
 
@@ -23,7 +23,7 @@ router = APIRouter()
 RESERVED_KEY = "keys"
 
 
-class KVSetRequest(BaseModel):
+class KVSetRequest(RequestBody):
     value: FiniteJSON
     # Seconds, with the same rule as the query DSL (KVQuery.ttl): a zero or
     # negative TTL would store a key that is already expired, so it must be
@@ -99,6 +99,7 @@ def set_value(
         event_type="query",
         action="kv_set",
         user_id=user.get("sub"),
+        username=user.get("username"),
         details={"key": key},
     )
     return cast(dict[str, Any], entry.model_dump(mode="json"))
@@ -118,6 +119,7 @@ def delete_key(
         event_type="query",
         action="kv_delete",
         user_id=user.get("sub"),
+        username=user.get("username"),
         details={"key": key},
     )
     return {"deleted": True}

@@ -58,6 +58,13 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
 
         self._requests[client_ip].append(now)
 
+        return await call_next(request)
+
+
+class ProcessTimeMiddleware(BaseHTTPMiddleware):
+    """Adds X-Process-Time, the seconds the request took, to each response."""
+
+    async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
         start = time.monotonic()
         response = await call_next(request)
         duration = time.monotonic() - start

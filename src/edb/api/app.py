@@ -16,7 +16,11 @@ from fastapi.responses import JSONResponse
 
 from edb import __version__
 from edb.api.dependencies import AppState
-from edb.api.middleware import RateLimitMiddleware, RequestLoggingMiddleware
+from edb.api.middleware import (
+    ProcessTimeMiddleware,
+    RateLimitMiddleware,
+    RequestLoggingMiddleware,
+)
 from edb.api.routes import admin, auth, documents, ebot, graph, kv, sql
 from edb.config import EDBConfig
 
@@ -80,13 +84,17 @@ def create_app(config: EDBConfig | None = None) -> FastAPI:
     # The last middleware added runs first. CORS goes outside the rate limiter, so a
     # 429 still carries the CORS headers a browser needs to read it, and preflight
     # requests are answered by CORS without counting against the limit.
+    # Inside the rate limiter, as before: it times the request, not a refusal.
+    app.add_middleware(ProcessTimeMiddleware)
     if config.rate_limit_enabled:
         app.add_middleware(
             RateLimitMiddleware,
             max_requests=config.rate_limit_requests,
             window_seconds=config.rate_limit_window_seconds,
         )
-    origins = [o.strip() for o in config.cors_origins.split(",") if o.strip()]
+    # A browser sends an origin without a path, so one written with a trailing
+    # slash, as copied from the address bar, would never match.
+    origins = [o.strip().rstrip("/") for o in config.cors_origins.split(",") if o.strip()]
     app.add_middleware(
         CORSMiddleware,
         allow_origins=origins,

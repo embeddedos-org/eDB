@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Any, ClassVar
 
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 from edb.query.models import (
     DocumentQuery,
@@ -100,7 +100,17 @@ class QueryParser:
         """
         return {k: q[k] for k in ("limit", "offset") if q.get(k) is not None}
 
+    @staticmethod
+    def _check_fields(q: dict[str, Any], model: type[BaseModel]) -> None:
+        """Refuse a field `model` lacks: "filter" on a table matched every row."""
+        unknown = sorted(str(field) for field in q if field not in model.model_fields)
+        if unknown:
+            raise QueryParseError(
+                f"Unknown field(s): {', '.join(unknown)}. Valid: {', '.join(model.model_fields)}"
+            )
+
     def _parse_sql(self, q: dict[str, Any]) -> UnifiedQuery:
+        self._check_fields(q, SQLQuery)
         action = self._lower_str(q, "action")
         if action not in self.VALID_SQL_ACTIONS:
             raise QueryParseError(f"Invalid SQL action '{action}'. Valid: {self.VALID_SQL_ACTIONS}")
@@ -121,6 +131,7 @@ class QueryParser:
         return UnifiedQuery(type=QueryType.SQL, sql=sql_query)
 
     def _parse_document(self, q: dict[str, Any]) -> UnifiedQuery:
+        self._check_fields(q, DocumentQuery)
         action = self._lower_str(q, "action")
         if action not in self.VALID_DOC_ACTIONS:
             raise QueryParseError(
@@ -141,6 +152,7 @@ class QueryParser:
         return UnifiedQuery(type=QueryType.DOCUMENT, document=doc_query)
 
     def _parse_kv(self, q: dict[str, Any]) -> UnifiedQuery:
+        self._check_fields(q, KVQuery)
         action = self._lower_str(q, "action")
         if action not in self.VALID_KV_ACTIONS:
             raise QueryParseError(f"Invalid KV action '{action}'. Valid: {self.VALID_KV_ACTIONS}")

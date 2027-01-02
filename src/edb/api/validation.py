@@ -5,10 +5,21 @@ from __future__ import annotations
 import re
 from typing import Annotated, Any
 
-from pydantic import AfterValidator, BeforeValidator, Field
+from pydantic import AfterValidator, BaseModel, BeforeValidator, ConfigDict, Field
 
 from edb.core.json_limits import check_json_value
 from edb.core.paging import MAX_PAGE_LIMIT, MAX_PAGE_OFFSET
+
+
+class RequestBody(BaseModel):
+    """Base of the store routes' request bodies: an unknown field is a 422.
+
+    Ignored, a misspelt optional field changed what the request meant: "tll"
+    stored a key that never expired, and "fliter" matched every document.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
 
 # Any JSON value, with NaN and Infinity rejected at any depth.
 FiniteJSON = Annotated[Any, AfterValidator(check_json_value)]

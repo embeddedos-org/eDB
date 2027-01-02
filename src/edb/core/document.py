@@ -120,7 +120,7 @@ class DocumentStore:
         self._e.commit()
 
     def list_collections(self) -> list[str]:
-        rows = self._e.fetchall("SELECT name FROM _doc_collections")
+        rows = self._e.fetchall("SELECT name FROM _doc_collections ORDER BY name")
         return [r["name"] for r in rows]
 
     def insert(self, collection: str, data: dict[str, Any],

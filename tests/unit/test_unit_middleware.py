@@ -69,8 +69,8 @@ def _wall_clock_set_back_during_the_request(monkeypatch):
 
 def test_process_time_is_not_negative_when_the_wall_clock_goes_back(clock, monkeypatch):
     _wall_clock_set_back_during_the_request(monkeypatch)
-    limiter = middleware.RateLimitMiddleware(app=None, max_requests=10, window_seconds=60)
-    assert float(_send(limiter, "1.1.1.1").headers["X-Process-Time"]) >= 0
+    timer = middleware.ProcessTimeMiddleware(app=None)
+    assert float(_send(timer, "1.1.1.1").headers["X-Process-Time"]) >= 0
 
 
 def test_logged_duration_is_not_negative_when_the_wall_clock_goes_back(clock, monkeypatch, caplog):

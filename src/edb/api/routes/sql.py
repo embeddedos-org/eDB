@@ -9,7 +9,6 @@ from dataclasses import asdict
 from typing import Annotated, Any, cast
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel
 
 from edb.api.dependencies import (
     AppState,
@@ -22,6 +21,7 @@ from edb.api.validation import (
     FiniteJSONObject,
     PageLimit,
     PageOffset,
+    RequestBody,
 )
 from edb.auth.models import Permission
 from edb.core.engine import StoredTextError
@@ -169,30 +169,30 @@ def _table_route_error(
     return HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=guard.refused)
 
 
-class SQLExecuteRequest(BaseModel):
+class SQLExecuteRequest(RequestBody):
     sql: str
     params: list[Any] | None = None
 
 
-class CreateTableRequest(BaseModel):
+class CreateTableRequest(RequestBody):
     name: str
     columns: list[dict[str, Any]]
 
 
-class InsertRequest(BaseModel):
+class InsertRequest(RequestBody):
     data: FiniteJSONObject
 
 
-class UpdateRequest(BaseModel):
+class UpdateRequest(RequestBody):
     data: FiniteJSONObject
     where: dict[str, Any]
 
 
-class DeleteRequest(BaseModel):
+class DeleteRequest(RequestBody):
     where: dict[str, Any]
 
 
-class SelectRequest(BaseModel):
+class SelectRequest(RequestBody):
     columns: list[str] | None = None
     where: dict[str, Any] | None = None
     order_by: str | None = None
@@ -271,6 +271,7 @@ def create_table(
             event_type="schema",
             action="table_created",
             user_id=user.get("sub"),
+            username=user.get("username"),
             details={"table": request.name},
         )
         return {"message": f"Table '{request.name}' created"}
@@ -359,6 +360,7 @@ def insert_into_table(
             event_type="query",
             action="sql_insert",
             user_id=user.get("sub"),
+            username=user.get("username"),
             details={"table": table_name},
         )
         return {"last_row_id": result.last_row_id, "affected_rows": 1}
@@ -386,6 +388,7 @@ def update_table(
             event_type="query",
             action="sql_update",
             user_id=user.get("sub"),
+            username=user.get("username"),
             details={"table": table_name},
         )
         return {"affected_rows": result.affected_rows}
@@ -413,6 +416,7 @@ def delete_from_table(
             event_type="query",
             action="sql_delete",
             user_id=user.get("sub"),
+            username=user.get("username"),
             details={"table": table_name},
         )
         return {"affected_rows": result.affected_rows}
