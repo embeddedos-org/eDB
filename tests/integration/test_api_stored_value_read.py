@@ -90,10 +90,14 @@ def test_a_kv_value_too_deep_to_parse_is_an_error_not_a_crash(app_client, h, db,
 
 
 def test_a_document_too_deep_to_parse_is_an_error_not_a_crash(app_client, h, db):
+    # The document path names the document (eDB#241 review); the RecursionError
+    # path does not. Either is the same 500, so accept both.
     _doc(db, "huge", "d1", '{"a": ' + "[" * 1100 + "]" * 1100 + "}")
     resp = app_client.get("/docs/huge/d1", headers=h)
     assert resp.status_code == 500
-    assert resp.json()["detail"].startswith(PREFIX)
+    assert resp.json()["detail"].startswith(
+        (PREFIX, "stored value in document 'd1' cannot be returned as JSON: ")
+    )
 
 
 def test_a_recursion_error_from_the_read_is_the_nested_too_deep_error(app_client, h, monkeypatch):
@@ -149,3 +153,56 @@ def test_a_document_within_the_limits_is_unchanged(app_client, h, db):
     resp = app_client.get("/docs/ok/d1", headers=h)
     assert resp.status_code == 200
     assert resp.json()["data"] == {"name": "ada", "tags": ["x"]}
+
+
+@pytest.mark.parametrize(
+    ("text", "reason"),
+    [
+        ("NaN", "NaN and Infinity are not valid JSON numbers"),
+        (DEEP, "nested more than 100 levels deep"),
+    ],
+)
+def test_a_find_over_a_document_outside_the_limits_is_an_error(app_client, h, db, text, reason):
+    _doc(db, "bad_find", "d1", text)
+    resp = app_client.post("/docs/bad_find/find", json={}, headers=h)
+    assert resp.status_code == 500
+    assert reason in resp.json()["detail"]
+    assert '"documents"' not in resp.text
+
+
+def test_a_find_in_another_collection_is_unaffected(app_client, h, db):
+    _doc(db, "bad_find_two", "d1", "NaN")
+    _doc(db, "fine_find", "d2", json.dumps({"ok": True}))
+    resp = app_client.post("/docs/fine_find/find", json={}, headers=h)
+    assert resp.status_code == 200
+    assert resp.json()["count"] == 1
+
+
+def test_a_merge_update_that_returns_a_stored_value_outside_the_limits_is_an_error(
+    app_client, h, db
+):
+    # A merge returns the stored data under the new fields, so the stored value
+    # is refused too (eDB#241 review).
+    deep_object = '{"a":' * 150 + "1" + "}" * 150  # an object nested 150 levels deep
+    _doc(db, "bad_merge", "d1", deep_object)
+    resp = app_client.put("/docs/bad_merge/d1", json={"data": {"x": 1}, "merge": True}, headers=h)
+    assert resp.status_code == 500
+    assert "nested more than 100 levels deep" in resp.json()["detail"]
+    assert "'d1'" in resp.json()["detail"]
+
+
+def test_an_ebot_result_with_a_stored_value_outside_the_limits_is_an_error(
+    app_client, h, monkeypatch
+):
+    from edb.query.models import QueryType, UnifiedQueryResult
+    from edb.query.planner import QueryPlanner
+
+    def nan_result(self, query):
+        return UnifiedQueryResult(
+            success=True, query_type=QueryType.KV, data=[{"v": float("nan")}]
+        )
+
+    monkeypatch.setattr(QueryPlanner, "execute", nan_result)
+    resp = app_client.post("/ebot/query", json={"text": "show all items"}, headers=h)
+    assert resp.status_code == 500
+    assert "NaN and Infinity are not valid JSON numbers" in resp.json()["detail"]
